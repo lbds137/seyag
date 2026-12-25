@@ -25,11 +25,14 @@ trap 'rm -rf "$TMP"' EXIT
 
 jsonstr() { printf '%s' "$1" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))'; }
 
-# Build a transcript: one user turn + an optional tool_use + a final text block.
+# Build a transcript: one user turn + an optional tool_use/tool_result pair + a final text block.
 mktx() { # $1=out $2=text $3=tool_name(optional)
   : > "$1"
   echo '{"type":"user","isMeta":null,"message":{"content":"go"}}' >> "$1"
-  [ -n "${3:-}" ] && printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"%s","input":{}}]}}\n' "$3" >> "$1"
+  if [ -n "${3:-}" ]; then
+    printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"%s","input":{}}]}}\n' "$3" >> "$1"
+    echo '{"type":"user","isMeta":null,"message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":false,"content":"ok"}]}}' >> "$1"
+  fi
   printf '{"type":"assistant","message":{"content":[{"type":"text","text":%s}]}}\n' "$(jsonstr "$2")" >> "$1"
 }
 
@@ -134,7 +137,8 @@ check 2 "formal channel in an EARLIER turn does not clear this one" "$TMP/h.json
 # A boundary-less transcript (no genuine user message) WITH a formal channel:
 # the lenient scan credits it — silent. Strict-fail would fire here.
 {
-  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"AskUserQuestion","input":{}}]}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"AskUserQuestion","input":{}}]}}'
+  echo '{"type":"user","isMeta":null,"message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":false,"content":"ok"}]}}'
   printf '{"type":"assistant","message":{"content":[{"type":"text","text":%s}]}}\n' \
     "$(jsonstr "Truncated transcript. Which option did you want?")"
 } > "$TMP/i.jsonl"
@@ -410,7 +414,8 @@ check 0 "in-window 'written to' closing with correct end time passes" "$TMP/q-wt
 
 mktx "$TMP/q-wd-wrong.jsonl" "The baseline question is written down until 08:00; shall I start the queue meanwhile?"
 check 2 "wrong end time rejected" "$TMP/q-wd-wrong.jsonl" "" \
-  'Your closing message ends with:' 'QUIET HOURS \(window 22:00-06:00\)' 'until 06:00'
+  'Your closing message ends with:' 'QUIET HOURS \(window 22:00-06:00\)' 'until 06:00' \
+  '!Momentum rule'
 
 mktx "$TMP/q-push.jsonl" "Both approaches work here. Should I use X or Y?" "PushNotification"
 check 2 "PushNotification no longer clears the formal-channel pass in-window" "$TMP/q-push.jsonl" "" \
@@ -461,14 +466,16 @@ fi
 
 unset SYG_ASK_QUIET_WINDOW SYG_ASK_QUIET_NOW
 
-# Refused ask out-of-window: window unset pins the out-of-window scope.
+# Refused ask out-of-window (TASK-589): errored or deny-marked asks never
+# credit in either window (generalizes #968's in-window rule); window unset
+# fires the standard banner without QBLOCK.
 echo "{\"stop_hook_active\":false,\"transcript_path\":\"$TMP/q-refused.jsonl\",\"last_assistant_message\":\"Both approaches work here. Should I use X or Y?\"}" \
   | "$HOOK" >/dev/null 2>"$TMP/stderr.out"
 got=$?
-if [ "$got" = 0 ] && ! grep -q Traceback "$TMP/stderr.out"; then
-  echo "ok   [0]: refused ask out-of-window (window unset) still clears formal channel"
+if [ "$got" = 2 ] && ! grep -qE 'QUIET HOURS \(window |Traceback' "$TMP/stderr.out"; then
+  echo "ok   [2]: refused ask out-of-window (window unset) does not credit formal channel"
 else
-  echo "FAIL [$got≠0]: refused ask out-of-window (window unset) still clears formal channel"
+  echo "FAIL [$got≠2]: refused ask out-of-window (window unset) does not credit formal channel"
   fail=1
 fi
 
@@ -507,5 +514,139 @@ for row in "${parity_cases[@]}"; do
     echo "ok   [$p_got]: parser parity ($p_tag: win=$p_win now=$p_now -> $p_obs)"
   fi
 done
+
+# --- 15. answered-ask stale-credit, push timing/same-question, start-it (TASK-589) ---
+{
+  echo '{"type":"user","isMeta":null,"message":{"content":"go"}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"A1","name":"AskUserQuestion","input":{}}]}}'
+  echo '{"type":"user","isMeta":null,"message":{"content":[{"type":"tool_result","tool_use_id":"A1","is_error":false,"content":"option 1"}]}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"R1","name":"Read","input":{}}]}}'
+  echo '{"type":"user","isMeta":null,"message":{"content":[{"type":"tool_result","tool_use_id":"R1","is_error":false,"content":"ok"}]}}'
+  printf '{"type":"assistant","message":{"content":[{"type":"text","text":%s}]}}\n' \
+    "$(jsonstr "Both approaches work here. Should I use X or Y?")"
+} > "$TMP/t589-ask-work.jsonl"
+check 2 "answered ask then work then closing question fires" "$TMP/t589-ask-work.jsonl"
+
+{
+  echo '{"type":"user","isMeta":null,"message":{"content":"go"}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"A1","name":"AskUserQuestion","input":{}}]}}'
+  echo '{"type":"user","isMeta":null,"message":{"content":[{"type":"tool_result","tool_use_id":"A1","is_error":false,"content":"option 1"}]}}'
+  printf '{"type":"assistant","message":{"content":[{"type":"text","text":%s}]}}\n' \
+    "$(jsonstr "Applied option 1 — all checks are green.")"
+} > "$TMP/t589-ask-plain.jsonl"
+check 0 "answered ask with no work after and plain statement stays silent" "$TMP/t589-ask-plain.jsonl"
+
+{
+  echo '{"type":"user","isMeta":null,"message":{"content":"go"}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"P1","name":"PushNotification","input":{"message":"should i use x or y?"}}]}}'
+  echo '{"type":"user","isMeta":null,"message":{"content":[{"type":"tool_result","tool_use_id":"P1","is_error":false,"content":"sent"}]}}'
+  printf '{"type":"assistant","message":{"content":[{"type":"text","text":%s}]}}\n' \
+    "$(jsonstr "Both approaches work here. Should I use X or Y?")"
+} > "$TMP/t589-push-same.jsonl"
+check 0 "push with the same question right before the close stays silent" "$TMP/t589-push-same.jsonl"
+
+{
+  echo '{"type":"user","isMeta":null,"message":{"content":"go"}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"P1","name":"PushNotification","input":{"message":"should i use x or y?"}}]}}'
+  echo '{"type":"user","isMeta":null,"message":{"content":[{"type":"tool_result","tool_use_id":"P1","is_error":false,"content":"sent"}]}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"R1","name":"Read","input":{}}]}}'
+  echo '{"type":"user","isMeta":null,"message":{"content":[{"type":"tool_result","tool_use_id":"R1","is_error":false,"content":"ok"}]}}'
+  printf '{"type":"assistant","message":{"content":[{"type":"text","text":%s}]}}\n' \
+    "$(jsonstr "Both approaches work here. Should I use X or Y?")"
+} > "$TMP/t589-push-same-work.jsonl"
+check 0 "push with the same question before a follow-up tool stays silent" "$TMP/t589-push-same-work.jsonl"
+
+{
+  echo '{"type":"user","isMeta":null,"message":{"content":"go"}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"P1","name":"PushNotification","input":{"message":"Build finished."}}]}}'
+  echo '{"type":"user","isMeta":null,"message":{"content":[{"type":"tool_result","tool_use_id":"P1","is_error":false,"content":"sent"}]}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"R1","name":"Read","input":{}}]}}'
+  echo '{"type":"user","isMeta":null,"message":{"content":[{"type":"tool_result","tool_use_id":"R1","is_error":false,"content":"ok"}]}}'
+  printf '{"type":"assistant","message":{"content":[{"type":"text","text":%s}]}}\n' \
+    "$(jsonstr "Both approaches work here. Should I use X or Y?")"
+} > "$TMP/t589-push-diff-work.jsonl"
+check 2 "push with a different question before a follow-up tool fires" "$TMP/t589-push-diff-work.jsonl"
+
+{
+  echo '{"type":"user","isMeta":null,"message":{"content":"go"}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"A1","name":"AskUserQuestion","input":{}}]}}'
+  echo '{"type":"user","isMeta":null,"message":{"content":[{"type":"tool_result","tool_use_id":"A1","is_error":true,"content":"owner dismissed"}]}}'
+  printf '{"type":"assistant","message":{"content":[{"type":"text","text":%s}]}}\n' \
+    "$(jsonstr "Both approaches work here. Should I use X or Y?")"
+} > "$TMP/t589-err-ask.jsonl"
+check 2 "errored ask out of window then closing question fires" "$TMP/t589-err-ask.jsonl"
+
+{
+  echo '{"type":"user","isMeta":null,"message":{"content":"go"}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"P1","name":"PushNotification","input":{"message":"Finished step 1."}}]}}'
+  echo '{"type":"user","isMeta":null,"message":{"content":[{"type":"tool_result","tool_use_id":"P1","is_error":false,"content":"sent"}]}}'
+  printf '{"type":"assistant","message":{"content":[{"type":"text","text":%s}]}}\n' \
+    "$(jsonstr "Both approaches work here. Should I use X or Y?")"
+} > "$TMP/t589-push-diff-last.jsonl"
+check 0 "push as last tool with a different question stays silent" "$TMP/t589-push-diff-last.jsonl"
+
+{
+  echo '{"type":"user","isMeta":null,"message":{"content":"go"}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"P1","name":"PushNotification","input":{"message":"Should I use X or Y?"}}]}}'
+  echo '{"type":"user","isMeta":null,"message":{"content":[{"type":"tool_result","tool_use_id":"P1","is_error":false,"content":"sent"}]}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"A1","name":"AskUserQuestion","input":{}}]}}'
+  echo '{"type":"user","isMeta":null,"message":{"content":[{"type":"tool_result","tool_use_id":"A1","is_error":false,"content":"option 1"}]}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"R1","name":"Read","input":{}}]}}'
+  echo '{"type":"user","isMeta":null,"message":{"content":[{"type":"tool_result","tool_use_id":"R1","is_error":false,"content":"ok"}]}}'
+  printf '{"type":"assistant","message":{"content":[{"type":"text","text":%s}]}}\n' \
+    "$(jsonstr "Both approaches work here. Should I use X or Y?")"
+} > "$TMP/t589-push-before-ask.jsonl"
+check 2 "push answered before an answered ask then work then question fires" "$TMP/t589-push-before-ask.jsonl"
+
+mktx "$TMP/t589-start-it.jsonl" "Next unit: TASK-593. Want me to start it now?"
+check 2 "start-it closing gets the start-it advice" "$TMP/t589-start-it.jsonl" "" \
+  'Momentum rule' '!Re-surface the pending ask'
+
+check 2 "product question after answered ask keeps the formal-channel advice" "$TMP/t589-ask-work.jsonl" "" \
+  'Re-surface the pending ask' '!Momentum rule'
+
+export SYG_BQ_NO_RC_LANES='no-rc\.example' ANTHROPIC_BASE_URL='https://no-rc.example/v1'
+check 2 "NO_RC lane answered-ask-then-work fires with SendMessage advice" "$TMP/t589-ask-work.jsonl" "" \
+  'SendMessage'
+check 2 "NO_RC lane errored-ask fires with SendMessage advice" "$TMP/t589-err-ask.jsonl" "" \
+  'SendMessage'
+unset SYG_BQ_NO_RC_LANES ANTHROPIC_BASE_URL
+
+{
+  echo '{"type":"user","isMeta":null,"message":{"content":"go"}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"A1","name":"AskUserQuestion","input":{}}]}}'
+  echo '{"type":"user","isMeta":null,"message":{"content":[{"type":"tool_result","tool_use_id":"A1","is_error":false,"content":"option 1"}]}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"R1","name":"Read","input":{}}]}}'
+  echo '{"type":"user","isMeta":null,"message":{"content":[{"type":"tool_result","tool_use_id":"R1","is_error":false,"content":"ok"}]}}'
+} > "$TMP/t589-lam-ask-work.jsonl"
+echo "{\"stop_hook_active\":false,\"transcript_path\":\"$TMP/t589-lam-ask-work.jsonl\",\"last_assistant_message\":\"Both approaches work here. Should I use X or Y?\"}" \
+  | "$HOOK" >/dev/null 2>"$TMP/stderr.out"
+got=$?
+if [ "$got" = 2 ] && ! grep -q Traceback "$TMP/stderr.out"; then
+  echo "ok   [2]: LAM closing after answered ask and work fires"
+else
+  echo "FAIL [$got≠2]: LAM closing after answered ask and work fires"
+  fail=1
+fi
+
+{
+  echo '{"type":"user","isMeta":null,"message":{"content":"go"}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"P1","name":"PushNotification","input":{"message":"Should I use X or Y?"}}]}}'
+  echo '{"type":"user","isMeta":null,"message":{"content":[{"type":"tool_result","tool_use_id":"P1","is_error":true,"content":"network error"}]}}'
+  printf '{"type":"assistant","message":{"content":[{"type":"text","text":%s}]}}\n' \
+    "$(jsonstr "Both approaches work here. Should I use X or Y?")"
+} > "$TMP/t589-err-push.jsonl"
+check 2 "errored push then closing question fires" "$TMP/t589-err-push.jsonl"
+
+mktx "$TMP/t589-start-it-gap.jsonl" "Want me to go on and start it now?"
+check 2 "start-it advice crosses a gap holding the letter n" "$TMP/t589-start-it-gap.jsonl" "" \
+  'Momentum rule'
+
+export SYG_ASK_QUIET_WINDOW='00:00-08:00' SYG_ASK_QUIET_NOW='03:00'
+mktx "$TMP/t589-start-it-quiet.jsonl" "Next unit: TASK-593. Want me to start it now?"
+check 2 "in-window start-it closing gets start-it advice, no write-down block" \
+  "$TMP/t589-start-it-quiet.jsonl" "" \
+  'Momentum rule' '!QUIET HOURS \(window'
+unset SYG_ASK_QUIET_WINDOW SYG_ASK_QUIET_NOW
 
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }
