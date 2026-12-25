@@ -49,6 +49,7 @@ run_raw() {
   local payload="$1"
   shift
   LAST_OUT=$(printf '%s' "$payload" | env -u SYG_COMMAND_RULES_FILE -u XDG_CONFIG_HOME \
+    -u SYG_ASK_QUIET_WINDOW -u SYG_ASK_QUIET_NOW -u SYG_ASK_QUIET_OWNER_ACTIVE_MIN \
     "$@" bash "$HOOK" 2>"$TMP/hook.err")
   LAST_RC=$?
   LAST_ERR=$(cat "$TMP/hook.err")
@@ -395,6 +396,36 @@ elif [ -n "$expected_rules" ] && [ "${trace_line#*DEFAULT_RULES=}" = "$expected_
 else
   fail_row "HOME unset: default path differs from expanduser [trace='$trace_line' expected='$expected_rules']"
 fi
+
+# --- quiet-hours warn (TASK-583): an ask verdict during the window carries one ---
+# --- line naming the window end; deny, allow and out-of-window never do.      ---
+set_rules 'ask git stash pop*\n'
+run_raw "$(bash_payload 'git stash pop')" SYG_COMMAND_RULES_FILE="$RULES" \
+  SYG_ASK_QUIET_WINDOW="22:00-06:00" SYG_ASK_QUIET_NOW="23:30" XDG_STATE_HOME="$TMP/state-qh"
+expect_verdict ask "quiet: in-window ask keeps its verdict"
+text_has "quiet: in-window ask carries the quiet-hours line" \
+  "quiet hours: the owner prompt this ask triggers will sit until 06:00 local — defer the command if it can wait."
+
+set_rules 'deny git stash pop*\n'
+run_raw "$(bash_payload 'git stash pop')" SYG_COMMAND_RULES_FILE="$RULES" \
+  SYG_ASK_QUIET_WINDOW="22:00-06:00" SYG_ASK_QUIET_NOW="23:30" XDG_STATE_HOME="$TMP/state-qh"
+expect_verdict deny "quiet: deny verdict unchanged in-window"
+text_lacks "quiet: the deny text carries no quiet-hours line" "quiet hours:"
+
+set_rules 'ask git stash pop*\n'
+run_raw "$(bash_payload 'git stash pop')" SYG_COMMAND_RULES_FILE="$RULES" \
+  SYG_ASK_QUIET_WINDOW="22:00-06:00" SYG_ASK_QUIET_NOW="09:00" XDG_STATE_HOME="$TMP/state-qh"
+expect_verdict ask "quiet: out-of-window ask"
+text_lacks "quiet: the out-of-window ask carries no quiet-hours line" "quiet hours:"
+
+run_raw "$(bash_payload 'git stash pop')" SYG_COMMAND_RULES_FILE="$RULES" \
+  SYG_ASK_QUIET_WINDOW="bogus" XDG_STATE_HOME="$TMP/state-qh"
+expect_verdict ask "quiet: malformed window ask"
+text_lacks "quiet: the malformed-window ask carries no quiet-hours line" "quiet hours:"
+
+run_raw "$(bash_payload 'git stash pop')" SYG_COMMAND_RULES_FILE="$RULES" XDG_STATE_HOME="$TMP/state-qh"
+expect_verdict ask "quiet: unset window ask"
+text_lacks "quiet: the unset-window ask carries no quiet-hours line" "quiet hours:"
 
 echo "---"
 echo "$count cases"

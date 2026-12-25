@@ -33,6 +33,7 @@ bare-token-binding-reminder	turn-shape
 ask-command-echo-check	ask-command-echo
 ask-pretext-guard	ask-pretext
 ask-pretext-reminder	ask-pretext-reminder
+ask-quiet-hours	ask-quiet-hours
 context-size-reminder	context
 context-block-gate	context-block
 self-matching-pattern-guard	guards-shell
@@ -81,7 +82,7 @@ long-job-chain-guard	long-job-chain
 local-suite-guard	local-suite
 quoted-cmdsub-guard	quoted-cmdsub
 pipe-status-guard	pipe-status
-@profile	full	session driver-lines rules compact-notice compact-streak context-budget route turn-shape context context-block guards-shell guards-outbound guards-commit guards-pr pr-parity pr-watch dispatch api-credit launch-record classifier-ledger handoff-pick-check stale-pick prose-pick next-unit ask-command-echo ask-pretext ask-pretext-reminder status-claim-cite clock-stamp section-write dispatch-spec subagent-alias live-checkout discard worktree-branch push-tree force-push command-rules handback-tasks memory-route security lesson-claim unchecked-admission backlog-priority long-job-chain local-suite quoted-cmdsub pipe-status repo-declaration
+@profile	full	session driver-lines rules compact-notice compact-streak context-budget route turn-shape context context-block guards-shell guards-outbound guards-commit guards-pr pr-parity pr-watch dispatch api-credit launch-record classifier-ledger handoff-pick-check stale-pick prose-pick next-unit ask-command-echo ask-pretext ask-pretext-reminder ask-quiet-hours status-claim-cite clock-stamp section-write dispatch-spec subagent-alias live-checkout discard worktree-branch push-tree force-push command-rules handback-tasks memory-route security lesson-claim unchecked-admission backlog-priority long-job-chain local-suite quoted-cmdsub pipe-status repo-declaration
 @profile	guards	driver-lines guards-shell guards-outbound guards-commit guards-pr pr-parity context context-block dispatch route session api-credit launch-record classifier-ledger live-checkout discard worktree-branch push-tree force-push command-rules handback-tasks backlog-priority long-job-chain local-suite quoted-cmdsub section-write pipe-status
 @profile	none	session driver-lines api-credit launch-record classifier-ledger
 @optin	security repo-declaration
