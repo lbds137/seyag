@@ -267,6 +267,15 @@ else
   echo "FAIL [4ac unallowed branch clause]: $clause_out"; fail=1
 fi
 
+# 4.7 The same argv judged at a real position, then a
+# cap-depth leftover span repeating it after a cd. The argv-only dedup skipped
+# the span occurrence; keyed on the stored (argv, cwd, unknown, env) key it is
+# judged in REPO, whose branch has no upstream, and asks.
+ask "4ad issue-69 shape: real-position push allowed in UPREPO, cap-depth span repeats it in REPO" "$UPREPO" \
+  "git push --force; "'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(cd '"$REPO"'; git push --force)\\\\\\\"\\\"\""' SYG_FORCE_PUSH_ALLOW='feat/*'
+pass "4ae issue-69 dedup pin: same argv in the same dir is still deduped" "$UPREPO" \
+  "git push --force; "'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(git push --force)\\\\\\\"\\\"\""' SYG_FORCE_PUSH_ALLOW='feat/*'
+
 # 5. Temp-root excusal and its seam.
 SEAM_UNSET=1
 pass "5a fixture under the temp dir passes with the seam unset" "$REPO" "git push --force origin main"

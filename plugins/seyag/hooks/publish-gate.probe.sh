@@ -197,6 +197,18 @@ run 2 "substitution under three bash -c wrappers (at the cap) blocks" "$FIX" \
   'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(cd ../two; gh repo edit --visibility=public)\\\\\\\"\\\"\""'
 assert_out "at-cap substitution judged in the dir it cds to" present \
   "would make other/two public"
+# The env unblock covers only FIX's example/one, so the span occurrence in
+# ../two must be judged even though the identical argv at the real position
+# judged to a covered target: pre-fix that covered target was the only one in
+# SLUGS and the command passed; the uncovered sibling makes it block.
+run 2 "issue-69 shape: real-position repo edit, cap-depth span repeats it in ../two" "$FIX" \
+  SYG_PUBLISH_CHECKED=example/one -- \
+  "gh repo edit --visibility=public; "'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(cd ../two; gh repo edit --visibility=public)\\\\\\\"\\\"\""'
+assert_out "issue-69: at-cap span judged in the dir it cds to" present \
+  "would make example/one, other/two public"
+run 0 "issue-69 dedup pin: same argv in the same dir is still deduped" "$FIX" \
+  SYG_PUBLISH_CHECKED=example/one -- \
+  "gh repo edit --visibility=public; "'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(gh repo edit --visibility=public)\\\\\\\"\\\"\""'
 
 # =============================================================================
 # Group 6: case-insensitivity of the enum value
