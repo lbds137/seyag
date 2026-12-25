@@ -52,14 +52,23 @@
 # formal channel is AskUserQuestion ONLY — a PushNotification would reach the
 # owner's phone at night, and the ask hook's deny text forbids it — a closing
 # that says a question is written down until the window's exact end time
-# passes before the verdicts. In-window, a refused ask (an errored or
-# deny-marked `tool_result` for the ask's `tool_use`) does not credit the
-# formal channel — the gate judges the closing instead. A firing banner
-# appends one quiet-hours block (both lane variants) telling the session to
-# write the question down, carry on, and end with that closing. Bound: an ask
-# refused just before the window ends credits the formal channel once the turn
-# ends out-of-window (QUIET None then) — accepted; the owner is reachable
-# again at that point.
+# passes before the verdicts. A firing banner appends one quiet-hours block
+# (both lane variants) telling the session to write the question down, carry
+# on, and end with that closing.
+#
+# Formal-channel credit (TASK-589): errored and deny-marked asks never credit
+# in either window; an answered ask stops crediting once any tool_use follows
+# its tool_result; and PushNotification (out-of-window only) credits only when
+# its tool_result exists and is not errored, it sits after the last answered
+# ask's result (or none exists), and either it is the turn's last tool_use or
+# its input.message carries the same question (casefold + alphanumeric-only
+# substring match in either direction). Bounds: a push as the turn's last
+# tool_use credits a closing question even when its text differs (the owner
+# ruling's literal timing rule), and an answered ask followed only by the
+# closing still credits (no-work-after-answer lenient shape: the owner
+# answered seconds ago). A closing that claims the question is written down
+# (in-window) never gets the start-it advice — its fix is the exact end time
+# (the verdict header's fourth WD field marks it).
 #
 # Pending-marker pass: when the closing line does not end in "?", the final
 # paragraph of the final assistant text (after stripping fenced ```...``` code
@@ -191,70 +200,117 @@ QUIET = quiet_window_state()
 
 FORMAL_TOOLS = {"AskUserQuestion"} if QUIET is not None else {"AskUserQuestion", "PushNotification"}
 
-# Quiet hours: a refused ask is not a formal-channel credit (the TASK-587
-# "refused != failed" wording's Stop-gate twin). In-window, an
-# AskUserQuestion tool_use whose tool_result is an error, or whose content
-# carries the ask hook's deny marker, never showed the owner a live dialog,
-# so it does not count and the gate judges the closing instead.
-# Out-of-window behaviour is unchanged.
-denied_ask_ids = set()
-if QUIET is not None:
-    ask_use_ids = set()
-    for entry in turn:
-        if entry.get("type") != "assistant":
+# Formal-channel credit (TASK-589): one pass over `turn` collects every
+# assistant tool_use (index, name, id, PushNotification message) and every
+# user tool_result (index, is_error, deny-marked). Errored and deny-marked
+# asks never credit in either window; an answered ask credits only when no
+# tool_use of any name sits after its result; a non-errored PushNotification
+# (out-of-window only) credits only after the last answered ask's result and
+# when it is the turn's last tool_use or carries the same question.
+def _has_deny_marker(rc):
+    if isinstance(rc, str):
+        return "QUIET HOURS (ask-quiet-hours" in rc
+    if isinstance(rc, list):
+        joined = "".join(
+            b.get("text", "")
+            for b in rc
+            if isinstance(b, dict)
+            and b.get("type") == "text"
+            and isinstance(b.get("text"), str)
+        )
+        return "QUIET HOURS (ask-quiet-hours" in joined
+    return False
+
+
+tool_uses = []     # (idx, name, id, push_msg)
+tool_results = {}  # tool_use_id -> (idx, is_error, deny_marked)
+seq = 0
+for entry in turn:
+    if not isinstance(entry, dict):
+        continue
+    etype = entry.get("type")
+    if etype not in ("assistant", "user"):
+        continue
+    msg = entry.get("message")
+    if not isinstance(msg, dict):
+        continue
+    content = msg.get("content")
+    if not isinstance(content, list):
+        continue
+    for block in content:
+        if not isinstance(block, dict):
             continue
-        for block in entry.get("message", {}).get("content", []) or []:
-            if (
-                isinstance(block, dict)
-                and block.get("type") == "tool_use"
-                and block.get("name") == "AskUserQuestion"
-                and isinstance(block.get("id"), str)
-                and block["id"]
-            ):
-                ask_use_ids.add(block["id"])
-    for entry in turn:
-        if entry.get("type") != "user":
-            continue
-        for block in entry.get("message", {}).get("content", []) or []:
-            if not isinstance(block, dict) or block.get("type") != "tool_result":
-                continue
+        btype = block.get("type")
+        if etype == "assistant" and btype == "tool_use":
+            tid = block.get("id")
+            tid = tid if isinstance(tid, str) and tid else None
+            name = block.get("name")
+            push_msg = None
+            if name == "PushNotification":
+                inp = block.get("input")
+                if isinstance(inp, dict) and isinstance(inp.get("message"), str) and inp["message"]:
+                    push_msg = inp["message"]
+            tool_uses.append((seq, name, tid, push_msg))
+            seq += 1
+        elif etype == "user" and btype == "tool_result":
             tid = block.get("tool_use_id")
-            if tid not in ask_use_ids:
-                continue
-            if block.get("is_error") is True:
-                denied_ask_ids.add(tid)
-                continue
-            rc = block.get("content")
-            if isinstance(rc, str):
-                if "QUIET HOURS (ask-quiet-hours" in rc:
-                    denied_ask_ids.add(tid)
-            elif isinstance(rc, list):
-                joined = "".join(
-                    b.get("text", "")
-                    for b in rc
-                    if isinstance(b, dict)
-                    and b.get("type") == "text"
-                    and isinstance(b.get("text"), str)
+            if isinstance(tid, str) and tid:
+                tool_results[tid] = (
+                    seq,
+                    block.get("is_error") is True,
+                    _has_deny_marker(block.get("content")),
                 )
-                if "QUIET HOURS (ask-quiet-hours" in joined:
-                    denied_ask_ids.add(tid)
+                seq += 1
 
-used_formal_channel = any(
-    block.get("type") == "tool_use"
-    and block.get("name") in FORMAL_TOOLS
-    and not (
-        QUIET is not None
-        and block.get("name") == "AskUserQuestion"
-        and isinstance(block.get("id"), str)
-        and block["id"] in denied_ask_ids
-    )
-    for entry in turn
-    if entry.get("type") == "assistant"
-    for block in (entry.get("message", {}).get("content", []) or [])
+answered_ask_result_idx = max(
+    (
+        tool_results[tid][0]
+        for _, name, tid, _ in tool_uses
+        if name == "AskUserQuestion"
+        and tid is not None
+        and tid in tool_results
+        and not tool_results[tid][1]
+        and not tool_results[tid][2]
+    ),
+    default=None,
 )
+last_tool_idx = max((u[0] for u in tool_uses), default=None)
 
-if used_formal_channel:
-    print("ok"); sys.exit()
+
+def _norm_question(text):
+    return "".join(ch for ch in text.casefold() if ch.isalnum())
+
+
+def _same_question(push_msg, closing_q):
+    if not push_msg or not closing_q:
+        return False
+    np = _norm_question(push_msg)
+    nc = _norm_question(closing_q)
+    return bool(np and nc) and (np in nc or nc in np)
+
+
+def used_formal_channel(closing_q):
+    if any(
+        tid is not None
+        and tid in tool_results
+        and not tool_results[tid][1]
+        and not tool_results[tid][2]
+        and last_tool_idx < tool_results[tid][0]
+        for _, name, tid, _ in tool_uses
+        if name == "AskUserQuestion"
+    ):
+        return True
+    if "PushNotification" in FORMAL_TOOLS and any(
+        tid is not None
+        and tid in tool_results
+        and not tool_results[tid][1]
+        and (answered_ask_result_idx is None or u_idx > answered_ask_result_idx)
+        and (u_idx == last_tool_idx or _same_question(push_msg, closing_q))
+        for u_idx, name, tid, push_msg in tool_uses
+        if name == "PushNotification"
+    ):
+        return True
+    return False
 
 # Closing text: the Stop envelope's last_assistant_message when present, else
 # the turn's last text block after its last tool call (a tool_use resets the
@@ -280,18 +336,28 @@ else:
 # down (or written to) until the window's exact end time passes — the ask
 # hook's deny text tells the session to end with exactly this shape. The end
 # time must appear verbatim; a wrong time or a missing phrase is not accepted.
+# A closing that CLAIMS a write-down (any end time) is never a start-it
+# closing (TASK-589): its fix is the exact end time, so the verdict header
+# carries a fourth WD field and the banner skips the start-it advice.
+wd_claimed = False
 if QUIET is not None:
     quiet_low = final_text.lower()
-    if ("written down" in quiet_low or "written to" in quiet_low) and QUIET[1] in final_text:
+    if "written down" in quiet_low or "written to" in quiet_low:
+        if QUIET[1] in final_text:
+            print("ok")
+            sys.exit()
+        wd_claimed = True
+
+
+def emit_ask(line, closing_q):
+    if used_formal_channel(closing_q):
         print("ok")
         sys.exit()
-
-
-def emit_ask(line):
     # The bash banner reads the window from a leading QUIET line, so the
-    # multi-line verdict text after it stays parseable.
+    # multi-line verdict text after it stays parseable. A fourth WD field
+    # marks a rejected write-down claim (wrong end time).
     if QUIET is not None:
-        print("QUIET\t" + QUIET[0] + "\t" + QUIET[1])
+        print("QUIET\t" + QUIET[0] + "\t" + QUIET[1] + ("\tWD" if wd_claimed else ""))
     print(line)
     sys.exit()
 
@@ -309,7 +375,7 @@ if not lines_out:
 last_line = re.sub(r"[*_`\s]+$", "", lines_out[-1])
 
 if last_line.endswith("?"):
-    emit_ask("ask\t" + last_line)
+    emit_ask("ask\t" + last_line, last_line)
 
 DEFAULT_PENDING_MARKERS = (
     r"say the word\b|waiting on you\b"
@@ -382,21 +448,26 @@ if raw_markers:
                 ),
                 scope.strip(),
             )
-            emit_ask("ask\tmarker\t" + tripped)
+            emit_ask("ask\tmarker\t" + tripped, tripped)
 
 print("ok")
 PYEOF
 ) || exit 0
 
 # Quiet hours (TASK-583): when the window is active the verdict python
-# prepends one `QUIET<TAB><WIN><TAB><END>` line; strip it and build the banner
-# block both lane variants append before the final separator.
+# prepends one `QUIET<TAB><WIN><TAB><END>` line (a rejected write-down claim
+# adds a fourth WD field, TASK-589); strip it and build the banner block both
+# lane variants append before the final separator.
 QBLOCK=""
+WD_CLAIMED=0
 if [[ $VERDICT == QUIET$'\t'* ]]; then
   quiet_hdr=${VERDICT%%$'\n'*}
   QUIET_WIN=${quiet_hdr#QUIET$'\t'}
   QUIET_END=${QUIET_WIN#*$'\t'}
   QUIET_WIN=${QUIET_WIN%%$'\t'*}
+  WD_TAIL=${QUIET_END#*$'\t'}
+  [ "$WD_TAIL" = "WD" ] && WD_CLAIMED=1
+  QUIET_END=${QUIET_END%%$'\t'*}
   VERDICT=${VERDICT#*$'\n'}
   [ -n "$VERDICT" ] || exit 0
   QBLOCK=$(printf 'QUIET HOURS (window %s): the ask tool will deny non-urgent questions until %s unless the owner is active.\nWrite the question down now (tracking surface or status file), carry on, and end\nwith a closing line saying it is written down until %s. Do not PushNotification\nthe question: it reaches the owner'"'"'s phone.' "$QUIET_WIN" "$QUIET_END" "$QUIET_END")
@@ -427,6 +498,17 @@ if [ -n "${SYG_BQ_NO_RC_LANES:-}" ] && [ -n "${ANTHROPIC_BASE_URL:-}" ]; then
   fi
 fi
 
+START_IT=0
+# grep matches per line, so [^?.] needs no \n exclusion (a bracket \n would
+# exclude the literal letters \ and n — the TASK-589 review found the form
+# with \n missing "go on and" gaps). A rejected write-down claim suppresses
+# the advice: the session already believed it wrote the question down, and
+# its fix is the exact end time, not starting the unit.
+if [ "$WD_CLAIMED" = 0 ] && [ -n "$TRIPPED" ] \
+  && grep -qiE '\b(want me to|shall i|should i|like me to|let me)\b[^?.]*\b(start|begin)\b' <<<"$TRIPPED" 2>/dev/null; then
+  START_IT=1
+fi
+
 cat >&2 << 'MSG'
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 BLOCKING QUESTION — asked in prose, never through a formal channel
@@ -438,7 +520,18 @@ phone and the session stalls until the owner opens the terminal.
 MSG
 [ -n "$TRIPPED" ] && printf >&2 '\n%s\n  %s\n' "$LEAD_IN" "$TRIPPED"
 [ "$LANE_BAD" = 1 ] && printf >&2 '\nnote: SYG_BQ_NO_RC_LANES looks like a broken ERE (grep rejected it), so lane routing is OFF this turn.\n'
-if [ "$LANE_NO_RC" = 1 ]; then
+if [ "$START_IT" = 1 ]; then
+cat >&2 << 'MSG'
+
+This closing asks about starting the session's own next unit. The
+Momentum rule (rules/core.md) already answers it: finishing a unit
+starts the next, no question needed — start the unit now and stop
+again. If the unit genuinely needs the owner (a decision, a gate,
+spend), end on that ask through the formal channel instead:
+AskUserQuestion, or PushNotification beside it (on a no-Remote-Control
+lane, SendMessage your coordinating session).
+MSG
+elif [ "$LANE_NO_RC" = 1 ]; then
 cat >&2 << 'MSG'
 
 Re-surface the pending ask now, then end the turn normally:
@@ -470,8 +563,10 @@ once per turn — the next stop proceeds).
 MSG
 fi
 # Quiet hours (TASK-583): the write-down guidance is lane-independent, so the
-# same block appends on both lane variants, before the final separator.
-[ -n "$QBLOCK" ] && printf >&2 '\n%s\n' "$QBLOCK"
+# same block appends on both lane variants, before the final separator. A
+# start-it closing skips it: the advice is to start the unit, no question
+# remains to write down.
+[ -n "$QBLOCK" ] && [ "$START_IT" = 0 ] && printf >&2 '\n%s\n' "$QBLOCK"
 cat >&2 << 'MSG'
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 MSG
