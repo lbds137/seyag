@@ -380,9 +380,10 @@ class Context:
     def __init__(self):
         self.blocking = []  # (kind, {display owner/repo}, unverifiable?)
         self.visited = set()  # State snapshots the text passes through
-        self.judged = set()  # (argv, cwd, env-snapshot) tuples judged in execution order
+        self.deferral_states = {}  # (span, depth) -> {State.snapshot()} at anchor
         self.leftovers = []  # (span, depth) not placed at a command
         self.leftover_mode = False
+        self.replay_real = False
 
 
 def judge(argv, unwrapped, state, ctx, own_owners):
@@ -469,12 +470,8 @@ def run_command(argv, state, ctx, own_owners):
             return
     if name.rsplit("/", 1)[-1] != "gh":
         return
-    key = (tuple(argv),) + state.snapshot()
-    if ctx.leftover_mode:
-        if key in ctx.judged:
-            return  # already judged at its real position
-    else:
-        ctx.judged.add(key)
+    if ctx.leftover_mode and not ctx.replay_real:
+        return
     judge(argv, unwrapped, state, ctx, own_owners)
 
 
@@ -534,10 +531,9 @@ def check(payload_text):
     walk(cmd, 0, State(payload_cwd, payload_cwd=payload_cwd), ctx,
          lambda argv, state, c: run_command(argv, state, c, own_owners))
 
-    # A substitution span the walk couldn't place at a command (its text
-    # doesn't survive into any word as written, e.g. one holding inner quotes)
-    # is judged against EVERY state the text passed through: block if any
-    # resolves non-own.
+    # Replay deferred substitution spans only from the deferral anchor states
+    # recorded when the walk deferred them; walks from other states are
+    # hypothetical and dropped before judge().
     ctx.leftover_mode = True
     states = sorted(ctx.visited)
     done = set()
@@ -546,7 +542,12 @@ def check(payload_text):
         if (span, depth) in done:
             continue
         done.add((span, depth))
-        for state_cwd, state_env in states:
+        anchors = ctx.deferral_states.get((span, depth), set())
+        for snap in sorted(set(states) | anchors):
+            ctx.replay_real = snap in anchors
+            if not ctx.replay_real:
+                continue
+            state_cwd, state_env = snap
             walk(span, depth, State(state_cwd, dict(state_env), payload_cwd), ctx,
                  lambda argv, state, c: run_command(argv, state, c, own_owners))
 

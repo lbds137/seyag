@@ -496,6 +496,57 @@ def _track_vars(argv, state):
             state.vars["BASH_CMDS"] = None
 
 
+def _subseq_indices(seq, sub):
+    """Start indices where `sub` appears as a contiguous slice of `seq`,
+    distinguishing `_Op` control operators from plain string tokens."""
+    n = len(sub)
+    if not n or n > len(seq):
+        return []
+    return [
+        i
+        for i in range(len(seq) - n + 1)
+        if all(type(a) is type(b) and a == b for a, b in zip(seq[i : i + n], sub))
+    ]
+
+
+def _unplaced_anchor(span, piece_records, entry_snapshots):
+    """Anchor snapshots for a deferred span whose text did not survive into a
+    command's words (e.g. `PR=$(gh ...)` exploded by `_tokens`). Checks single-
+    piece token containment, multi-piece token-stream containment, then joined
+    word containment (backticks / inner quotes), falling back to entry worlds."""
+    span_tokens = _tokens(span)
+    if span_tokens:
+        anchors = set()
+        for piece, _op, p_worlds in piece_records:
+            if p_worlds and _subseq_indices(piece, span_tokens):
+                anchors.update(p_worlds)
+        if anchors:
+            return anchors
+        flat_tokens = []
+        flat_worlds = []
+        for piece, op, p_worlds in piece_records:
+            for tok in piece:
+                flat_tokens.append(tok)
+                flat_worlds.append(p_worlds)
+            flat_tokens.append(op)
+            flat_worlds.append(p_worlds)
+        for idx in _subseq_indices(flat_tokens, span_tokens):
+            if flat_worlds[idx]:
+                anchors.update(flat_worlds[idx])
+        if anchors:
+            return anchors
+        span_words = " ".join(t for t in span_tokens if not isinstance(t, _Op))
+        if span_words:
+            for piece, _op, p_worlds in piece_records:
+                if p_worlds and span_words in " ".join(
+                    t for t in piece if not isinstance(t, _Op)
+                ):
+                    anchors.update(p_worlds)
+            if anchors:
+                return anchors
+    return set(entry_snapshots)
+
+
 def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False):
     """Walk `text`'s commands in EXECUTION order across possible states
     ("worlds", capped at MAX_WORLDS), updating `state` to the final S-path
@@ -518,6 +569,11 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
     tokens, _, scan_text = _tokens_of(text)
     if depth == 0 or not hasattr(ctx, "shell_fed"):
         ctx.shell_fed = names_shell(text)
+    if not hasattr(ctx, "deferral_states"):
+        ctx.deferral_states = {}
+    entry_snapshots = {state.snapshot()}
+    anchored_word = {}
+    piece_records = []
     if skip_single_quoted_spans:
         sq_regions = single_quoted_regions(scan_text)
         pending = []
@@ -626,23 +682,30 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
             return [w], []
         return [w], [before]
 
-    def _take_matched(argv):
+    def _take_matched(argv, in_worlds):
         """The pending substitution spans this command's words spell (`$(span)`
-        or `` `span` ``), removed from `pending` and returned in its order."""
+        or `` `span` ``), removed from `pending` and returned in its order. At
+        `MAX_WRAPPER_DEPTH`, spans stay in `pending` for replay and `in_worlds`
+        are recorded as their deferral anchor."""
         matched = []
-        if pending and depth < MAX_WRAPPER_DEPTH:
+        if pending:
             joined = " ".join(argv)
             for span in list(pending):
                 forms = (f"$({span})", f"`{span}`")
                 if any(f in w for f in forms for w in argv + [joined]):
-                    pending.remove(span)
-                    matched.append(span)
+                    if depth < MAX_WRAPPER_DEPTH:
+                        pending.remove(span)
+                        matched.append(span)
+                    elif in_worlds:
+                        anchored_word.setdefault(span, set()).update(
+                            w.snapshot() for w in in_worlds
+                        )
         return matched
 
     def _run_pipeline(stages, in_worlds):
         if len(stages) == 1:
             argv = stages[0]
-            matched = _take_matched(argv)
+            matched = _take_matched(argv, in_worlds)
             p_s, p_f = [], []
             for w in in_worlds:
                 s1, f1 = _run_one(argv, w.copy(), matched)
@@ -666,7 +729,7 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
 
         acc = [w.copy() for w in in_worlds]
         for argv in stages:
-            matched = _take_matched(argv)
+            matched = _take_matched(argv, acc)
             stage_s, stage_f = [], []
             for w in acc:
                 s1, f1 = _run_one(argv, w.copy(), matched)
@@ -765,16 +828,22 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
         stages = [argv for p in _pipelines(piece) for argv in p]
         if stages:
             if list_op is None or list_op == "&&":
+                piece_worlds = [st.snapshot() for st in S]
                 p_s, p_f = _run_pipeline(stages, S)
                 S = p_s
                 F = _dedup(F + p_f)
             else:
                 if F:
+                    piece_worlds = [st.snapshot() for st in F]
                     p_s, p_f = _run_pipeline(stages, F)
                     S = _dedup(S + p_s)
                     F = p_f
                 else:
+                    piece_worlds = [st.snapshot() for st in list_entry]
                     _run_pipeline(stages, [st.copy() for st in list_entry])
+        else:
+            piece_worlds = [st.snapshot() for st in (S or list_entry or worlds)]
+        piece_records.append((piece, op, piece_worlds))
 
         if op in ("&&", "||"):
             list_op = str(op)
@@ -814,4 +883,9 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
         state.vars = dict(last.vars)
         state.unknown = last.unknown
         state.uncertain = last.uncertain
-    ctx.leftovers.extend((span, depth + 1) for span in pending)
+    for span in pending:
+        anchors = anchored_word.get(span) or _unplaced_anchor(
+            span, piece_records, entry_snapshots
+        )
+        ctx.deferral_states.setdefault((span, depth + 1), set()).update(anchors)
+        ctx.leftovers.append((span, depth + 1))
