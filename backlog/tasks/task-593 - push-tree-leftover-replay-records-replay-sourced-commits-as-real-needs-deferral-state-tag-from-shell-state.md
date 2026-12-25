@@ -33,5 +33,11 @@ Member defects:
 - [ ] Pre-existing (present before #970, found by the advisor): the argv-only dedup drops a real recurrence — same-argv commit in wt-a, a commit in wt-b, the same argv again inside a span; the dedup hit drops the real last commit and a push from wt-b is excused.
 - [ ] Advisor falsification checks 6-7 if touched: self-relocating wrappers (env -C, make -C) that change directory at a walked depth should mark the state unknown; if the tag lands in the shared replay loop, run the other six walkers' probes — keep it push_tree-local if any depends on phantom-world detections.
 
+Riders from #970's merge review (round 3, all low, none blocking):
+
+- [ ] Flip the upstream-submission-guard r3 known-over-block row back to exit 0 once the deferral-state/span-identity design lands: `PR=$(gh pr create --fill); cd ../fork` pins exit 2 though the real call runs in OWN (documented in the probe as erring closed; the 3000-call replay found no real-traffic hits).
+- [ ] CHANGELOG 0.12.5 wording, rides this unit's PR (it edits the file for its own bullet): drop "every" (only six of seven walkers are fixed), stop describing the lib walkers as "keyed on argv alone" (they stored rich keys and matched only the argv part), and drop the internal TASK-593 reference from the user-facing entry.
+- [ ] Shared judgment-key helper next to `State.snapshot()` — four lib sites still hand-build `(argv, cwd, unknown, sorted env[, worktrees])`, and stored-key/lookup drift is the #970 bug class; rides the next PR touching those four files, not necessarily this one.
+
 Promote trigger: FIRED 2026-12-25 (coordinating session's ruling: the residual choice is an engineering call, decided as the fail-closed stopgap; review round 2 then found that stopgap fail-open for span-only events - an at-cap push after a cross-tree commit passes where main blocks, an at-cap-only commit loses its record - and #970 reverted push_tree entirely, back to main's exact bytes). This is the promoted next unit: push_tree meanwhile carries only the pre-existing argv-dedup defect below, and the deferral-state tag resolves every replay-recording shape including the round-2 ones.
 <!-- SECTION:DESCRIPTION:END -->
