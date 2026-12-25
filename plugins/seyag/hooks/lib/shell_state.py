@@ -617,8 +617,10 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
             pending.append(scan_text[s:e])
     else:
         pending = list(executed_spans(scan_text, ctx.shell_fed))
+    heredoc_spans = set()
     if scan_text != text:
-        pending.extend(heredoc_body_spans(text))
+        heredoc_spans = set(heredoc_body_spans(text))
+        pending.extend(heredoc_spans)
     merged = []
     t_idx = 0
     while t_idx < len(tokens):
@@ -911,8 +913,16 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
         state.unknown = last.unknown
         state.uncertain = last.uncertain
     for span in pending:
-        anchors = anchored_word.get(span) or _unplaced_anchor(
-            span, piece_records, entry_snapshots
-        )
+        if span in heredoc_spans:
+            # A heredoc body's containment match is coincidence (its text is in no
+            # argv), so only the union is sound; word-spelled cap-depth spans keep
+            # _take_matched and argv-spelled unplaced spans keep the ladder.
+            anchors = set(entry_snapshots)
+            for _piece, _op, p_worlds in piece_records:
+                anchors.update(p_worlds)
+        else:
+            anchors = anchored_word.get(span) or _unplaced_anchor(
+                span, piece_records, entry_snapshots
+            )
         ctx.deferral_states.setdefault((span, depth + 1), set()).update(anchors)
         ctx.leftovers.append((span, depth + 1))

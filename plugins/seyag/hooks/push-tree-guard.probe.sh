@@ -350,6 +350,17 @@ hook 0 "t593 unknown heredoc prior commit A" "$WT_A" "git commit -m x" t593unk
 hook 0 "t593 unknown heredoc command" "$WT_B" $'cd "$X" && cat <<EOF\n$(git commit -m x)\nEOF' t593unk
 expect_record "t593 unknown heredoc records unknown-tree" t593unk ""
 
+# Round 2: heredoc spans bypass containment tiers (only full world union is
+# sound), and multi-anchor multi-command spans fold disagreeing slices.
+hook 0 "t593r2 heredoc piece-match command" "$WT_A" $'git commit -m x; cd ../wt-b && cat <<EOF\n$(git commit -m x)\nEOF' t593r2pm
+expect_record "t593r2 heredoc piece-match" t593r2pm ""
+
+hook 0 "t593r2 heredoc multi-anchor multi-cmd command" "$WT_B" $'cd ../wt-a && cat <<EOF\n$(true; git commit -m x)\nEOF' t593r2ma
+expect_record "t593r2 heredoc multi-anchor multi-cmd" t593r2ma ""
+
+hook 0 "t593r2 heredoc aligned anchors stay concrete command" "$WT_A" $'cd ../wt-c && cat <<EOF\n$(cd ../wt-b && git commit -m x)\nEOF' t593r2al
+expect_record "t593r2 heredoc aligned anchors stay concrete" t593r2al "$WT_B"
+
 echo "---"
 echo "$count cases"
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }
