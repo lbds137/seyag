@@ -5,7 +5,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.12.5 - 2026-12-25
 
 ### Bug Fixes
-- **hooks:** the leftover-replay dedup of every substitution-span walker keyed on argv alone, so a cap-depth span repeating an already-judged command after a `cd` (or in a changed environment) was skipped as already judged — an ungated command for the submission guards, an ungated publish for publish-gate (issue #69). The dedup now compares the full judgment-exact key (argv, directory, environment) at all seven sites: upstream-submission-guard, publish-gate, force-push, discard, live-checkout, worktree-branch and push-tree; same argv in the same directory stays deduped (#970)
+- **hooks:** the leftover-replay dedup of every substitution-span walker keyed on argv alone, so a cap-depth span repeating an already-judged command after a `cd` (or in a changed environment) was skipped as already judged — an ungated command for the submission guards, an ungated publish for publish-gate (issue #69). The dedup now compares the full judgment-exact key (argv, directory, environment) at six of the seven walkers: upstream-submission-guard, publish-gate, force-push, discard, live-checkout and worktree-branch — push-tree is excluded (its replay also writes the recorded commit tree; its fix is TASK-593's deferral-state tag); same argv in the same directory stays deduped (#970)
 
 ## 0.12.4 - 2026-12-25
 
