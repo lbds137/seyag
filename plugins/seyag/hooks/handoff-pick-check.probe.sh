@@ -1551,6 +1551,6 @@ XDG_STATE_HOME="$TMP/state24-r3b" check 2 "24-r3b: unwired Edit with a Checkpoin
 file_span "$HOOK" "hook text carries the compact-fallback branch (start the unit, record keep)" \
   'that unit instead, record `keep`'
 file_span "$CORE" "core.md carries the compact-fallback branch (start the unit, record keep)" \
-  'start that unit and record `keep`; owner-needing units stop and name it.'
+  'start it and record `keep`; owner-needing units stop and name it.'
 
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }
