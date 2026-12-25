@@ -646,7 +646,48 @@ export SYG_ASK_QUIET_WINDOW='00:00-08:00' SYG_ASK_QUIET_NOW='03:00'
 mktx "$TMP/t589-start-it-quiet.jsonl" "Next unit: TASK-593. Want me to start it now?"
 check 2 "in-window start-it closing gets start-it advice, no write-down block" \
   "$TMP/t589-start-it-quiet.jsonl" "" \
-  'Momentum rule' '!QUIET HOURS \(window'
+  'Momentum rule' '!PushNotification beside it' 'write the question down until 08:00' '!QUIET HOURS \(window'
 unset SYG_ASK_QUIET_WINDOW SYG_ASK_QUIET_NOW
+
+{
+  echo '{"type":"user","isMeta":null,"message":{"content":"go"}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"A1","name":"AskUserQuestion","input":{}},{"type":"tool_use","id":"R1","name":"Read","input":{}}]}}'
+  echo '{"type":"user","isMeta":null,"message":{"content":[{"type":"tool_result","tool_use_id":"A1","is_error":false,"content":"option 1"},{"type":"tool_result","tool_use_id":"R1","is_error":false,"content":"ok"}]}}'
+  printf '{"type":"assistant","message":{"content":[{"type":"text","text":%s}]}}\n' \
+    "$(jsonstr "Both approaches work here. Should I use X or Y?")"
+} > "$TMP/t589-ask-parallel.jsonl"
+check 0 "parallel tool in the ask's record still credits" "$TMP/t589-ask-parallel.jsonl"
+
+{
+  echo '{"type":"user","isMeta":null,"message":{"content":"go"}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"A1","name":"AskUserQuestion","input":{}}]}}'
+  printf '{"type":"assistant","message":{"content":[{"type":"text","text":%s}]}}\n' \
+    "$(jsonstr "Both approaches work here. Should I use X or Y?")"
+} > "$TMP/t589-ask-missing-res.jsonl"
+check 0 "missing result on the turn's last formal ask still credits" "$TMP/t589-ask-missing-res.jsonl"
+
+{
+  echo '{"type":"user","isMeta":null,"message":{"content":"go"}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"A1","name":"AskUserQuestion","input":{}}]}}'
+  echo '{"type":"user","isMeta":null,"message":{"content":[{"type":"tool_result","tool_use_id":"A1","is_error":false,"content":[{"type":"text","text":"QUIET HOURS (ask-quiet-hours, window 22:00-06:00): this question waits until 06:00 local."}]}]}}'
+  printf '{"type":"assistant","message":{"content":[{"type":"text","text":%s}]}}\n' \
+    "$(jsonstr "Both approaches work here. Should I use X or Y?")"
+} > "$TMP/t589-deny-list.jsonl"
+check 2 "deny-marked list-content result out of window fires" "$TMP/t589-deny-list.jsonl"
+
+mktx "$TMP/t589-let-me-know.jsonl" "Let me know whether to start the prod migration?"
+check 2 "let-me-know closing keeps the formal-channel advice" "$TMP/t589-let-me-know.jsonl" "" \
+  'Re-surface the pending ask' '!Momentum rule'
+
+{
+  echo '{"type":"user","isMeta":null,"message":{"content":"go"}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"P1","name":"PushNotification","input":{"message":"Deploy ready for review"}}]}}'
+  echo '{"type":"user","isMeta":null,"message":{"content":[{"type":"tool_result","tool_use_id":"P1","is_error":false,"content":"sent"}]}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"R1","name":"Read","input":{}}]}}'
+  echo '{"type":"user","isMeta":null,"message":{"content":[{"type":"tool_result","tool_use_id":"R1","is_error":false,"content":"ok"}]}}'
+  printf '{"type":"assistant","message":{"content":[{"type":"text","text":%s}]}}\n' \
+    "$(jsonstr "Ready?")"
+} > "$TMP/t589-push-short.jsonl"
+check 2 "short closing is not credited by a containing push" "$TMP/t589-push-short.jsonl"
 
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

@@ -57,18 +57,26 @@
 # on, and end with that closing.
 #
 # Formal-channel credit (TASK-589): errored and deny-marked asks never credit
-# in either window; an answered ask stops crediting once any tool_use follows
-# its tool_result; and PushNotification (out-of-window only) credits only when
-# its tool_result exists and is not errored, it sits after the last answered
-# ask's result (or none exists), and either it is the turn's last tool_use or
-# its input.message carries the same question (casefold + alphanumeric-only
-# substring match in either direction). Bounds: a push as the turn's last
-# tool_use credits a closing question even when its text differs (the owner
-# ruling's literal timing rule), and an answered ask followed only by the
-# closing still credits (no-work-after-answer lenient shape: the owner
-# answered seconds ago). A closing that claims the question is written down
+# in either window; an errored tool_result covers the owner rejecting the
+# dialog too, so after a rejection a fresh prose question is judged instead of
+# credited. An answered ask stops crediting once any tool_use follows its
+# tool_result; and PushNotification (out-of-window only) credits only when its
+# tool_result is not errored (or missing on the turn's last tool_use), it sits
+# after the last answered ask's result (or none exists), and either it is the
+# turn's last tool_use or its input.message carries the same question
+# (casefold + alphanumeric-only substring match in either direction, >= 12
+# chars on both sides). Bounds: a push as the turn's last tool_use credits a
+# closing question even when its text differs (the owner ruling's literal
+# timing rule), and an answered ask followed only by the closing still credits
+# (no-work-after-answer lenient shape: the owner answered seconds ago). A
+# missing tool_result on the turn's last formal tool_use also credits
+# (transcript-lag bound; missing results on earlier tool_uses stay
+# non-crediting). A closing that claims the question is written down
 # (in-window) never gets the start-it advice — its fix is the exact end time
-# (the verdict header's fourth WD field marks it).
+# (the verdict header's fourth WD field marks it). The accepted start-it
+# residual is a "should/want + start/begin" closing about a gate or spend unit
+# — its fallback sentence still routes those to the formal channel, and the
+# negative row pins the "let me know" form.
 #
 # Pending-marker pass: when the closing line does not end in "?", the final
 # paragraph of the final assistant text (after stripping fenced ```...``` code
@@ -286,26 +294,35 @@ def _same_question(push_msg, closing_q):
         return False
     np = _norm_question(push_msg)
     nc = _norm_question(closing_q)
-    return bool(np and nc) and (np in nc or nc in np)
+    # Require >= 12 normalized chars on both sides so short closings ("Ready?") cannot falsely match a containing push.
+    return len(np) >= 12 and len(nc) >= 12 and (np in nc or nc in np)
 
 
 def used_formal_channel(closing_q):
     if any(
-        tid is not None
-        and tid in tool_results
-        and not tool_results[tid][1]
-        and not tool_results[tid][2]
-        and last_tool_idx < tool_results[tid][0]
-        for _, name, tid, _ in tool_uses
+        (
+            tid is not None
+            and tid in tool_results
+            and not tool_results[tid][1]
+            and not tool_results[tid][2]
+            and last_tool_idx < tool_results[tid][0]
+        )
+        or (tid not in tool_results and u_idx == last_tool_idx)
+        for u_idx, name, tid, _ in tool_uses
         if name == "AskUserQuestion"
     ):
         return True
     if "PushNotification" in FORMAL_TOOLS and any(
-        tid is not None
-        and tid in tool_results
-        and not tool_results[tid][1]
-        and (answered_ask_result_idx is None or u_idx > answered_ask_result_idx)
-        and (u_idx == last_tool_idx or _same_question(push_msg, closing_q))
+        (answered_ask_result_idx is None or u_idx > answered_ask_result_idx)
+        and (
+            (
+                tid is not None
+                and tid in tool_results
+                and not tool_results[tid][1]
+                and (u_idx == last_tool_idx or _same_question(push_msg, closing_q))
+            )
+            or (tid not in tool_results and u_idx == last_tool_idx)
+        )
         for u_idx, name, tid, push_msg in tool_uses
         if name == "PushNotification"
     ):
@@ -459,6 +476,7 @@ PYEOF
 # adds a fourth WD field, TASK-589); strip it and build the banner block both
 # lane variants append before the final separator.
 QBLOCK=""
+QUIET_END=""
 WD_CLAIMED=0
 if [[ $VERDICT == QUIET$'\t'* ]]; then
   quiet_hdr=${VERDICT%%$'\n'*}
@@ -505,7 +523,7 @@ START_IT=0
 # the advice: the session already believed it wrote the question down, and
 # its fix is the exact end time, not starting the unit.
 if [ "$WD_CLAIMED" = 0 ] && [ -n "$TRIPPED" ] \
-  && grep -qiE '\b(want me to|shall i|should i|like me to|let me)\b[^?.]*\b(start|begin)\b' <<<"$TRIPPED" 2>/dev/null; then
+  && grep -qiE '\b(want me to|shall i|should i|like me to)\b[^?.]*\b(start|begin)\b' <<<"$TRIPPED" 2>/dev/null; then
   START_IT=1
 fi
 
@@ -521,6 +539,19 @@ MSG
 [ -n "$TRIPPED" ] && printf >&2 '\n%s\n  %s\n' "$LEAD_IN" "$TRIPPED"
 [ "$LANE_BAD" = 1 ] && printf >&2 '\nnote: SYG_BQ_NO_RC_LANES looks like a broken ERE (grep rejected it), so lane routing is OFF this turn.\n'
 if [ "$START_IT" = 1 ]; then
+  if [ -n "$QBLOCK" ]; then
+cat >&2 << MSG
+
+This closing asks about starting the session's own next unit. The
+Momentum rule (rules/core.md) already answers it: finishing a unit
+starts the next, no question needed — start the unit now and stop
+again. If the unit genuinely needs the owner (a decision, a gate,
+spend), write the question down until $QUIET_END (tracking surface
+or status file), carry on, and stop again — the ask tool will
+deny non-urgent questions until then, and PushNotification
+would reach the owner's phone.
+MSG
+  else
 cat >&2 << 'MSG'
 
 This closing asks about starting the session's own next unit. The
@@ -531,6 +562,7 @@ spend), end on that ask through the formal channel instead:
 AskUserQuestion, or PushNotification beside it (on a no-Remote-Control
 lane, SendMessage your coordinating session).
 MSG
+  fi
 elif [ "$LANE_NO_RC" = 1 ]; then
 cat >&2 << 'MSG'
 
@@ -564,8 +596,8 @@ MSG
 fi
 # Quiet hours (TASK-583): the write-down guidance is lane-independent, so the
 # same block appends on both lane variants, before the final separator. A
-# start-it closing skips it: the advice is to start the unit, no question
-# remains to write down.
+# start-it closing skips it: its in-window variant already carries the
+# write-down fallback.
 [ -n "$QBLOCK" ] && [ "$START_IT" = 0 ] && printf >&2 '\n%s\n' "$QBLOCK"
 cat >&2 << 'MSG'
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
