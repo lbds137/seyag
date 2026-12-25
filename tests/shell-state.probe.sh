@@ -592,6 +592,43 @@ check(
     (False, BASE),
 )
 
+# --- _unplaced_anchor tiers and deferral_states --------------------------------
+# Tier 1: single-piece token containment (r3 PR=$(...) shape).
+_, ctx, _ = run("cd a; PR=$(gh pr create --fill)")
+check(
+    "deferral_states tier 1: single-piece token containment anchors at the owning piece",
+    {s[:2] for s in ctx.deferral_states[("gh pr create --fill", 1)]},
+    {(BASE + "/a", ())},
+)
+# Tier 2: multi-piece flattened containment (span itself holds `;`).
+_, ctx, _ = run("cd a && PR=$(true; gh pr create --fill) && cd .. && true")
+check(
+    "deferral_states tier 2: multi-piece flattened containment anchors at the span's first piece",
+    {s[:2] for s in ctx.deferral_states[("true; gh pr create --fill", 1)]},
+    {(BASE + "/a", ())},
+)
+# Tier 3: joined-word containment (inner quotes split word tokens).
+_, ctx, _ = run('cd a && echo "$(gh pr create --title "a b" --fill)" && cd .. && true')
+check(
+    "deferral_states tier 3: joined-word containment anchors at the enclosing command piece",
+    {s[:2] for s in ctx.deferral_states[('gh pr create --title "a b" --fill', 1)]},
+    {(BASE + "/a", ())},
+)
+# Tier 4: fallback for unplaceable heredoc spans returns union of piece worlds + entry.
+_, ctx, _ = run("cd a && cat <<EOF\n$(true)\nEOF")
+check(
+    "deferral_states tier 4: heredoc fallback returns union of piece worlds plus entry",
+    {s[:2] for s in ctx.deferral_states[("true", 1)]},
+    {(BASE, ()), (BASE + "/a", ())},
+)
+# Unknown flag is recorded alongside cwd and env in deferral_states.
+_, ctx, _ = run('cd "$NOPE" && cat <<EOF\n$(true)\nEOF', started())
+check(
+    "deferral_states preserves unknown flag on anchor snapshots",
+    (BASE, (), True) in ctx.deferral_states[("true", 1)],
+    True,
+)
+
 print("---")
 if failures:
     print(f"{failures} shell-state case(s) failed")

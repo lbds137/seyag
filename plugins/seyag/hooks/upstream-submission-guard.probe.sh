@@ -414,6 +414,10 @@ run 0 "r3: unquoted capture, then cd into the fork (in order)" "$OWN" -- \
   'PR=$(gh pr create --fill); cd ../fork'
 run 2 "t593 post-cd capture blocks" "$OWN" -- \
   'cd ../fork; PR=$(gh pr create --fill)'
+run 2 "t593 heredoc after cd blocks" "$OWN" -- \
+  "cd ../fork && cat <<EOF${NL}\$(gh pr create --fill)${NL}EOF"
+run 2 "t593 env -C into fork blocks" "$OWN" -- \
+  "env -C ../fork gh pr create --fill"
 run 2 "r3: cd inside a quoted substitution applies within it" "$OWN" -- \
   'echo "$(cd ../fork && gh pr create --fill)"'
 run 0 "r3: cd inside a substitution doesn't leak out" "$OWN" -- \

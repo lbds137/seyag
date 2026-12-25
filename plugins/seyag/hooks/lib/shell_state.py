@@ -338,6 +338,18 @@ def apply_dir_builtin(argv, state):
     return True
 
 
+def effective_state(state, info):
+    """Apply a runner chdir (`env -C`, `sudo -D`) to a copy of `state`."""
+    if not info.get("chdir"):
+        return state
+    copy = state.copy()
+    if info.get("chdir_dir") is None:
+        copy.unknown = True
+    else:
+        chdir(copy, info["chdir_dir"])
+    return copy
+
+
 def _tokens_of(text):
     body_free = strip_heredoc_bodies(text)
     tokens = _tokens(body_free)
@@ -496,6 +508,11 @@ def _track_vars(argv, state):
             state.vars["BASH_CMDS"] = None
 
 
+def _anchor_snapshot(st):
+    """`(cwd, sorted env items, unknown)` for recording/replaying deferral anchors."""
+    return (st.cwd, tuple(sorted(st.env.items())), st.unknown)
+
+
 def _subseq_indices(seq, sub):
     """Start indices where `sub` appears as a contiguous slice of `seq`,
     distinguishing `_Op` control operators from plain string tokens."""
@@ -513,7 +530,8 @@ def _unplaced_anchor(span, piece_records, entry_snapshots):
     """Anchor snapshots for a deferred span whose text did not survive into a
     command's words (e.g. `PR=$(gh ...)` exploded by `_tokens`). Checks single-
     piece token containment, multi-piece token-stream containment, then joined
-    word containment (backticks / inner quotes), falling back to entry worlds."""
+    word containment (backticks / inner quotes); falls back to the union of
+    every walked piece world in this call plus `entry_snapshots`."""
     span_tokens = _tokens(span)
     if span_tokens:
         anchors = set()
@@ -544,7 +562,10 @@ def _unplaced_anchor(span, piece_records, entry_snapshots):
                     anchors.update(p_worlds)
             if anchors:
                 return anchors
-    return set(entry_snapshots)
+    out = set(entry_snapshots)
+    for _piece, _op, p_worlds in piece_records:
+        out.update(p_worlds)
+    return out
 
 
 def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False):
@@ -555,6 +576,12 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
     does. Both run in a child shell, so each walks a COPY of the world. At
     MAX_WRAPPER_DEPTH a substitution is not walked inline but left over, so
     the caller's replay still judges it.
+
+    Outputs on `ctx`: `ctx.visited` (all visited `State.snapshot()` values),
+    `ctx.leftovers` (`(span, depth + 1)` tuples for deferred spans), and
+    `ctx.deferral_states` (lazily created on `ctx` if absent, mapping each
+    `(span, depth + 1)` in `ctx.leftovers` to the set of
+    `(cwd, sorted-env, unknown)` anchor snapshots at deferral time).
 
     With `skip_single_quoted_spans=True` (the caller decides the gate on the
     top-level text, e.g. via `prose_skip_safe`, and `walk` threads the boolean
@@ -571,7 +598,7 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
         ctx.shell_fed = names_shell(text)
     if not hasattr(ctx, "deferral_states"):
         ctx.deferral_states = {}
-    entry_snapshots = {state.snapshot()}
+    entry_snapshots = {_anchor_snapshot(state)}
     anchored_word = {}
     piece_records = []
     if skip_single_quoted_spans:
@@ -698,7 +725,7 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
                         matched.append(span)
                     elif in_worlds:
                         anchored_word.setdefault(span, set()).update(
-                            w.snapshot() for w in in_worlds
+                            _anchor_snapshot(w) for w in in_worlds
                         )
         return matched
 
@@ -828,21 +855,21 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
         stages = [argv for p in _pipelines(piece) for argv in p]
         if stages:
             if list_op is None or list_op == "&&":
-                piece_worlds = [st.snapshot() for st in S]
+                piece_worlds = [_anchor_snapshot(st) for st in S]
                 p_s, p_f = _run_pipeline(stages, S)
                 S = p_s
                 F = _dedup(F + p_f)
             else:
                 if F:
-                    piece_worlds = [st.snapshot() for st in F]
+                    piece_worlds = [_anchor_snapshot(st) for st in F]
                     p_s, p_f = _run_pipeline(stages, F)
                     S = _dedup(S + p_s)
                     F = p_f
                 else:
-                    piece_worlds = [st.snapshot() for st in list_entry]
+                    piece_worlds = [_anchor_snapshot(st) for st in list_entry]
                     _run_pipeline(stages, [st.copy() for st in list_entry])
         else:
-            piece_worlds = [st.snapshot() for st in (S or list_entry or worlds)]
+            piece_worlds = [_anchor_snapshot(st) for st in (S or list_entry or worlds)]
         piece_records.append((piece, op, piece_worlds))
 
         if op in ("&&", "||"):

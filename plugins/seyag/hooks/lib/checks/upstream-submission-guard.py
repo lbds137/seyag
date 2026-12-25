@@ -41,7 +41,7 @@ if _LIB not in sys.path:
 
 import json_fields
 from shell_quotes import strip_redirections, unwrap_runners
-from shell_state import State, TRACKED_ENV, apply_dir_builtin, expand_home, walk
+from shell_state import State, TRACKED_ENV, apply_dir_builtin, effective_state, expand_home, walk
 from upstream_guard_lib import git_remotes_targets, load_own_owners, parse_repo_value
 
 _STANCE_LINES = """\
@@ -380,10 +380,8 @@ class Context:
     def __init__(self):
         self.blocking = []  # (kind, {display owner/repo}, unverifiable?)
         self.visited = set()  # State snapshots the text passes through
-        self.deferral_states = {}  # (span, depth) -> {State.snapshot()} at anchor
+        self.deferral_states = {}  # (span, depth) -> {(cwd, env, unknown)} at anchor
         self.leftovers = []  # (span, depth) not placed at a command
-        self.leftover_mode = False
-        self.replay_real = False
 
 
 def judge(argv, unwrapped, state, ctx, own_owners):
@@ -470,9 +468,7 @@ def run_command(argv, state, ctx, own_owners):
             return
     if name.rsplit("/", 1)[-1] != "gh":
         return
-    if ctx.leftover_mode and not ctx.replay_real:
-        return
-    judge(argv, unwrapped, state, ctx, own_owners)
+    judge(argv, unwrapped, effective_state(state, info), ctx, own_owners)
 
 
 def _fields(payload_text):
@@ -532,10 +528,7 @@ def check(payload_text):
          lambda argv, state, c: run_command(argv, state, c, own_owners))
 
     # Replay deferred substitution spans only from the deferral anchor states
-    # recorded when the walk deferred them; walks from other states are
-    # hypothetical and dropped before judge().
-    ctx.leftover_mode = True
-    states = sorted(ctx.visited)
+    # recorded when the walk deferred them.
     done = set()
     while ctx.leftovers:
         span, depth = ctx.leftovers.pop(0)
@@ -543,12 +536,10 @@ def check(payload_text):
             continue
         done.add((span, depth))
         anchors = ctx.deferral_states.get((span, depth), set())
-        for snap in sorted(set(states) | anchors):
-            ctx.replay_real = snap in anchors
-            if not ctx.replay_real:
-                continue
-            state_cwd, state_env = snap
-            walk(span, depth, State(state_cwd, dict(state_env), payload_cwd), ctx,
+        for state_cwd, state_env, state_unknown in sorted(anchors):
+            st = State(state_cwd, dict(state_env), payload_cwd)
+            st.unknown = state_unknown
+            walk(span, depth, st, ctx,
                  lambda argv, state, c: run_command(argv, state, c, own_owners))
 
     if not ctx.blocking:
