@@ -61,7 +61,7 @@ unset SYG_BQ_NO_RC_LANES ANTHROPIC_BASE_URL SYG_BQ_PENDING_MARKERS \
 
 # --- 1. the core fire case ---------------------------------------------------
 mktx "$TMP/a.jsonl" "Both approaches work here. Should I use X or Y?"
-check 2 "closing question, no formal channel this turn" "$TMP/a.jsonl"
+check 2 "closing question, no formal channel this turn" "$TMP/a.jsonl" "" 'used neither'
 # shellcheck source=tests/deep-line-row.sh
 . "$SCRIPT_DIR/../../../tests/deep-line-row.sh" || { echo "FAIL: cannot source tests/deep-line-row.sh"; exit 1; }
 deep_row "closing question: deep line between good lines still fires" 2 "$TMP/a.jsonl" '{"stop_hook_active":false,"transcript_path":"TX"}'
@@ -158,7 +158,7 @@ check 2 "fire banner quotes the tripped line" "$TMP/a.jsonl" "" \
 # --- 11. lane routing: no-RC lanes get SendMessage advice ---------------------
 export SYG_BQ_NO_RC_LANES='z\.ai' ANTHROPIC_BASE_URL='https://api.z.ai/api/anthropic'
 check 2 "no-RC lane routes the ask through SendMessage" "$TMP/a.jsonl" "" \
-  'no Remote Control' 'SendMessage'
+  'no Remote Control' 'SendMessage' 'never went' '!prose ask'
 unset SYG_BQ_NO_RC_LANES ANTHROPIC_BASE_URL
 
 check 2 "lane vars unset keeps the default advice" "$TMP/a.jsonl" "" \
@@ -673,10 +673,31 @@ check 0 "NO_RC lane boundary-less transcript with SendMessage credits" "$TMP/nor
     "$(jsonstr "Both approaches work here. Should I use X or Y?")"
 } > "$TMP/norc-ask-nobound.jsonl"
 check 2 "NO_RC lane boundary-less transcript with only the ask tool fires" "$TMP/norc-ask-nobound.jsonl"
-SYG_ASK_QUIET_WINDOW="22:00-06:00" SYG_ASK_QUIET_NOW="23:30" check 0 "NO_RC lane in-window: SendMessage still credits (no-RC routing wins over quiet hours)" "$TMP/norc-send-same.jsonl"
+{
+  echo '{"type":"user","isMeta":null,"message":{"content":"go"}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"P1","name":"PushNotification","input":{"message":"Should I use X or Y?"}}]}}'
+  echo '{"type":"user","isMeta":null,"message":{"content":[{"type":"tool_result","tool_use_id":"P1","is_error":false,"content":"sent"}]}}'
+  printf '{"type":"assistant","message":{"content":[{"type":"text","text":%s}]}}\n' \
+    "$(jsonstr "Both approaches work here. Should I use X or Y?")"
+} > "$TMP/norc-push-same.jsonl"
+check 2 "NO_RC lane PushNotification with the question does not credit" "$TMP/norc-push-same.jsonl" "" \
+  'SendMessage' 'no Remote Control'
+SYG_ASK_QUIET_WINDOW="22:00-06:00" SYG_ASK_QUIET_NOW="23:30" check 0 "NO_RC lane in-window: SendMessage still credits (no-RC routing wins over quiet hours for crediting)" "$TMP/norc-send-same.jsonl"
+SYG_ASK_QUIET_WINDOW="22:00-06:00" SYG_ASK_QUIET_NOW="23:30" check 2 "NO_RC lane in-window start-it: write-down plus SendMessage, no push advice" "$TMP/t589-start-it.jsonl" "" \
+  'Momentum rule' 'write the question down until 06:00' '!PushNotification would reach' '!QUIET HOURS \(window'
 check 2 "NO_RC lane start-it closing keeps start-it precedence with SendMessage advice" "$TMP/t589-start-it.jsonl" "" \
   'Momentum rule' 'SendMessage'
 unset SYG_BQ_NO_RC_LANES ANTHROPIC_BASE_URL
+
+{
+  echo '{"type":"user","isMeta":null,"message":{"content":"go"}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"S1","name":"SendMessage","input":{"message":"Should I use X or Y?"}}]}}'
+  echo '{"type":"user","isMeta":null,"message":{"content":[{"type":"tool_result","tool_use_id":"S1","is_error":false,"content":"relayed"}]}}'
+  printf '{"type":"assistant","message":{"content":[{"type":"text","text":%s}]}}\n' \
+    "$(jsonstr "Both approaches work here. Should I use X or Y?")"
+} > "$TMP/nolane-send-same.jsonl"
+check 2 "normal lane SendMessage with the question does not credit" "$TMP/nolane-send-same.jsonl" "" \
+  'AskUserQuestion' '!SendMessage'
 
 {
   echo '{"type":"user","isMeta":null,"message":{"content":"go"}}'

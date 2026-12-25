@@ -568,6 +568,18 @@ if [ "$WD_CLAIMED" = 0 ] && [ -n "$TRIPPED" ] \
   START_IT=1
 fi
 
+if [ "$LANE_NO_RC" = 1 ]; then
+cat >&2 << 'MSG'
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+BLOCKING QUESTION — asked in prose, never through a formal channel
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Your closing message ends on a question, but this turn never went
+through this lane's formal channel (SendMessage). On a
+no-Remote-Control lane the ask tool and PushNotification are
+invisible to the owner, so a prose-only ask stalls until the owner
+opens the terminal.
+MSG
+else
 cat >&2 << 'MSG'
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 BLOCKING QUESTION — asked in prose, never through a formal channel
@@ -577,10 +589,24 @@ AskUserQuestion nor PushNotification. Remote control surfaces only
 formal tool decision points, so a prose-only ask is invisible on the
 phone and the session stalls until the owner opens the terminal.
 MSG
+fi
 [ -n "$TRIPPED" ] && printf >&2 '\n%s\n  %s\n' "$LEAD_IN" "$TRIPPED"
 [ "$LANE_BAD" = 1 ] && printf >&2 '\nnote: SYG_BQ_NO_RC_LANES looks like a broken ERE (grep rejected it), so lane routing is OFF this turn.\n'
 if [ "$START_IT" = 1 ]; then
   if [ -n "$QBLOCK" ]; then
+    if [ "$LANE_NO_RC" = 1 ]; then
+cat >&2 << MSG
+
+This closing asks about starting the session's own next unit. The
+Momentum rule (rules/core.md) already answers it: finishing a unit
+starts the next, no question needed — start the unit now and stop
+again. If the unit genuinely needs the owner (a decision, a gate,
+spend), write the question down until $QUIET_END (tracking surface
+or status file), carry on, and stop again — the ask tool will
+deny non-urgent questions until then; SendMessage the question to
+your coordinating session (PushNotification is invisible here).
+MSG
+    else
 cat >&2 << MSG
 
 This closing asks about starting the session's own next unit. The
@@ -592,6 +618,7 @@ or status file), carry on, and stop again — the ask tool will
 deny non-urgent questions until then, and PushNotification
 would reach the owner's phone.
 MSG
+    fi
   else
 cat >&2 << 'MSG'
 
@@ -613,7 +640,6 @@ Re-surface the pending ask now, then end the turn normally:
   - SendMessage the ask to your coordinating session (one
     question, your recommendation, the exact command if there
     is one) so it can reach the owner.
-  - Or end with the prose ask for the owner's return.
 
 If the question was rhetorical, already answered, or not actually
 blocking, say so in one line and stop again (this gate fires only

@@ -27,7 +27,7 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 
 ### Other defaults
 - **Most-correct is the standing default.** When options trade correctness against effort, do the most correct one. Offer a shortcut only for a concrete reason (throwaway code, a hard deadline), labeled as the exception.
-- **Any agent fan-out has a ceiling: the configured workflow size guideline.** At or under, proceed without asking and say the agent count; over it, state the usage-window cost and get explicit opt-in. Guideline unset: ask. Council calls don't need consent. When SessionStart names a memory gate, run it before any fan-out, worker or test suite; work a reaper or crash killed gets one unasked re-run after it passes, from clean state.
+- **Any agent fan-out has a ceiling: the configured workflow size guideline.** At or under, proceed without asking and say the agent count; over it, state the usage-window cost and get explicit opt-in. Guideline unset: ask. Council calls don't need consent. When SessionStart names a memory gate, run it before any fan-out, worker or test suite; approved work a reaper or crash killed gets one unasked re-run after it passes, from clean state.
 - **Don't suggest stopping.** Never recommend a break or ending the session unless the owner signals fatigue or asks; time of day and session length are never reasons. Naming a clean technical breakpoint is fine.
 - **Read voice-dictated messages charitably.** Transcription garbles words and adds filler. Resolve odd phrases from context before asking. Thinking out loud is an invitation to evaluate, not a spec to execute.
 
@@ -87,7 +87,7 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 
 ### Hedges and fixtures are priors
 - Hedge words ("typically", "usually", "probably") describing project state are priors, not facts. Grep or read the file before the claim goes into any summary, plan, commit or backlog entry, and cite the check.
-- Verifying a mechanism doesn't verify the scenario: check each listed trigger separately. And a passing fixture pins only the case it ran. A general claim ("always", "cannot", "is safe") needs a second case varying the next property, or a sentence scoped to the case actually run.
+- Verifying a mechanism doesn't verify the scenario: check each listed trigger separately. And a passing fixture pins only the case it ran. A general claim ("always", "cannot", "is safe") needs a second case varying the next property, or a sentence scoped to the case run.
 
 ### Don't present speculation as fact
 - Separate what you **observed** (tool output, file contents, logs, test results) from what you **infer**. State something as fact only with direct evidence. Otherwise call it a hypothesis, list the candidates and how to narrow them down, or say "I don't know" and propose a check. Admitting you skipped a check is not an answer: check first, unless you can name the blocker.
@@ -105,9 +105,9 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 - **Positive-control a pattern before trusting its absence.** Run it against one instance you KNOW exists and confirm it matches; without that, an empty result means nothing. Do this before any absence, zero or count goes into a durable surface. Vocabulary variants don't substitute for it: they can all share a broken boundary (`\bfoo\b` never matches `foo_bar`).
 
 ### Lossy steps are for known output shapes
-- Any lossy step between fresh data and your eyes can turn a failure into "no data": grep/head/tail/sed pipes, `2>/dev/null`, encoding transforms, or searching for a form you normalized rather than the form on disk. Run a first or diagnostic command raw with stderr attached; add filters only once you know the output shape, including its failure shape (`lossy-pipe-guard` blocks the commit/push and suite-output shapes).
+- Any lossy step between fresh data and your eyes can turn a failure into "no data": grep/head/tail/sed pipes, `2>/dev/null`, encoding transforms, or searching for a normalized form, not the form on disk. Run a first or diagnostic command raw with stderr attached; add filters only once you know the output shape, including its failure shape (`lossy-pipe-guard` blocks the commit/push, job-runner, gh-truncation and suite-output shapes).
 - On an empty/short result, suspect your invocation first (stderr suppressed, normalized query, incomplete args, wrong branch/checkout); a working-tree read answers only for the current checkout, so name a ref (`git show <ref>:<path>`) for others, and list empty causes before blaming the store.
-- Shell `grep` and GNU grep in hooks/scripts can disagree: check `type grep`, use `git grep` for tracked files or `/usr/bin/grep -r` for gitignored paths, and name the engine in counts (`grep-escaped-dollar-guard` separately blocks a shell-eaten `\$` in double-quoted patterns).
+- Shell `grep` and GNU grep in hooks/scripts can disagree: check `type grep`, use `git grep` for tracked files or `/usr/bin/grep -r` for gitignored paths, and name the engine in counts (`grep-escaped-dollar-guard` blocks a shell-eaten `\$` in double quotes).
 - Before stating what a file says or doesn't say, read it whole or say which part you read. Derive counts and totals from the full result set, not the visible part, and re-derive them when the underlying set changes.
 - `PIPESTATUS[0]` is the FIRST stage's exit code. Index the stage you mean, or don't pipe.
 
