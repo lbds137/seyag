@@ -1,9 +1,12 @@
 ---
 id: TASK-589
-title: 'blocking-question-channel-check: an answered ask still credits a later closing question'
-status: To Do
+title: >-
+  blocking-question-channel-check: an answered ask still credits a later closing
+  question
+status: Done
 assignee: []
 created_date: '2026-12-25T02:16:02Z'
+updated_date: '2026-12-25T06:56:00Z'
 labels:
   - hooks
   - stop-hook
@@ -31,9 +34,9 @@ Work (from the report):
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 An answered `AskUserQuestion` no longer credits a closing question written after its answer, and a `PushNotification` credits only under the timing/same-question rule
-- [ ] #2 The no-boundary lenient path survives, minus the answered-ask-then-work shape
-- [ ] #3 A next-queued-unit closing question gets start-it advice instead of re-ask advice, including the `SYG_BQ_NO_RC_LANES` variant
-- [ ] #4 The three red-first probe rows land (answered+work fires; answered+idle statement silent; same-question push silent) plus a NO_RC lane row for each new firing
-- [ ] #5 The transcript replay noise number is in the PR body
+- [x] #1 An answered `AskUserQuestion` no longer credits a closing question written after its answer, and a `PushNotification` credits only under the timing/same-question rule (#969, 7a458f80: staleness rule + push timing/same-question with the ≥12-char floor; errored/denied asks never credit both windows — the spec's generalization, called out in the PR body)
+- [x] #2 The no-boundary lenient path survives, minus the answered-ask-then-work shape (#969: boundary-less scan still lenient; the staleness rule applies on the scanned window; round-2 low 1 carries the stale "lenient" comment)
+- [x] #3 A next-queued-unit closing question gets start-it advice instead of re-ask advice, including the `SYG_BQ_NO_RC_LANES` variant (#969: start-it block both lanes, NO_RC rows fire with SendMessage advice; round-2 low 2 carries the NO_RC-precedence pin)
+- [x] #4 The three red-first probe rows land (answered+work fires; answered+idle statement silent; same-question push silent) plus a NO_RC lane row for each new firing (#969: 21 new rows total, reds quoted before the fix; probes 129 rows ALL PASS)
+- [x] #5 The transcript replay noise number is in the PR body (#969: old 430/9905/805f vs new 475/9946/811f over `tests/replay-stop-hook.sh --since 7`, ≤45 new trips ≤0.45% with the corpus-drift caveat, 0 live blocks both)
 <!-- AC:END -->
