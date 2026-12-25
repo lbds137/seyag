@@ -185,7 +185,7 @@ out=$(CLOUD_GATE_WEEK_STOP=50 "$GATE" --class test-only --file "$j" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "is at or over the test-only stop 50%" <<<"$out" && grep -q "meter stale since" <<<"$out" \
   && ok "test-only stale over the seam still refuses" || bad "test-only stale over (rc $rc: $out)"
 
-# --- Class resolution on --session-start (ported from deck-platform's tests/cloud-gate.probe.sh rows
+# --- Class resolution on --session-start (ported from the canonical upstream's tests/cloud-gate.probe.sh rows
 # --- R1-R12): without an explicit --class the hook resolves the run's class from git state — a
 # --- cloud-test/* branch on the checkout, or a refs/heads/cloud-test/base-<sha10> ref for HEAD on
 # --- origin — and judges test-only; anything else, including a failed or timed-out lookup, judges
