@@ -47,6 +47,15 @@
 # stderr), there is no Remote Control, so the banner routes the ask through
 # SendMessage to the coordinating session instead of the formal channel tools.
 #
+# Quiet hours (TASK-583): when SYG_ASK_QUIET_WINDOW is set, valid and `now`
+# (local; SYG_ASK_QUIET_NOW overrides for probes only) is inside it, the
+# formal channel is AskUserQuestion ONLY — a PushNotification would reach the
+# owner's phone at night, and the ask hook's deny text forbids it — a closing
+# that says a question is written down until the window's exact end time
+# passes before the verdicts, and a firing banner appends one quiet-hours
+# block (both lane variants) telling the session to write the question down,
+# carry on, and end with that closing.
+#
 # Pending-marker pass: when the closing line does not end in "?", the final
 # paragraph of the final assistant text (after stripping fenced ```...``` code
 # blocks, line-local inline `...` code spans and line-local balanced quoted
@@ -79,6 +88,7 @@ LAM=$(jq -r '.last_assistant_message // empty' <<<"$INPUT" 2>/dev/null || echo "
 
 VERDICT=$(TRANSCRIPT="$TRANSCRIPT" LAM="$LAM" python3 -I "${SYG_PY_CACHE_ARG:--B}" << 'PYEOF'
 import json, os, re, sys
+from datetime import datetime
 
 path = os.environ["TRANSCRIPT"]
 # Read only the tail: a long session's transcript can be hundreds of MB, and this
@@ -137,7 +147,44 @@ if turn_start is None and truncated:
     print("ok"); sys.exit()
 turn = records[turn_start:] if turn_start is not None else records
 
-FORMAL_TOOLS = {"AskUserQuestion", "PushNotification"}
+# Quiet hours (TASK-583): inline twin of hooks/lib/quiet_window.py — keep the
+# two parsers in step (the turn_scan.py / tests-replay precedent). The window
+# is SYG_ASK_QUIET_WINDOW ("HH:MM-HH:MM", local; start after end crosses
+# midnight; unset/empty/malformed/start==end = off); SYG_ASK_QUIET_NOW
+# ("HH:MM") overrides the membership clock for probes only, a malformed
+# override falls back to the real clock.
+def quiet_window_state():
+    """(win_str, end_str) when the window is set, valid and `now` is inside
+    it; None when it is unset/empty/malformed or `now` sits outside."""
+    raw = os.environ.get("SYG_ASK_QUIET_WINDOW", "")
+    if not raw:
+        return None
+    win = raw.strip()
+    m = re.match(r"\A(\d{2}):(\d{2})-(\d{2}):(\d{2})\Z", win)
+    if not m:
+        return None
+    h1, m1, h2, m2 = (int(g) for g in m.groups())
+    if h1 > 23 or h2 > 23 or m1 > 59 or m2 > 59:
+        return None
+    start, end = h1 * 60 + m1, h2 * 60 + m2
+    if start == end:
+        return None
+    override = os.environ.get("SYG_ASK_QUIET_NOW", "").strip()
+    nm = re.match(r"\A(\d{2}):(\d{2})\Z", override) if override else None
+    if nm and int(nm.group(1)) <= 23 and int(nm.group(2)) <= 59:
+        now_min = int(nm.group(1)) * 60 + int(nm.group(2))
+    else:
+        t = datetime.now()
+        now_min = t.hour * 60 + t.minute
+    inside = (start <= now_min < end) if start < end else (now_min >= start or now_min < end)
+    if not inside:
+        return None
+    return (win, win[6:])
+
+
+QUIET = quiet_window_state()
+
+FORMAL_TOOLS = {"AskUserQuestion"} if QUIET is not None else {"AskUserQuestion", "PushNotification"}
 
 used_formal_channel = any(
     block.get("type") == "tool_use" and block.get("name") in FORMAL_TOOLS
@@ -169,6 +216,26 @@ else:
             elif block.get("type") == "text":
                 final_text = block.get("text", "")
 
+# Quiet hours: before the verdicts, a closing that says a question is written
+# down (or written to) until the window's exact end time passes — the ask
+# hook's deny text tells the session to end with exactly this shape. The end
+# time must appear verbatim; a wrong time or a missing phrase is not accepted.
+if QUIET is not None:
+    quiet_low = final_text.lower()
+    if ("written down" in quiet_low or "written to" in quiet_low) and QUIET[1] in final_text:
+        print("ok")
+        sys.exit()
+
+
+def emit_ask(line):
+    # The bash banner reads the window from a leading QUIET line, so the
+    # multi-line verdict text after it stays parseable.
+    if QUIET is not None:
+        print("QUIET\t" + QUIET[0] + "\t" + QUIET[1])
+    print(line)
+    sys.exit()
+
+
 # Question shape: the LAST non-empty line ends with a question mark. Position is
 # the discriminator — a `?` mid-message is ordinary prose (a rhetorical aside, a
 # quoted error, a heading), while a closing line that ends in one is the shape
@@ -182,8 +249,7 @@ if not lines_out:
 last_line = re.sub(r"[*_`\s]+$", "", lines_out[-1])
 
 if last_line.endswith("?"):
-    print("ask\t" + last_line)
-    sys.exit()
+    emit_ask("ask\t" + last_line)
 
 DEFAULT_PENDING_MARKERS = (
     r"say the word\b|waiting on you\b"
@@ -256,12 +322,25 @@ if raw_markers:
                 ),
                 scope.strip(),
             )
-            print("ask\tmarker\t" + tripped)
-            sys.exit()
+            emit_ask("ask\tmarker\t" + tripped)
 
 print("ok")
 PYEOF
 ) || exit 0
+
+# Quiet hours (TASK-583): when the window is active the verdict python
+# prepends one `QUIET<TAB><WIN><TAB><END>` line; strip it and build the banner
+# block both lane variants append before the final separator.
+QBLOCK=""
+if [[ $VERDICT == QUIET$'\t'* ]]; then
+  quiet_hdr=${VERDICT%%$'\n'*}
+  QUIET_WIN=${quiet_hdr#QUIET$'\t'}
+  QUIET_END=${QUIET_WIN#*$'\t'}
+  QUIET_WIN=${QUIET_WIN%%$'\t'*}
+  VERDICT=${VERDICT#*$'\n'}
+  [ -n "$VERDICT" ] || exit 0
+  QBLOCK=$(printf 'QUIET HOURS (window %s): the ask tool will deny non-urgent questions until %s.\nWrite the question down now (tracking surface or status file), carry on, and end\nwith a closing line saying it is written down until %s. Do not PushNotification\nthe question: it reaches the owner'"'"'s phone.' "$QUIET_WIN" "$QUIET_END" "$QUIET_END")
+fi
 
 LEAD_IN="Your closing message ends with:"
 case $VERDICT in
@@ -313,7 +392,6 @@ Re-surface the pending ask now, then end the turn normally:
 If the question was rhetorical, already answered, or not actually
 blocking, say so in one line and stop again (this gate fires only
 once per turn — the next stop proceeds).
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 MSG
 else
 cat >&2 << 'MSG'
@@ -329,7 +407,12 @@ Re-surface the pending ask now, then end the turn normally:
 If the question was rhetorical, already answered, or not actually
 blocking, say so in one line and stop again (this gate fires only
 once per turn — the next stop proceeds).
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 MSG
 fi
+# Quiet hours (TASK-583): the write-down guidance is lane-independent, so the
+# same block appends on both lane variants, before the final separator.
+[ -n "$QBLOCK" ] && printf >&2 '\n%s\n' "$QBLOCK"
+cat >&2 << 'MSG'
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+MSG
 exit 2

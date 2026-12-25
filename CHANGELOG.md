@@ -2,6 +2,18 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.12.3 - 2026-12-24
+
+### Features
+- **hooks:** ask-quiet-hours (TASK-583): during `SYG_ASK_QUIET_WINDOW` (unset = off) a PreToolUse hook denies non-urgent `AskUserQuestion` calls, names the window end, tells the session to write the question down and carry on, and offers `metadata {"source": "urgent: <why>"}` as the stated-reason escape; an owner prompt, owner mid-turn message or ask answer within `SYG_ASK_QUIET_OWNER_ACTIVE_MIN` minutes (default 30) bypasses the hold (#PR-todo)
+- **hooks:** blocking-question-channel-check accepts a closing that says a question is written down until the window's end, and no longer counts a PushNotification as the formal channel, while quiet hours hold (#PR-todo)
+
+### Bug Fixes
+- **core rules:** "retry it hard" now reads "has failed (not been refused) before" — a refused ask is excluded, folding the owner's 2026-12-24 ruling (TASK-587) — and the ask-quiet-hours refusal tells the session to write the question down (#PR-todo)
+
+### Improvements
+- **command-rules-guard:** an ask verdict during quiet hours carries one line warning that the prompt will sit until the window ends (#PR-todo)
+
 ## 0.12.2 - 2026-12-24
 
 ### Bug Fixes
