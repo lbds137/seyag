@@ -414,7 +414,7 @@ check 2 "wrong end time rejected" "$TMP/q-wd-wrong.jsonl" "" \
 
 mktx "$TMP/q-push.jsonl" "Both approaches work here. Should I use X or Y?" "PushNotification"
 check 2 "PushNotification no longer clears the formal-channel pass in-window" "$TMP/q-push.jsonl" "" \
-  'QUIET HOURS \(window 22:00-06:00\)' 'the ask tool will deny non-urgent questions until 06:00'
+  'QUIET HOURS \(window 22:00-06:00\)' 'the ask tool will deny non-urgent questions until 06:00 unless the owner is active'
 
 mktx "$TMP/q-ask.jsonl" "Both approaches work here. Should I use X or Y?" "AskUserQuestion"
 check 0 "in-window AskUserQuestion still clears the formal-channel pass" "$TMP/q-ask.jsonl"
