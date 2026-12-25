@@ -5,10 +5,10 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.12.4 - 2026-12-25
 
 ### Bug Fixes
-- **hooks:** blocking-question-channel-check (TASK-589): an answered `AskUserQuestion` stops crediting the formal channel once any tool call follows its answer, and an errored or deny-marked ask never credits in either window — a stale answer can no longer clear a closing question asked later in the turn (#PR-todo)
+- **hooks:** blocking-question-channel-check (TASK-589): an answered `AskUserQuestion` stops crediting the formal channel once any tool call follows its answer, and an errored or deny-marked ask never credits in either window — a stale answer can no longer clear a closing question asked later in the turn (#969)
 
 ### Improvements
-- **hooks:** blocking-question-channel-check credits a `PushNotification` only when its result is not errored, it postdates the last answered ask, and it is the turn's last tool call or carries the same question; a closing asking to start the session's own next unit gets start-it advice instead of re-ask advice, and a rejected write-down keeps the write-down guidance (#PR-todo)
+- **hooks:** blocking-question-channel-check credits a `PushNotification` only when its result is not errored, it postdates the last answered ask, and it is the turn's last tool call or carries the same question; a closing asking to start the session's own next unit gets start-it advice instead of re-ask advice, and a rejected write-down keeps the write-down guidance (#969)
 
 ## 0.12.3 - 2026-12-24
 
