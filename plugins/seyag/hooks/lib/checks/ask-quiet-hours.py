@@ -16,7 +16,8 @@ stderr — the fork caller blocks on rc 2 and event mode turns that stderr into
 the block text) unless an escape applies:
 
 - Urgent escape: `tool_input.metadata.source` is a string whose stripped form
-  starts with `urgent` (case-insensitive) and carries a non-empty reason (the
+  starts with `urgent` (case-insensitive) followed by a separator (`:`,
+  whitespace, `-`) or the string's end and carries a non-empty reason (the
   rest after `urgent`, stripped of leading `[: \\t-]+`) -> silent allow. An
   `urgent` with an empty reason denies with the standard text plus one last
   line naming the reason requirement.
@@ -24,18 +25,20 @@ the block text) unless an escape applies:
   disables): at least one qualifying record in the transcript tail (last 4 MB,
   `turn_scan.load_records`) whose parsed `.timestamp` (trailing `Z` ->
   `+00:00`, `datetime.fromisoformat`; no parseable timestamp, no credit) sits
-  within the REAL `now` minus N minutes. Qualifying: a non-meta, non-sidechain
-  user entry whose text (string content, or the join of its `text` blocks,
+  within the REAL `now` minus N minutes. Qualifying: a non-meta, non-sidechain,
+  non-compaction (`isCompactSummary`/`isVisibleInTranscriptOnly`) user entry
+  whose text (string content, or the join of its `text` blocks,
   `<system-reminder>` spans stripped) is non-empty and does not start with
   `<task-notification>`, `<local-command-stdout>`, `<local-command-stderr>`,
-  `<local-command-caveat>`, `[agent-typed` or `<cross-session-message`; a
-  `queue-operation` enqueue with string content not starting
-  `<cross-session-message` or `<task-notification>`; and an ask ANSWER (a user
-  entry carrying a `tool_result` whose `tool_use_id` matches an
+  `<local-command-caveat>`, `[agent-typed`, `<cross-session-message` or
+  `Stop hook feedback:`; a `queue-operation` enqueue with string content not
+  starting `<cross-session-message` or `<task-notification>`; and an ask ANSWER
+  (a user entry carrying a `tool_result` whose `tool_use_id` matches an
   `AskUserQuestion` `tool_use` id collected from the tail's assistant
   entries): the owner just made a dialog decision, so the next ask goes
-  through. The classifier is self-contained here: repo-root
-  `lib/session_common.py` is NOT importable from `hooks/lib`.
+  through. A sidechain ask answer does not count. The classifier is
+  self-contained here: repo-root `lib/session_common.py` is NOT importable from
+  `hooks/lib`.
 
 Fail-open everywhere: a payload that does not parse, an unreadable or
 unparseable transcript, or any internal error -> (0, "", ""). Pinned by
@@ -60,6 +63,7 @@ _SKIP_PREFIXES = (
     "<local-command-caveat>",
     "[agent-typed",
     "<cross-session-message",
+    "Stop hook feedback:",
 )
 _ID = r"[A-Za-z0-9._-]+"
 _MARKER_DAYS = 30
@@ -123,7 +127,7 @@ def _is_recent(entry, cutoff):
 
 def _user_text(entry):
     """The entry's owner-visible text, or "" when it cannot be one."""
-    if entry.get("type") != "user" or entry.get("isMeta") or entry.get("isSidechain"):
+    if entry.get("type") != "user" or entry.get("isMeta") or entry.get("isSidechain") or entry.get("isCompactSummary") or entry.get("isVisibleInTranscriptOnly"):
         return ""
     content = entry.get("message", {}).get("content")
     if isinstance(content, str):
@@ -158,8 +162,8 @@ def _enqueue_text(entry):
 
 
 def _ask_answer(entry, ask_ids):
-    """True for the user record that answers one of the tail's asks."""
-    if entry.get("type") != "user" or entry.get("isMeta") or not ask_ids:
+    """True for the non-sidechain user record that answers one of the tail's asks."""
+    if entry.get("type") != "user" or entry.get("isMeta") or entry.get("isSidechain") or not ask_ids:
         return False
     content = entry.get("message", {}).get("content")
     if not isinstance(content, list):
@@ -293,8 +297,9 @@ def check(payload_text):
             metadata = tool_input.get("metadata")
             if isinstance(metadata, dict) and isinstance(metadata.get("source"), str):
                 source = metadata["source"].strip()
-                if source[:6].lower() == "urgent":
-                    reason = re.sub(r"^[: \t-]+", "", source[6:])
+                m = re.match(r"urgent(?=$|[:\s-])", source, re.I)
+                if m:
+                    reason = re.sub(r"^[: \t-]+", "", source[m.end():])
                     if reason:
                         return allow
                     urgent_without_reason = True

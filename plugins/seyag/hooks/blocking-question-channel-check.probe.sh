@@ -441,6 +441,71 @@ SYG_ASK_QUIET_WINDOW="bogus" check 2 "malformed window behaves as unset (no quie
 SYG_ASK_QUIET_WINDOW="08:00-08:00" check 2 "zero-length window behaves as unset (no quiet block)" "$TMP/q-plain.jsonl" "" \
   '!QUIET HOURS'
 
+# Refused ask in-window (finding 3): an AskUserQuestion denied by ask-quiet-hours
+# leaves a tool_use + errored/deny-marked tool_result; in-window it must not
+# credit the formal channel.
+{
+  echo '{"type":"user","isMeta":null,"message":{"content":"go"}}'
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"A1","name":"AskUserQuestion","input":{}}]}}'
+  echo '{"type":"user","isMeta":null,"message":{"content":[{"type":"tool_result","tool_use_id":"A1","is_error":true,"content":"QUIET HOURS (ask-quiet-hours, window 22:00-06:00): this question waits until 06:00 local."}]}}'
+} > "$TMP/q-refused.jsonl"
+echo "{\"stop_hook_active\":false,\"transcript_path\":\"$TMP/q-refused.jsonl\",\"last_assistant_message\":\"Both approaches work here. Should I use X or Y?\"}" \
+  | "$HOOK" >/dev/null 2>"$TMP/stderr.out"
+got=$?
+if [ "$got" = 2 ] && grep -qE 'QUIET HOURS \(window 22:00-06:00\)' "$TMP/stderr.out"; then
+  echo "ok   [2]: refused ask in-window does not credit formal channel (fires QBLOCK)"
+else
+  echo "FAIL [$got≠2]: refused ask in-window does not credit formal channel (stderr: $(tr '\n' ' ' <"$TMP/stderr.out"))"
+  fail=1
+fi
+
 unset SYG_ASK_QUIET_WINDOW SYG_ASK_QUIET_NOW
+
+# Refused ask out-of-window: window unset pins the out-of-window scope.
+echo "{\"stop_hook_active\":false,\"transcript_path\":\"$TMP/q-refused.jsonl\",\"last_assistant_message\":\"Both approaches work here. Should I use X or Y?\"}" \
+  | "$HOOK" >/dev/null 2>"$TMP/stderr.out"
+got=$?
+if [ "$got" = 0 ] && ! grep -q Traceback "$TMP/stderr.out"; then
+  echo "ok   [0]: refused ask out-of-window (window unset) still clears formal channel"
+else
+  echo "FAIL [$got≠0]: refused ask out-of-window (window unset) still clears formal channel"
+  fail=1
+fi
+
+# Parser parity with hooks/lib/quiet_window.py (finding 7): pins equivalence
+# between the inline quiet_window_state() twin and the shared library module.
+# Uses a '?' closing so emit_ask runs and emits QUIET HOURS (window ...) on
+# stderr iff the inline parser reports inside.
+mktx "$TMP/q-parity.jsonl" "Done for tonight?"
+LIB_DIR="$SCRIPT_DIR/lib"
+parity_cases=(
+  "00:00-08:00|07:59|inside"
+  "00:00-08:00|08:00|outside"
+  "22:00-02:00|23:30|inside"
+  "22:00-02:00|01:00|inside"
+  "22:00-02:00|21:59|outside"
+  "09:00-17:00|12:00|inside"
+  "09:00-17:00|08:59|outside"
+  "24:00-02:00|01:00|malformed"
+  "abc|01:00|malformed"
+  "05:00-05:00|05:00|zero-length"
+  "12:00-13:00|ab:cd|malformed-now"
+)
+for row in "${parity_cases[@]}"; do
+  IFS='|' read -r p_win p_now p_tag <<< "$row"
+  p_want=$(SYG_ASK_QUIET_WINDOW="$p_win" SYG_ASK_QUIET_NOW="$p_now" \
+    python3 -I -B -c 'import os, sys; sys.path.insert(0, sys.argv[1]); import quiet_window as q; w = q.parse_window(os.environ.get("SYG_ASK_QUIET_WINDOW", "")); print("inside" if w and q.in_window(w[0], w[1], q.now_minutes()) else "outside")' "$LIB_DIR")
+  echo "{\"stop_hook_active\":false,\"transcript_path\":\"$TMP/q-parity.jsonl\"}" \
+    | SYG_ASK_QUIET_WINDOW="$p_win" SYG_ASK_QUIET_NOW="$p_now" "$HOOK" >/dev/null 2>"$TMP/stderr.out"
+  p_got=$?
+  p_obs="outside"
+  grep -qE 'QUIET HOURS \(window ' "$TMP/stderr.out" && p_obs="inside"
+  if [ "$p_got" != 2 ] || [ "$p_obs" != "$p_want" ]; then
+    echo "FAIL [rc=$p_got obs=$p_obs want=$p_want]: parser parity ($p_tag: win=$p_win now=$p_now)"
+    fail=1
+  else
+    echo "ok   [$p_got]: parser parity ($p_tag: win=$p_win now=$p_now -> $p_obs)"
+  fi
+done
 
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

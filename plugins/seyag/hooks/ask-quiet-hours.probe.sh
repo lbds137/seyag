@@ -36,7 +36,8 @@ NCASE=0
 
 # mkfix OUT KIND AGO_MIN: a synthetic transcript whose record(s) sit AGO_MIN
 # minutes before the REAL now. KIND: owner | oldowner | enqueue | answer |
-# agent | peer | task | meta | stale_user.
+# agent | peer | task | meta | stale_user | stop_feedback | compact_summary |
+# transcript_only | sidechain_answer.
 mkfix() {
   FIX="$1" KIND="$2" AGO="$3" python3 -I -B - << 'PY'
 import datetime, json, os
@@ -81,6 +82,26 @@ elif kind == "task":
 elif kind == "meta":
     rows.append({"type": "user", "isMeta": True,
                  "message": {"content": "nightly wake: run the cron checks"},
+                 "timestamp": ts(ago)})
+elif kind == "stop_feedback":
+    rows.append({"type": "user",
+                 "message": {"content": "Stop hook feedback:\nblock text"},
+                 "timestamp": ts(ago)})
+elif kind == "compact_summary":
+    rows.append({"type": "user", "isCompactSummary": True,
+                 "message": {"content": "This session is being continued from a previous conversation."},
+                 "timestamp": ts(ago)})
+elif kind == "transcript_only":
+    rows.append({"type": "user", "isVisibleInTranscriptOnly": True,
+                 "message": {"content": "Auto-injected transcript summary"},
+                 "timestamp": ts(ago)})
+elif kind == "sidechain_answer":
+    rows.append({"type": "assistant", "timestamp": ts(ago + 1),
+                 "message": {"content": [{"type": "tool_use", "name": "AskUserQuestion",
+                                          "id": "tu_q2", "input": {}}]}})
+    rows.append({"type": "user", "isSidechain": True, "toolUseResult": "picked option 1",
+                 "message": {"content": [{"type": "tool_result", "tool_use_id": "tu_q2",
+                                          "content": "option 1"}]},
                  "timestamp": ts(ago)})
 with open(out, "w") as f:
     for r in rows:
@@ -175,6 +196,10 @@ mkfix "$TMP/agent.jsonl" agent 2
 mkfix "$TMP/peer.jsonl" peer 2
 mkfix "$TMP/task.jsonl" task 2
 mkfix "$TMP/meta.jsonl" meta 2
+mkfix "$TMP/stop_feedback.jsonl" stop_feedback 2
+mkfix "$TMP/compact_summary.jsonl" compact_summary 2
+mkfix "$TMP/transcript_only.jsonl" transcript_only 2
+mkfix "$TMP/sidechain_answer.jsonl" sidechain_answer 3
 # The claim canary: the owner-prompt fixture with its content flipped to the
 # agent-typed launch shape — the row must flip from pass to deny.
 mkfix "$TMP/owner-flipped.jsonl" agent 10
@@ -239,6 +264,10 @@ run_hook "$TMP/stale_user.jsonl" "urgent:" SYG_ASK_QUIET_NOW="23:30"
 expect_rc 2 "urgent with only a colon denied (reason still required)"
 run_hook "$TMP/stale_user.jsonl" "not urgent at all" SYG_ASK_QUIET_NOW="23:30"
 expect_rc 2 "a non-urgent source mentioning urgent does not open the escape"
+run_hook "$TMP/stale_user.jsonl" "urgently want to know if X" SYG_ASK_QUIET_NOW="23:30"
+expect_rc 2 "word starting with urgent ('urgently ...') does not open the escape" \
+  'QUIET HOURS \(ask-quiet-hours, window 22:00-06:00\)' \
+  '!The urgent escape needs the reason'
 
 # --- 5. the owner-present bypass -----------------------------------------------
 run_hook "$TMP/owner.jsonl" "" SYG_ASK_QUIET_NOW="23:30"
@@ -255,6 +284,14 @@ run_hook "$TMP/task.jsonl" "" SYG_ASK_QUIET_NOW="23:30"
 expect_rc 2 "task-notification record does NOT open the bypass"
 run_hook "$TMP/meta.jsonl" "" SYG_ASK_QUIET_NOW="23:30"
 expect_rc 2 "isMeta cron wake record does NOT open the bypass"
+run_hook "$TMP/stop_feedback.jsonl" "" SYG_ASK_QUIET_NOW="23:30"
+expect_rc 2 "Stop hook feedback record does NOT open the bypass"
+run_hook "$TMP/compact_summary.jsonl" "" SYG_ASK_QUIET_NOW="23:30"
+expect_rc 2 "isCompactSummary record does NOT open the bypass"
+run_hook "$TMP/transcript_only.jsonl" "" SYG_ASK_QUIET_NOW="23:30"
+expect_rc 2 "isVisibleInTranscriptOnly record does NOT open the bypass"
+run_hook "$TMP/sidechain_answer.jsonl" "" SYG_ASK_QUIET_NOW="23:30"
+expect_rc 2 "isSidechain ask answer does NOT open the bypass"
 run_hook "$TMP/owner-flipped.jsonl" "" SYG_ASK_QUIET_NOW="23:30"
 expect_rc 2 "claim canary: the owner prompt flipped to [agent-typed flips to deny"
 run_hook "$TMP/oldowner.jsonl" "" SYG_ASK_QUIET_NOW="23:30"
