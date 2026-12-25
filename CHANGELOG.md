@@ -1,6 +1,11 @@
 # Changelog
 
-All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
+All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#972)`, written from the version's merged commit subjects.
+
+## 0.12.7 - 2026-12-25
+
+### Improvements
+- **statusline:** one colour per company on every surface (TASK-596): the claude.ai plan label and the platform.claude.com API label wear the Claude coral (217,119,87) the CC label already uses, instead of ivory; the z.ai label moves from (11,127,255) to (16,130,255), which clears WCAG AA on #1c1c1c (4.59:1, was 4.46:1) (#972)
 
 ## 0.12.5 - 2026-12-25
 
