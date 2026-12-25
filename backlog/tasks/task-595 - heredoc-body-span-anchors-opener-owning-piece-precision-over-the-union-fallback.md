@@ -6,6 +6,7 @@ title: >-
 status: Deferred
 assignee: []
 created_date: '2026-12-25T15:31:00Z'
+updated_date: '2026-12-25T16:29:00Z'
 labels:
   - deferred
   - hooks
@@ -23,3 +24,9 @@ Cost today is precision, not correctness: the fallback is a superset of the worl
 
 Deferred. Trigger: replay cost from fallback-heavy spans shows up in probe timing, or the next touch of shell_state deferral logic. Guard: the `deferral_states tier 4` rows in tests/shell-state.probe.sh pin the union — a narrowing keeps them green or consciously replaces them.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+TASK-593 review round 3 (#971): a push inside a heredoc body after any cd drops as ambiguous when the anchor worlds disagree (resolve()'s documented push rule showing through the union anchors). This task's opener-piece anchoring closes it.
+<!-- SECTION:NOTES:END -->
