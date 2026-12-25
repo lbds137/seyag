@@ -39,7 +39,7 @@ reading() { printf '{"as_of":%s,"verdict":"%s","week_pct":%s,"wind_down_pct":75}
 # pins the body digest (first 16 hex of sha256 over every line after the marker). The canonical upstream's
 # bin/cloud-gate changes first, this copy re-vendors after, and this constant moves in the same PR
 # as the re-copy (canonical also pins it as CLOUD_GATE_BODY_DIGEST in the canonical upstream's bin/cloud-launch).
-want_digest=13025869eac367f5
+want_digest=11841805391ef023
 markers=$(grep -c '^# body-sha256: [0-9a-f]\{16\}' "$GATE")
 [ "$markers" = 1 ] && ok "the vendored copy carries exactly one body-sha256 marker" || bad "body-sha256 marker count: $markers"
 hdr=$(sed -n 's/^# body-sha256: \([0-9a-f]\{16\}\).*/\1/p' "$GATE")
@@ -185,21 +185,171 @@ out=$(CLOUD_GATE_WEEK_STOP=50 "$GATE" --class test-only --file "$j" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "is at or over the test-only stop 50%" <<<"$out" && grep -q "meter stale since" <<<"$out" \
   && ok "test-only stale over the seam still refuses" || bad "test-only stale over (rc $rc: $out)"
 
+# --- Class resolution on --session-start (ported from deck-platform's tests/cloud-gate.probe.sh rows
+# --- R1-R12): without an explicit --class the hook resolves the run's class from git state — a
+# --- cloud-test/* branch on the checkout, or a refs/heads/cloud-test/base-<sha10> ref for HEAD on
+# --- origin — and judges test-only; anything else, including a failed or timed-out lookup, judges
+# --- implementation. Each row carries its own bare origin + clone, so the rows stay hermetic in CI
+# --- and in a cloud suite alike.
+r=0
+gitcfg() { git -C "$1" config user.email p@x && git -C "$1" config user.name p; }
+# newmeter <verdict> <week> <wind> [age_s]: a bare origin whose refs/heads/usage-meter carries
+# usage.json in the judging block's schema, dated now minus age_s. Sets ORIGIN.
+newmeter() {
+  r=$((r + 1)); ORIGIN="$t/r$r.git"
+  git init -q --bare "$ORIGIN"
+  d="$t/r$r-seed"
+  mkdir -p "$d"
+  (cd "$d" && git init -q && gitcfg "$d" &&
+    printf '{"as_of":%s,"verdict":"%s","week_pct":%s,"wind_down_pct":%s}\n' \
+      "$(($(date +%s) - ${4:-0}))" "$1" "$2" "${3:-75}" >usage.json &&
+    git add usage.json && git commit -qm meter &&
+    git push -q "$ORIGIN" HEAD:refs/heads/usage-meter) >/dev/null 2>&1
+  rm -rf "$d"
+}
+# newclone <name>: a clone of $ORIGIN on its unborn main, padded with one commit so HEAD has a
+# sha. Sets CLONE.
+newclone() {
+  CLONE="$t/$1"
+  git clone -q "$ORIGIN" "$CLONE" 2>/dev/null
+  gitcfg "$CLONE"
+  (cd "$CLONE" && echo x >pad.txt && git add pad.txt && git commit -qm pad) >/dev/null
+}
+# basepush: push refs/heads/cloud-test/base-<sha10> for the clone's HEAD, as bin/cloud-test does
+# before launching (its run branch's base pointer).
+basepush() {
+  bs=$(git -C "$CLONE" rev-parse --short=10 HEAD)
+  git -C "$CLONE" push -q origin "HEAD:refs/heads/cloud-test/base-$bs" 2>/dev/null
+}
+# run_in <dir> [args...]: the hook invocation, from dir, capturing out/err/rc for the checks.
+run_in() {
+  d=$1; shift
+  so=$(cd "$d" && printf '{"session_id":"s1","hook_event_name":"SessionStart"}' |
+    CLAUDE_CODE_REMOTE=true CLAUDE_PROJECT_DIR="$d" bash "$GATE" --session-start "$@" 2>"$t/se"); rc=$?
+}
+has() { grep -qF -- "$1" <<<"$so"; }
+not_has() { ! grep -qF -- "$1" <<<"$so"; }
+check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
+
+# --- R1: a launched test run's detached VM session (bin/cloud-launch seeds --ref SHA): the base ref
+# --- resolves, the session passes where implementation would stop (week 80 under the 75 wind-down).
+newmeter stop 80 75
+newclone r1
+bs=$(git -C "$CLONE" rev-parse --short=10 HEAD)
+basepush
+git -C "$CLONE" checkout -q --detach HEAD
+run_in "$CLONE"
+check "R1: exit 0" '[ $rc -eq 0 ]'
+check "R1: the resolution note names the base ref" 'has "cloud-gate: session-start: cloud-test run (refs/heads/cloud-test/base-$bs on origin): judged --class test-only"'
+check "R1: judged test-only and passed (verdict stop, week 80 under gate 75 would stop implementation)" \
+  'has "cloud-gate: go week=80% stop 98%, test-only" && not_has "USAGE GATE STOP"'
+
+# --- R2: the same, at the week hard stop: the note still prints, then the stop and its instruction
+newmeter stop 98 75
+newclone r2
+basepush
+run_in "$CLONE"
+check "R2: hook exit 0 even on a stop" '[ $rc -eq 0 ]'
+check "R2: the resolution note prints before the stop" 'has "cloud-gate: session-start: cloud-test run (refs/heads/cloud-test/base-$bs on origin): judged --class test-only"'
+check "R2: the note is the first line of the hook's output" '[ "${so%%$'"'"'\n'"'"'*}" = "cloud-gate: session-start: cloud-test run (refs/heads/cloud-test/base-$bs on origin): judged --class test-only" ]'
+check "R2: the test-only stop at week 98" 'has "cloud-gate: stop: week=98% stop 98%, test-only"'
+check "R2: the USAGE GATE STOP instruction to start no work" 'has "USAGE GATE STOP" && has "Do not start the task"'
+
+# --- R3: an ordinary branch, no base ref: no note, implementation judging
+newmeter stop 80 75
+newclone r3
+git -C "$CLONE" checkout -q -b feature/x
+run_in "$CLONE"
+check "R3: exit 0, no resolution note" '[ $rc -eq 0 ] && not_has "session-start:"'
+check "R3: judged implementation (published verdict stop at week 80)" \
+  'has "cloud-gate: stop: the published verdict was stop (week=80% gate 75%" && not_has "test-only" && has "USAGE GATE STOP"'
+
+# --- R4: a detached HEAD with no base ref: no note, implementation judging
+newmeter stop 80 75
+newclone r4
+git -C "$CLONE" checkout -q --detach HEAD
+run_in "$CLONE"
+check "R4: exit 0, no resolution note on a plain detached head" '[ $rc -eq 0 ] && not_has "session-start:"'
+check "R4: judged implementation" 'has "cloud-gate: stop: the published verdict was stop (week=80% gate 75%" && not_has "test-only"'
+
+# --- R5: a failed lookup (origin does not exist): no note, fail closed to implementation
+newmeter stop 80 75
+newclone r5
+git -C "$CLONE" remote set-url origin "$t/gone.git"
+run_in "$CLONE"
+check "R5: exit 0, no resolution note when the lookup fails" '[ $rc -eq 0 ] && not_has "session-start:"'
+check "R5: the gate's own fetch fails and it stops without a reading" 'has "cloud-gate: stop: no usage reading" && not_has "judged --class"'
+
+# --- R6: not a git checkout at all (rev-parse fails): no note; the gate's no-reading stop; exit 0
+mkdir -p "$t/plain"
+run_in "$t/plain"
+check "R6: exit 0 outside a git repo" '[ $rc -eq 0 ] && not_has "session-start:"'
+check "R6: the gate stops on its missing reading (pinned line)" 'has "cloud-gate: stop: no usage reading (git fetch origin usage-meter failed: fatal: not a git repository"'
+
+# --- R7: an explicit --class wins untouched, even implementation with the base ref present
+newmeter stop 80 75
+newclone r7
+basepush
+run_in "$CLONE" --class implementation
+check "R7: exit 0, no resolution note with an explicit --class" '[ $rc -eq 0 ] && not_has "session-start:"'
+check "R7: judged implementation despite the base ref" 'has "cloud-gate: stop: the published verdict was stop (week=80% gate 75%" && not_has "test-only"'
+
+# --- R8: the branch-name signal, no network at all: cloud-test/* branch on the clone resolves
+newmeter stop 80 75
+newclone r8
+git -C "$CLONE" checkout -q -b cloud-test/probe-run
+run_in "$CLONE"
+check "R8: exit 0 with the branch-shape note" '[ $rc -eq 0 ] && has "cloud-gate: session-start: cloud-test/* branch cloud-test/probe-run: judged --class test-only"'
+check "R8: judged test-only and passed" 'has "cloud-gate: go week=80% stop 98%, test-only" && not_has "USAGE GATE STOP"'
+
+# --- R9: the documented edge — a session on main whose sha10 still carries a base ref (a test-pushed
+# --- commit that never merged keeps its ref until prune; rare in a rebase-merge repo, self-healing at
+# --- prune, and the mild direction: judged by the week hard stop until then)
+newmeter stop 80 75
+newclone r9
+bs=$(git -C "$CLONE" rev-parse --short=10 HEAD)
+basepush
+run_in "$CLONE"
+check "R9: exit 0, the ref note on a main checkout" '[ $rc -eq 0 ] && has "cloud-gate: session-start: cloud-test run (refs/heads/cloud-test/base-$bs on origin): judged --class test-only"'
+check "R9: judged test-only (the accepted edge)" 'has "cloud-gate: go week=80% stop 98%, test-only"'
+
+# --- R10: regression, off the VM the hook does nothing at all
+so=$(printf '{"session_id":"s1","hook_event_name":"SessionStart"}' | env -u CLAUDE_CODE_REMOTE bash "$GATE" --session-start 2>&1); rc=$?
+check "R10: CLAUDE_CODE_REMOTE unset: exit 0, no output" '[ $rc -eq 0 ] && [ -z "$so" ]'
+
+# --- R11: regression, a continuing session is not judged
+so=$(printf '{"session_id":"s1","hook_event_name":"SessionStart","source":"compact"}' | CLAUDE_CODE_REMOTE=true bash "$GATE" --session-start 2>&1); rc=$?
+check "R11: source compact: exit 0, no output" '[ $rc -eq 0 ] && [ -z "$so" ]'
+
+# --- R12: the age tiers still apply to a resolved test-only session: a 40 min reading warns and passes
+newmeter stop 80 75 2400
+newclone r12
+basepush
+run_in "$CLONE"
+check "R12: exit 0 on the stale-but-under-stop test-only reading" '[ $rc -eq 0 ] && has "cloud-gate: session-start: cloud-test run (refs/heads/cloud-test/base-$bs on origin): judged --class test-only"'
+check "R12: the stale warning and the (stale) go" 'has "warning: meter stale since" && has "cloud-gate: go (stale) week=80% stop 98%, test-only"'
+
+# The real VM call shape: --session-start with no --file (an empty args array under set -u) through
+# git. The label names the argument shape, not the class: the class depends on the checkout's refs,
+# the argument parsing does not.
+out=$(cd "$t/vm" && CLAUDE_CODE_REMOTE=true "$GATE" --session-start </dev/null 2>&1); rc=$?
+[ $rc = 0 ] && grep -q "cloud-gate: go week=46%" <<<"$out" && ! grep -q "USAGE GATE STOP" <<<"$out" \
+  && ok "--session-start with empty args under set -u passes a go through git" || bad "session-start empty args (rc $rc: $out)"
 # --session-start: silent off the VM, an instruction on stop on the VM, exit 0 either way. stdin is
 # /dev/null everywhere: the hook reads stdin when it isn't a tty, and a held-open runner stdin would
 # stall these cases (or swallow the runner's input).
 reading stop 60 >"$j"
 out=$(env -u CLAUDE_CODE_REMOTE "$GATE" --session-start --file "$j" </dev/null 2>&1); rc=$?
 [ $rc = 0 ] && [ -z "$out" ] && ok "--session-start is silent without CLAUDE_CODE_REMOTE" || bad "session-start local (rc $rc: $out)"
-out=$(CLAUDE_CODE_REMOTE=true "$GATE" --session-start --file "$j" </dev/null 2>&1); rc=$?
+out=$(CLAUDE_CODE_REMOTE=true "$GATE" --session-start --class implementation --file "$j" </dev/null 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "USAGE GATE STOP" <<<"$out" && ok "--session-start on the VM tells a stopped session not to start" || bad "session-start remote stop (rc $rc: $out)"
 reading go 60 >"$j"
-out=$(CLAUDE_CODE_REMOTE=true "$GATE" --session-start --file "$j" </dev/null 2>&1); rc=$?
+out=$(CLAUDE_CODE_REMOTE=true "$GATE" --session-start --class implementation --file "$j" </dev/null 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "cloud-gate: go" <<<"$out" && ! grep -q "USAGE GATE STOP" <<<"$out" && ok "--session-start on the VM passes a go quietly" || bad "session-start remote go (rc $rc: $out)"
-out=$(CLAUDE_CODE_REMOTE=true CLOUD_GATE_WARN_S=x "$GATE" --session-start --file "$j" </dev/null 2>&1); rc=$?
+out=$(CLAUDE_CODE_REMOTE=true CLOUD_GATE_WARN_S=x "$GATE" --session-start --class implementation --file "$j" </dev/null 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "USAGE GATE STOP" <<<"$out" && ok "--session-start exits 0 and stops the session on a bad setting" || bad "session-start bad env (rc $rc: $out)"
 cp "$GATE" "$t/cg-noexec" && chmod 644 "$t/cg-noexec"
-out=$(CLAUDE_CODE_REMOTE=true bash "$t/cg-noexec" --session-start --file "$j" </dev/null 2>&1); rc=$?
+out=$(CLAUDE_CODE_REMOTE=true bash "$t/cg-noexec" --session-start --class implementation --file "$j" </dev/null 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "cloud-gate: go" <<<"$out" && ! grep -q "USAGE GATE STOP" <<<"$out" \
   && ok "--session-start works from a copy without the exec bit (the hook runs bash FILE)" || bad "session-start noexec (rc $rc: $out)"
 # The continuing-session skip: compact and resume are continuing units and judge nothing; clear and a
@@ -209,9 +359,9 @@ out=$(printf '{"source":"compact"}' | CLAUDE_CODE_REMOTE=true "$GATE" --session-
 [ $rc = 0 ] && [ -z "$out" ] && ok "session-start compact skips the judgment (silent)" || bad "compact skip (rc $rc: $out)"
 out=$(printf '{"source":"resume"}' | CLAUDE_CODE_REMOTE=true "$GATE" --session-start --file "$j" 2>&1); rc=$?
 [ $rc = 0 ] && [ -z "$out" ] && ok "session-start resume skips the judgment (silent)" || bad "resume skip (rc $rc: $out)"
-out=$(printf '{"source":"clear"}' | CLAUDE_CODE_REMOTE=true "$GATE" --session-start --file "$j" 2>&1); rc=$?
+out=$(printf '{"source":"clear"}' | CLAUDE_CODE_REMOTE=true "$GATE" --session-start --class implementation --file "$j" 2>&1); rc=$?
 grep -q "USAGE GATE STOP" <<<"$out" && ok "session-start clear is judged (a clear starts a new unit)" || bad "clear judged (rc $rc: $out)"
-out=$(printf '{}' | CLAUDE_CODE_REMOTE=true "$GATE" --session-start --file "$j" 2>&1); rc=$?
+out=$(printf '{}' | CLAUDE_CODE_REMOTE=true "$GATE" --session-start --class implementation --file "$j" 2>&1); rc=$?
 grep -q "USAGE GATE STOP" <<<"$out" && ok "session-start with no source is judged" || bad "no-source judged (rc $rc: $out)"
 
 # The hook line itself, read from settings.json: no process and no output off the VM, exit 0 on the VM even
