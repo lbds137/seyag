@@ -261,17 +261,21 @@ hook 0 "oq2 commit A behind a comment with an apostrophe" "$WT_A" $'# it\'s\ngit
 hook 2 "oq2b that commit is recorded, so a push in B blocks" "$WT_B" "git push" oq2
 
 # The same argv judged at a real position, then a
-# cap-depth leftover span repeating it after a cd. The argv-only dedup skipped
-# the span occurrence, so the session's recorded commit stayed in wt-b; keyed
-# on the stored (argv, cwd, unknown, env) key the span occurrence is judged in
-# wt-a too, and the span's commit — chronologically the LAST one — becomes the
-# recorded tree. A later push in wt-b is then correctly a cross-tree push.
+# cap-depth leftover span repeating it after a cd. Replay-sourced events never
+# touch the record (they can never set the recorded tree, excuse a push,
+# rewrite or ack), so the span's real commit in ../wt-a stays unrecorded and
+# the later push in wt-b is excused — fail-closed; the deferral-state tag that
+# records it right is filed in the backlog. The reverse shape (real commit in
+# ../wt-a, span commit hypothetical) keeps the real tree, so that push blocks.
 hook 0 "t591 commit B; cap-depth span repeats the commit in ../wt-a" "$WT_B" \
   "git commit -m x; "'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(cd ../wt-a; git commit -m x)\\\\\\\"\\\"\""' t591
-hook 2 "t591b issue-69 shape: the recorded tree is the span's, so a push in wt-b blocks (pre-fix it passed)" "$WT_B" "git push" t591
+hook 0 "t591b the span's commit stays unrecorded, so a push in wt-b passes" "$WT_B" "git push" t591
 hook 0 "t591 dedup pin: same argv in the same dir is still deduped" "$WT_B" \
   "git commit -m x; "'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(git commit -m x)\\\\\\\"\\\"\""' t591pin
 hook 0 "t591pinb the pin's commit is the recorded tree, so a push in wt-b passes" "$WT_B" "git push" t591pin
+hook 0 "t591r real commit in ../wt-a, span repeats the argv in a phantom world" "$WT_B" \
+  "git status; cd ../wt-a; git commit -m x; "'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(git commit -m x)\\\\\\\"\\\"\""' t591r
+hook 2 "t591rb the record kept the real tree, so a push in wt-b blocks" "$WT_B" "git push" t591r
 
 echo "---"
 echo "$count cases"
