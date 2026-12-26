@@ -464,6 +464,33 @@ run 2 "r3: GH_REPO=\$(…) prefix is unverifiable" "$OWN" -- \
   'GH_REPO="$(cat f)" gh pr create --fill'
 run 0 "r3: empty -R \"\" is unset (own remotes)" "$OWN" -- 'gh pr create -R "" --fill'
 
+# --- repo values from tracked literal state (TASK-593 ruling) ------
+# Every byte of a -R/--repo/GH_REPO value must resolve from tracked literal
+# state (same-command assignments, literal for-list items); anything
+# unresolvable stays UNVERIFIABLE and blocks. NO owner-prefix shortcut.
+run 0 "shape 1: export GH_REPO literal, -R \$GH_REPO flag resolves" "$OWN" -- \
+  'export GH_REPO=me-owner/x; gh pr edit 5 -R $GH_REPO'
+run 0 "shape 2: literal for-list, every item checked" "$OWN" -- \
+  'for r in a b; do gh pr create --repo me-owner/$r; done'
+run 0 "shape 3: mixed slug from a same-command assignment" "$OWN" -- \
+  'r=x; gh pr create --repo me-owner/$r --fill'
+run 2 "shape 4: unresolvable variable stays unverifiable" "$OWN" -- \
+  'gh pr create -R "$MISSING_VAR" --fill'
+assert_out "shape 4: unverifiable hint present" present \
+  "re-run with the literal owner/repo so it can be judged"
+run 2 "cap fallback: 65-item literal list stays unverifiable" "$OWN" -- \
+  "for r in $(seq -s ' ' 0 64); do gh pr create --repo me-owner/\$r; done"
+run 2 "resolve to non-own still blocks, named" "$OWN" -- \
+  'r=other/x; gh pr create --repo $r --fill'
+assert_out "resolve to non-own: other/x named" present "other/x"
+assert_out "resolve to non-own: unverifiable hint absent" absent \
+  "re-run with the literal owner/repo so it can be judged"
+run 2 "shape 2 discriminator: first non-own item blocks" "$OWN" -- \
+  'for r in other/x me-owner/y; do gh pr create --repo $r; done'
+assert_out "shape 2 discriminator: other/x named" present "other/x"
+assert_out "shape 2 discriminator: unverifiable hint absent" absent \
+  "re-run with the literal owner/repo so it can be judged"
+
 # --- api -----------------------------------------------------------------------
 run 2 "r3: mixed placeholder repos/other/{repo}" "$OWN" -- \
   "gh api -X POST 'repos/other/{repo}/issues' -f title=a"
@@ -710,6 +737,20 @@ if grep -qF "Hostile to AI contributions" "$CK_ERR" \
 else
   echo "FAIL  (stderr)  check: BLOCK stderr has stance guidance + rulings, no bypass prefix"
   sed 's/^/      /' "$CK_ERR"
+  FAILURES=$((FAILURES + 1))
+fi
+
+# --- TASK-531: the printed preflight names a runnable non-absolute command ------
+# The BLOCK stderr from the check_run above carries the Preflight line: its
+# path must hold no absolute path, no literal home path and no fixture path.
+CK_PF_ARG=$(grep -F 'Preflight: bash ' "$CK_ERR" | sed 's/^Preflight: bash //; s/ --check.*//')
+if [ -n "$CK_PF_ARG" ] && [ "${CK_PF_ARG#/}" = "$CK_PF_ARG" ] \
+  && ! grep -qF "$HOME/" <<<"$CK_PF_ARG" \
+  && ! grep -qF "$TMP/" <<<"$CK_PF_ARG"; then
+  echo "PASS  (preflight path)  check: printed preflight is non-absolute, no home or fixture path"
+else
+  echo "FAIL  (preflight path)  check: printed preflight is non-absolute, no home or fixture path"
+  printf '      printed: %s\n' "$CK_PF_ARG"
   FAILURES=$((FAILURES + 1))
 fi
 

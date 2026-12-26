@@ -321,9 +321,11 @@ check(
     [BASE + "/a", BASE],
 )
 check(
+    # literal for-lists iterate one world per item: the two body ends at a
+    # differ in d (a and b), and _dedup keys on vars, so both survive.
     "for d in a b; do cd a; done; x: both",
     cwds_of("x", "for d in a b; do cd a; done; x"),
-    [BASE, BASE + "/a"],
+    [BASE, BASE + "/a", BASE + "/a"],
 )
 check(
     "case k in k) cd a;; esac; x: both",
@@ -346,7 +348,8 @@ check(
     [BASE, BASE + "/a"],
 )
 check("cd a && if: x at a only", cwds_of("x", "cd a && if true; then echo; fi; x"), [BASE + "/a"])
-check("cd a && for: x at a only", cwds_of("x", "cd a && for i in 1; do echo; done; x"), [BASE + "/a"])
+# per-item iteration: the loop's None entry world and the i=1 body end both survive.
+check("cd a && for: x at a only", cwds_of("x", "cd a && for i in 1; do echo; done; x"), [BASE + "/a", BASE + "/a"])
 check("cd a && case: x at a only", cwds_of("x", "cd a && case x in x) echo;; esac; x"), [BASE + "/a"])
 check("cd a && while: x at a only", cwds_of("x", "cd a && while false; do :; done; x"), [BASE + "/a"])
 check("cd a && { ...; } | cat: x at a only", cwds_of("x", "cd a && { echo; } | cat; x"), [BASE + "/a"])
@@ -420,6 +423,40 @@ check(
 check(
     'select writes REPLY: cd "$REPLY" in the loop resets, unknown',
     end_state('REPLY=a; select D in b; do cd "$REPLY"; x; done'),
+    (BASE, True),
+)
+# --- literal for-lists iterate one world per item (TASK-593) --------------------
+# bash runs the body once per item: a literal for-list branches, one world per
+# (entry world, item). Non-literal and glob items, select, a missing `in`, and
+# lists that would push past MAX_WORLDS stay fail-closed (loop var None).
+check(
+    "for d in a b: each item cd-ed, final cwd is the last item",
+    end_state('for d in a b; do cd "$d"; done'),
+    (START + "/b", False),
+)
+check(
+    "for d in a $x: non-literal item, no iteration (resets, unknown)",
+    end_state('for d in a $x; do cd "$d"; done'),
+    (BASE, True),
+)
+check(
+    "for d in a*: glob item, no iteration (resets, unknown)",
+    end_state('for d in a*; do cd "$d"; done'),
+    (BASE, True),
+)
+check(
+    "select d in a b: no iteration (resets, unknown)",
+    end_state('select d in a b; do cd "$d"; done'),
+    (BASE, True),
+)
+check(
+    "for d; no `in`: no iteration (resets, unknown)",
+    end_state('for d; do cd "$d"; done'),
+    (BASE, True),
+)
+check(
+    "65-item literal list exceeds the cap: no iteration (resets, unknown)",
+    end_state("for d in " + " ".join("w%d" % i for i in range(65)) + '; do cd "$d"; done'),
     (BASE, True),
 )
 check(

@@ -66,8 +66,9 @@
 # An explicit value parses in every form gh accepts: `OWNER/REPO`,
 # `HOST/OWNER/REPO`, a `https://`/`ssh://` URL, scp `git@host:o/r(.git)`. gh
 # never consults the remotes once one is given, so a value holding `$` or a
-# backtick (`-R "$r"`, resolved only at run time) or one that doesn't parse
-# is an UNVERIFIABLE target: it blocks, never bypassable, with a line telling
+# backtick first resolves from the walk's tracked state (same-command
+# assignments, literal for-list items); anything still unresolved is an
+# UNVERIFIABLE target: it blocks, never bypassable, with a line telling
 # the agent to pass the literal owner/repo. An empty value (`-R ""`) is unset,
 # as in gh.
 #
@@ -236,6 +237,18 @@ if [ "${1:-}" = "--check" ]; then
     exit 1
   fi
   HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  # TASK-531: print the preflight as a non-absolute path — a copied command
+  # carrying the absolute home path can trip private-term guards.
+  CK_SELF=${BASH_SOURCE[0]}
+  CK_REAL=$(realpath --relative-to="$PWD" "$CK_SELF" 2>/dev/null) || CK_REAL=$CK_SELF
+  # The -n guard: with HOME unset the `#"$HOME"/` expansion would trip set -u.
+  if [ "${CK_SELF#"$PWD"/}" != "$CK_SELF" ]; then
+    CK_SELF=${CK_SELF#"$PWD"/}
+  elif [ -n "${HOME:-}" ] && [ "${CK_SELF#"$HOME"/}" != "$CK_SELF" ]; then
+    CK_SELF="~${CK_SELF#"$HOME"}"
+  else
+    CK_SELF=$CK_REAL
+  fi
   CK_VERDICT=$(python3 -I "${SYG_PY_CACHE_ARG:--B}" \
     "$HOOK_DIR/lib/checks/upstream-submission-guard.py" --check "${2:-}" 2>/dev/null)
   # Defense in depth: the stdout contract is ONE control-char-free line.
@@ -271,7 +284,7 @@ Before anything goes upstream, check the project's stance on AI-assisted work:
   agent may file that exact draft for them (e.g. via a browser tool); filing
   replaces only the click, never the approval.
 EOF
-        printf 'Preflight: bash %s --check [<owner/repo>] before composing the publish command.\n' "${BASH_SOURCE[0]}"
+        printf 'Preflight: bash %s --check [<owner/repo>] before composing the publish command.\n' "$CK_SELF"
       } >&2
       exit 1
       ;;
