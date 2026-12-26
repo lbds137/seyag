@@ -26,5 +26,5 @@ Sibling of TASK-489, found in its sweep. The `--check` block in `hooks/upstream-
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Closed in the TASK-593 upstream-submission-guard fix. The `--check` block computes `CK_SELF` once before the banner: strip the `$PWD/` prefix when the hook sits under the current directory, else replace a leading `$HOME` with `~`, else fall back to `realpath --relative-to="$PWD"` (absolute path only if `realpath` fails). The printed preflight is runnable and carries no absolute path and no literal home path. Probe row: `upstream-submission-guard.probe.sh` "check: printed preflight is non-absolute, no home or fixture path". PR: filled by the driver at merge.
+Closed in the TASK-593 upstream-submission-guard fix. The `--check` block computes `CK_SELF` once before the banner: strip the `$PWD/` prefix when the hook sits under the current directory, else replace a leading `$HOME` with `~`, else fall back to `realpath --relative-to="$PWD"` (absolute path only if `realpath` fails). The printed preflight is runnable and carries no absolute path and no literal home path. Probe row: `upstream-submission-guard.probe.sh` "check: printed preflight is non-absolute, no home or fixture path". PR: #976.
 <!-- SECTION:FINAL_SUMMARY:END -->
