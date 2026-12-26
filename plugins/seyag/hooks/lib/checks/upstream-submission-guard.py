@@ -6,9 +6,11 @@ field reads (json_fields.s, the old one-jq reads' semantics), the gh-argument
 parse (the per-(group, subcommand) value-flag tables built from gh 2.101.0's
 --help, pflag-style short-flag clusters), the submission shapes (create /
 comment / review / edit / close|reopen -c / api writes), the target
-resolution (explicit -R/GH_REPO values, GitHub URL operands, the endpoint
-literals, git remotes with gh-resolved priority — all via
-lib/upstream_guard_lib.py, shared with the --check preflight), the
+resolution (explicit -R/GH_REPO values; a `$`/backtick value resolves only
+through names name_trust() trusts, anything else stays UNVERIFIABLE;
+GitHub URL operands, the endpoint literals, git remotes with gh-resolved
+priority — all via lib/upstream_guard_lib.py, shared with the --check
+preflight), the
 shell-state walk (lib/shell_state.py) that tracks cd/pushd/popd, exports and
 prefix assignments in execution order, the leftover-substitution pass judged
 against every visited state, and the block banner (the old wrapper's stderr
@@ -39,9 +41,22 @@ _LIB = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _LIB not in sys.path:
     sys.path.append(_LIB)
 
+import itertools
+
 import json_fields
-from shell_quotes import strip_redirections, unwrap_runners
-from shell_state import State, TRACKED_ENV, apply_dir_builtin, effective_state, expand_home, walk
+from shell_quotes import _Op, _tokens, strip_heredoc_bodies, strip_redirections, unwrap_runners
+from shell_state import (
+    GLOB_CHARS,
+    TRACKED_ENV,
+    VAR_REF_RE,
+    State,
+    _ASSIGN_RE,
+    _BASH_SET_NAMES,
+    apply_dir_builtin,
+    effective_state,
+    expand_home,
+    walk,
+)
 from upstream_guard_lib import git_remotes_targets, load_own_owners, parse_repo_value
 
 _STANCE_LINES = """\
@@ -299,23 +314,168 @@ def gh_submission(unwrapped_argv):
     return None
 
 
-# A -R/--repo/GH_REPO value the hook cannot read: it holds `$` or a backtick
-# (a variable or substitution, resolved only at run time), or it doesn't
-# parse. gh never consults the remotes once such a value is given, so it is
-# judged as a target of its own — never owned, never bypassable.
+# A -R/--repo/GH_REPO value the hook cannot read: a `$`/backtick form that
+# name_trust() does not vouch for, an expansion that leaves a `$`, backtick,
+# whitespace or glob behind, or a value that doesn't parse. gh never consults
+# the remotes once such a value is given, so it is judged as a target of its
+# own — never owned, never bypassable.
 UNVERIFIABLE = ("\0unverifiable", "\0unverifiable")
 UNVERIFIABLE_DISPLAY = "an unverifiable -R/--repo/GH_REPO value"
+MAX_TARGET_COMBINATIONS = 64
+
+# Words whose presence anywhere in the command can change a name without the
+# literal write showing up as the name's one mention: they run text the walk
+# never reads (eval, source/.), trap it, define a function or run another
+# shell. A for-list is also void after one of these control words.
+_TRUST_VOIDERS = frozenset({
+    "eval", "source", ".", "trap", "function",
+    "bash", "sh", "zsh", "dash", "ksh",
+})
+_TRUST_SPECIAL_NAMES = frozenset({"REPLY", "MAPFILE", "OPTARG", "OPTIND", "PWD", "OLDPWD"})
+_FOR_BARRIERS = frozenset({"&&", "||", "if", "while", "until", "case", "elif", "else"})
 
 
-def explicit_target(value):
-    """The target a -R/--repo/GH_REPO value names: None when unset or empty
-    (gh then falls back to the remotes, as the empty `-R ""` does),
-    UNVERIFIABLE when it can't be read, else (owner, repo)."""
-    if not value:
+def _literal(word):
+    """A word the walk and a for-list may trust: non-empty, and no `$`,
+    backtick, `{`, glob character, or leading `~`."""
+    return (
+        bool(word) and not any(c in word for c in "$`{")
+        and not any(c in GLOB_CHARS for c in word) and not word.startswith("~")
+    )
+
+
+# The voiders that run in THIS shell, so can also re-export an already exported
+# GH_REPO (a child shell cannot write its parent's environment).
+_SAME_SHELL_VOIDERS = frozenset({"eval", "source", ".", "trap", "function"})
+
+
+def _voided(tokens, voiders):
+    """True when a word (or its basename) is in `voiders`, or the command
+    defines a function."""
+    return any(
+        not isinstance(t, _Op) and (t in voiders or t.rsplit("/", 1)[-1] in voiders)
+        for t in tokens
+    ) or any(
+        isinstance(a, _Op) and isinstance(b, _Op) and a == "(" and b == ")"
+        for a, b in zip(tokens, tokens[1:])
+    )
+
+
+def name_trust(tokens, name):
+    """Whether a -R/--repo/GH_REPO `$name` reference may be resolved, and how.
+
+    Trusted only when the whole top-level command writes `name` exactly once,
+    by a literal `name=value` assignment (returns "walk": the walk's value
+    counts) or a literal for-list item (returns the list of items), and the
+    command has no eval, source, `.`, trap, function definition or nested
+    shell anywhere. Returns None for everything else: the name stays
+    unresolved and the target blocks. A name assembled at run time from
+    pieces (`read "$a$b"`) is outside this rule.
+
+    tokens are `_tokens(strip_heredoc_bodies(command))` of the top-level
+    command. A mention is counted in each word's first whitespace-delimited
+    chunk, after `$name`/`${name}` reads are blanked out.
+    """
+    if name in _BASH_SET_NAMES or name in _TRUST_SPECIAL_NAMES:
         return None
-    if "$" in value or "`" in value:
-        return UNVERIFIABLE
-    return parse_repo_value(value) or UNVERIFIABLE
+    words = [t for t in tokens if not isinstance(t, _Op)]
+    if _voided(tokens, _TRUST_VOIDERS):
+        return None
+    if any(t == "IFS" or t.startswith("IFS=") for t in words):
+        return None
+
+    esc = re.escape(name)
+    mention_re = re.compile(
+        r"(?:^-v|(?<![A-Za-z0-9_./-]))" + esc + r"(?![A-Za-z0-9_./-])"
+    )
+    read_re = re.compile(r"\$(?:" + esc + r"(?![A-Za-z0-9_])|\{" + esc + r"\})")
+    count = 0
+    mention_word = None
+    for t in words:
+        chunk = (t.split() or [""])[0]
+        n = len(list(mention_re.finditer(read_re.sub(" ", chunk))))
+        if n:
+            count += n
+            mention_word = t
+    if count != 1:
+        return None
+
+    m = _ASSIGN_RE.match(mention_word)
+    if m and m.group(1) == name and not m.group(2) and _literal(m.group(3)):
+        return "walk"
+
+    for k, t in enumerate(tokens):
+        if isinstance(t, _Op) or t != name or k < 1 or k + 1 >= len(tokens):
+            continue
+        if tokens[k - 1] != "for" or tokens[k + 1] != "in":
+            continue
+        if any(tok in _FOR_BARRIERS for tok in tokens[: k - 1]):
+            return None
+        items = []
+        for item in tokens[k + 2:]:
+            if isinstance(item, _Op) or item == "do":
+                break
+            items.append(item)
+        if items and all(_literal(i) for i in items):
+            return items
+        return None
+    return None
+
+
+def explicit_targets(value, state, tokens):
+    """The targets a -R/--repo/GH_REPO value names, as a list: [] when unset
+    or empty (gh then falls back to the remotes, as the empty `-R ""` does),
+    [UNVERIFIABLE] when it can't be read, else one (owner, repo) per
+    resolution. A value holding `$` or a backtick resolves each referenced
+    name through name_trust() against the walk's state (a "walk" name must
+    hold a value; a for-list name must have been reached by the walk). The
+    combinations are the product over those names; more than
+    MAX_TARGET_COMBINATIONS is UNVERIFIABLE, and so is any resolved value that
+    still holds a `$`, a backtick, whitespace (bash word-splits an unquoted
+    expansion) or a glob character (it pathname-expands)."""
+    if not value:
+        return []
+    if "$" not in value and "`" not in value:
+        return [parse_repo_value(value) or UNVERIFIABLE]
+    names = []
+    for m in VAR_REF_RE.finditer(value):
+        name = m.group(1) or m.group(2)
+        if name not in names:
+            names.append(name)
+    choices = []
+    for name in names:
+        trust = name_trust(tokens, name)
+        if trust is None:
+            return [UNVERIFIABLE]
+        if trust == "walk":
+            current = state.vars.get(name)
+            if not current:
+                return [UNVERIFIABLE]
+            choices.append([current])
+        else:
+            if name not in state.vars:
+                return [UNVERIFIABLE]
+            choices.append(trust)
+    combos = 1
+    for c in choices:
+        combos *= len(c)
+    if combos > MAX_TARGET_COMBINATIONS:
+        return [UNVERIFIABLE]
+    targets = []
+    for combo in itertools.product(*choices):
+        bound = dict(zip(names, combo))
+        resolved = VAR_REF_RE.sub(
+            lambda m: bound[m.group(1) or m.group(2)], value
+        )
+        if (
+            "$" in resolved or "`" in resolved
+            or any(c in " \t\n" for c in resolved)
+            or any(c in GLOB_CHARS for c in resolved)
+        ):
+            targets.append(UNVERIFIABLE)
+        else:
+            targets.append(parse_repo_value(resolved) or UNVERIFIABLE)
+    return targets
 
 
 # Runner prefixes that still run the shell builtin: `builtin cd x`, `command cd x`.
@@ -384,6 +544,7 @@ class Context:
         self.visited = set()
         self.deferral_states = {}  # (span, depth) -> {(cwd, env, unknown)} at anchor
         self.leftovers = []  # (span, depth) not placed at a command
+        self.tokens = []  # the top-level command's tokens, for name_trust()
 
 
 def judge(argv, unwrapped, state, ctx, own_owners):
@@ -414,16 +575,22 @@ def judge(argv, unwrapped, state, ctx, own_owners):
             usable_git_path(env.get("GIT_WORK_TREE")),
         )
 
-    gh_repo = explicit_target(env.get("GH_REPO"))
+    gh_repos = explicit_targets(env.get("GH_REPO"), state, ctx.tokens)
+    if (
+        "GH_REPO" in state.env
+        and not any(w.startswith("GH_REPO=") for w in prefix)
+        and _voided(ctx.tokens, _SAME_SHELL_VOIDERS)
+    ):
+        gh_repos = [UNVERIFIABLE]
     if sub["api"]:
         o, r = sub["endpoint_owner"], sub["endpoint_repo"]
         o_ph, r_ph = o == "{owner}", r == "{repo}"
         if not o_ph and not r_ph:
             targets = [(o, r)]  # a literal endpoint: gh ignores GH_REPO
-        elif gh_repo == UNVERIFIABLE:
+        elif UNVERIFIABLE in gh_repos:
             targets = [UNVERIFIABLE]
         else:
-            bases = [gh_repo] if gh_repo else remotes()
+            bases = gh_repos or remotes()
             if bases:
                 targets = [(b[0] if o_ph else o, b[1] if r_ph else r) for b in bases]
             elif not o_ph:
@@ -431,8 +598,11 @@ def judge(argv, unwrapped, state, ctx, own_owners):
             else:
                 targets = []
     else:
-        explicit = explicit_target(sub["repo_flag"]) if sub["repo_flag"] else gh_repo
-        targets = ([explicit] if explicit else []) + sub["url_targets"]
+        explicit = (
+            explicit_targets(sub["repo_flag"], state, ctx.tokens)
+            if sub["repo_flag"] else gh_repos
+        )
+        targets = explicit + sub["url_targets"]
         if not targets:
             targets = remotes()
 
@@ -526,6 +696,7 @@ def check(payload_text):
     payload_cwd = cwd or "."
 
     ctx = Context()
+    ctx.tokens = _tokens(strip_heredoc_bodies(cmd))
     walk(cmd, 0, State(payload_cwd, payload_cwd=payload_cwd), ctx,
          lambda argv, state, c: run_command(argv, state, c, own_owners))
 
