@@ -515,6 +515,37 @@ CAP593_ITEMS="$CAP593_ITEMS other/x"
 run 2 "cap overflow keeps the last item's world: end non-own item still blocks" "$OWN" -- \
   "for r in$CAP593_ITEMS; do cd \"\$V\"; gh pr create --repo me-owner/\$r; done"
 assert_out "cap overflow: other/x named" present "other/x"
+# bash reruns the body per iteration; the walk runs it once, so a name the body
+# reassigns starts the body's entry None — a later iteration's target is never
+# judged against an earlier iteration's reassignment.
+run 2 "loop-carried reassignment: a later iteration's target is never judged" "$OWN" -- \
+  'r=me-owner/x; for i in 1 2; do gh pr create --repo $r --fill; r=other/x; done'
+assert_out "loop-carried reassignment: unverifiable hint present" present \
+  "re-run with the literal owner/repo so it can be judged"
+assert_out "loop-carried reassignment: other/x never named" absent "other/x"
+run 2 "while-carried reassignment blocks" "$OWN" -- \
+  'r=me-owner/x; while true; do gh pr create --repo $r --fill; r=other/x; done'
+run 0 "for body without reassignments keeps full resolution" "$OWN" -- \
+  'r=me-owner/x; for i in 1 2; do gh pr create --repo $r --fill; done'
+# eval walks a copy and sourced scripts are never read, so the walk voids
+# tracked names once eval/source/. finishes rather than trust a stale value.
+run 2 "eval rebinding voids tracked names" "$OWN" -- \
+  'r=me-owner/x; eval r=other/x; gh pr create --repo $r --fill'
+run 2 "eval rebinding voids tracked env too" "$OWN" -- \
+  "export GH_REPO=me-owner/x; eval 'export GH_REPO=other/x'; gh pr create --fill"
+printf 'r=other/x\n' >"$TMP/env.sh"
+run 2 "source rebinding voids tracked names" "$OWN" -- \
+  'r=me-owner/x; . ./env.sh; gh pr create --repo $r --fill'
+# An unquoted expansion pathname-expands: a glob character in the expanded value
+# is fail-closed UNVERIFIABLE, like the whitespace rule.
+run 2 "glob in expanded value blocks" "$OWN" -- \
+  "r='*/me-owner/x'; gh pr create -R \$r --fill"
+# A single-quoted '$r' is dequoted by the tokenizer into the word $r,
+# indistinguishable from an unquoted one, so the guard judges a value bash
+# never passes (gh rejects the literal $r, nothing is submitted); pinned so a
+# later change keeps it harmless.
+run 0 "single-quoted \$r resolves like an unquoted one (known imprecision)" "$OWN" -- \
+  "r=me-owner/x; gh pr create -R '\$r' --fill"
 
 # --- api -----------------------------------------------------------------------
 run 2 "r3: mixed placeholder repos/other/{repo}" "$OWN" -- \

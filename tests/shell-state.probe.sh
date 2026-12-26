@@ -25,6 +25,7 @@ import sys
 sys.path.insert(0, os.environ["LIB"])
 from shell_state import (
     MAX_WRAPPER_DEPTH,
+    TRACKED_ENV,
     State,
     do_cd,
     do_popd,
@@ -458,6 +459,100 @@ check(
     "65-item literal list exceeds the cap: no iteration (resets, unknown)",
     end_state("for d in " + " ".join("w%d" % i for i in range(65)) + '; do cd "$d"; done'),
     (BASE, True),
+)
+
+# --- loop-carried reassignment and voiding (review round 2) ---------------------
+# bash reruns a loop body per iteration but the walk runs it once, so a name
+# the body reassigns starts the body's entry None (the loop variable excluded:
+# bash resets it per item). eval, source/. and a same-text function call write
+# tracked names the walk does not see: the walk voids every tracked name when
+# they finish rather than trust a stale value.
+
+
+def vars_runs(text, cmdname, state=None):
+    """The vars dict captured each time `cmdname` runs in `text`'s walk (once
+    per world for a multi-world text)."""
+
+    got = []
+
+    def run_command(argv, st, ctx):
+        if argv[0] == cmdname:
+            got.append(dict(st.vars))
+        verb = {"cd": do_cd}.get(argv[0])
+        if verb:
+            verb(st, argv[1:])
+
+    walk(text, 0, state or State(BASE, payload_cwd=BASE), Ctx(), run_command)
+    return got
+
+
+def env_runs(text, cmdname, state=None):
+    """The env value captured each time `cmdname` runs in `text`'s walk. The
+    walk itself only tracks vars, so the harness mirrors a consumer's export
+    handling for the tracked env (as the upstream guard's do_export does)."""
+
+    got = []
+
+    def run_command(argv, st, ctx):
+        if argv[0] == cmdname:
+            got.append(dict(st.env))
+        if argv[0] == "export":
+            for w in argv[1:]:
+                name, sep, val = w.partition("=")
+                if sep and name in TRACKED_ENV:
+                    st.env[name] = val
+
+    walk(text, 0, state or State(BASE, payload_cwd=BASE), Ctx(), run_command)
+    return got
+
+
+check(
+    "a body-assigned name is None at the following body command",
+    [v.get("r") for v in vars_runs("r=me; for i in 1 2; do x; r=other; done", "x")],
+    [None, None],
+)
+check(
+    "the loop variable still carries its item at the body command",
+    [v.get("i") for v in vars_runs("r=me; for i in 1 2; do x; r=other; done", "x")],
+    ["1", "2"],
+)
+check(
+    "the reassignment scan reaches past a nested loop's done",
+    (
+        [v.get("r") for v in vars_runs("r=me; for i in 1; do for j in 2; do x; r=other; done; done", "x")],
+        [v.get("j") for v in vars_runs("r=me; for i in 1; do for j in 2; do x; r=other; done; done", "x")],
+    ),
+    ([None], ["2"]),
+)
+check(
+    "while: a body-assigned name is None at the body command",
+    [v.get("r") for v in vars_runs("r=me; while true; do x; r=other; done", "x")],
+    [None],
+)
+check(
+    "eval rebinding voids tracked names",
+    [v.get("r") for v in vars_runs("r=me; eval r=other; x", "x")],
+    [None],
+)
+check(
+    "eval rebinding voids the tracked env too",
+    [v.get("GH_REPO") for v in env_runs("export GH_REPO=me; eval 'export GH_REPO=other'; x", "x")],
+    ["$"],
+)
+check(
+    ". (source) rebinding voids tracked names",
+    [v.get("r") for v in vars_runs("r=me; . ./f; x", "x")],
+    [None],
+)
+check(
+    "a same-text function call voids tracked names",
+    [v.get("r") for v in vars_runs("r=me; t(){ r=other; }; t; x", "x")],
+    [None],
+)
+check(
+    "negative control: an echo between assignment and read keeps the value",
+    [v.get("r") for v in vars_runs("r=me; echo hi; x", "x")],
+    ["me"],
 )
 check(
     "plain hash and bare alias leave tracked BASH_CMDS and BASH_ALIASES alone",

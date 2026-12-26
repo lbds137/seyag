@@ -12,7 +12,10 @@ item, and tracks the directory (with OLDPWD, the
 pushd stack and unknown moves), shell variables for expansion (`expand_vars`),
 and exported values; each caller passes its own `run_command(argv, state, ctx)`.
 Known gap: variable assignments and directory moves inside `eval` (walked on a
-state copy) and `source`/`.` scripts are not tracked in the outer state. Pinned
+state copy) and `source`/`.` scripts are not tracked in the outer state, so the
+walk voids every tracked name once an `eval`, a `source`/`.` or a same-text
+function call finishes rather than trust a stale value — the
+upstream-submission-guard's target resolution depends on this. Pinned
 directly by tests/shell-state.probe.sh and end-to-end by the guards' probes.
 """
 
@@ -527,6 +530,97 @@ def _track_vars(argv, state):
             state.vars["BASH_CMDS"] = None
 
 
+# A simple command of one of these names (argv[0] basename) writes tracked
+# names the walk never sees into the shell's state: `eval` walks a COPY, and
+# `source`/`.` scripts are never read. The walk voids every tracked name when
+# one finishes rather than trust a stale value; a same-text function call joins
+# them via the collected function names.
+_VOIDING_NAMES = frozenset(("eval", "source", "."))
+_LOOP_OPENER_WORDS = ("for", "select", "while", "until")
+
+
+def _assigned_names(argvs):
+    """The names `_track_vars` would write, for `argvs` (one argv per simple
+    command): tracked on a scratch state so the recognizer is not duplicated.
+    Inherits `_track_vars`' deliberate skips (the integer-only writers `let`
+    and `(( ))` are not modelled)."""
+    scratch = State(None)
+    for argv in argvs:
+        _track_vars(argv, scratch)
+    return set(scratch.vars)
+
+
+def _loop_body_words(pieces, p_idx, start):
+    """The token stream of the loop body opening at `pieces[p_idx][0][start]`:
+    the words and ops from its `do` through the matching `done`, where only a
+    piece-head `done` closes (a nested loop's does not end the scan) — the
+    same leading-run discipline the walker's own keyword handlers use. None
+    when no matching `done` follows within `pieces`."""
+    depth = 1
+    seen_do = False
+    body = []
+    for i in range(p_idx, len(pieces)):
+        piece, op = pieces[i]
+        toks = piece[start + 1 :] if i == p_idx else piece
+        head = True
+        ended = False
+        for tok in toks:
+            if isinstance(tok, _Op):
+                head = False
+                body.append(tok)
+                continue
+            if head:
+                if tok == "do":
+                    seen_do = True
+                    continue
+                if tok == "done":
+                    if not seen_do:
+                        head = False
+                    elif depth == 1:
+                        ended = True
+                        break
+                    else:
+                        depth -= 1
+                    continue
+                if tok in _LOOP_OPENER_WORDS:
+                    depth += 1
+                    continue
+                if tok in ("!", "then", "time"):
+                    continue
+                head = False
+            body.append(tok)
+        if ended:
+            return body
+        body.append(op)
+    return None
+
+
+def _loop_rebinds(pieces, p_idx, start, pending=(), heredoc_spans=()):
+    """The names the body of the loop opening at `pieces[p_idx][0][start]`
+    reassigns, per `_track_vars`' recognizer — the body words up to the
+    matching `done` (nesting-aware) plus the inner text of each substitution
+    span inside the body. bash reruns the body per iteration but the walk
+    runs it once, so callers mark every name here None at the body's entry
+    (the loop variables excluded: bash resets those per item) and a later
+    iteration's command never judges against an earlier one's reassignment."""
+    body = _loop_body_words(pieces, p_idx, start)
+    if body is None:
+        return set()
+    names = _assigned_names(
+        [argv for pipeline in _pipelines(body) for argv in pipeline]
+    )
+    if pending:
+        words = " ".join(t for t in body if not isinstance(t, _Op))
+        for span in pending:
+            if span in heredoc_spans:
+                continue
+            if f"$({span})" in words or f"`{span}`" in words:
+                names |= _assigned_names(
+                    [argv for pipeline in _pipelines(_tokens(span)) for argv in pipeline]
+                )
+    return names
+
+
 def _anchor_snapshot(st):
     """`(cwd, sorted env items, unknown)` for recording/replaying deferral anchors."""
     return (st.cwd, tuple(sorted(st.env.items())), st.unknown)
@@ -617,6 +711,22 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
         ctx.shell_fed = names_shell(text)
     if not hasattr(ctx, "deferral_states"):
         ctx.deferral_states = {}
+    # Function definitions in this text: `name(){ …` or `function name`, at
+    # command position. A call to one writes tracked names the walk does not
+    # see, so it joins eval/source/. in the voiding set below.
+    functions = set()
+    for f_i, f_tok in enumerate(tokens):
+        if isinstance(f_tok, _Op) or not _IDENT_RE.match(f_tok):
+            continue
+        if f_i and not isinstance(tokens[f_i - 1], _Op):
+            continue
+        if tokens[f_i + 1 : f_i + 3] == [_Op("("), _Op(")")]:
+            functions.add(f_tok)
+        elif f_tok == "function" and f_i + 1 < len(tokens) \
+                and not isinstance(tokens[f_i + 1], _Op) \
+                and _IDENT_RE.match(tokens[f_i + 1]):
+            functions.add(tokens[f_i + 1])
+    void_names = functions | _VOIDING_NAMES
     entry_snapshots = {_anchor_snapshot(state)}
     anchored_word = {}
     piece_records = []
@@ -727,6 +837,23 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
         unwrapped, _ = unwrap_runners(argv)
         if unwrapped and unwrapped[0] in ("exit", "return"):
             return [], []
+        if unwrapped and unwrapped[0].rsplit("/", 1)[-1] in void_names:
+            # eval/source/. and a same-text function call write tracked names
+            # the walk does not see (an eval walks a copy; sourced scripts are
+            # never read): void every tracked name rather than trust a stale
+            # value. Merging the eval'd copy's writes was considered and not
+            # taken — the copy's writes are judged where they ran, never
+            # merged back into the outer state.
+            for k in w.vars:
+                w.vars[k] = None
+            # The tracked-env surface the consumers read from state.env
+            # (TRACKED_ENV: GH_REPO, GIT_DIR, GIT_WORK_TREE) voids the same
+            # way, spelled "$" — the unreadable-value marker — rather than
+            # None, which would read as unset and let the consumer fall back
+            # to the remotes.
+            for k in w.env:
+                if k in TRACKED_ENV:
+                    w.env[k] = "$"
         if w._key() == before._key():
             return [w], [w.copy()]
         if not w.uncertain:
@@ -808,7 +935,7 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
                     )
         return [w.copy() for w in acc], [w.copy() for w in acc]
 
-    for piece, op in pieces:
+    for p_idx, (piece, op) in enumerate(pieces):
         idx = 0
         while idx < len(piece) and not isinstance(piece[idx], _Op):
             w = piece[idx]
@@ -822,7 +949,18 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
                 if idx < len(piece) and piece[idx] == "--":
                     idx += 1
                 continue
-            if w in ("if", "while", "until"):
+            if w == "if":
+                cur = _dedup(F + S) if list_op else worlds
+                frames.append((w, [st.copy() for st in cur]))
+                idx += 1
+                continue
+            if w in ("while", "until"):
+                # bash reruns the body per iteration; the walk runs it once,
+                # so every name the body reassigns starts the body's entry
+                # None (see _loop_rebinds).
+                for st in worlds + S + F + list_entry:
+                    for n in _loop_rebinds(pieces, p_idx, idx, pending, heredoc_spans):
+                        st.vars[n] = None
                 cur = _dedup(F + S) if list_op else worlds
                 frames.append((w, [st.copy() for st in cur]))
                 idx += 1
@@ -846,11 +984,29 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
                         if w == "select":  # select also rewrites REPLY
                             st.vars["REPLY"] = None
                 cur = _dedup(F + S) if list_op else worlds
+                # On a `||` entry the per-item worlds also grow from the left
+                # side's success worlds, where bash never enters the loop:
+                # over-judging, safe for this guard, named for fail-open
+                # consumers.
                 frames.append(("for", [st.copy() for st in cur]))
+                # bash reruns the body per iteration; the walk runs it once,
+                # so every name the body reassigns starts the body's entry
+                # None, the loop variable excluded (bash resets it per item).
+                rebinds = _loop_rebinds(pieces, p_idx, idx, pending, heredoc_spans)
+                rebinds.discard(vname)
+                if w == "select":
+                    rebinds.discard("REPLY")
+                for st in worlds + S + F + list_entry:
+                    for n in rebinds:
+                        st.vars[n] = None
                 if items and len(cur) * len(items) <= MAX_WORLDS:
                     # bash runs the body once per item: one world per (entry
                     # world, literal item). Past the worlds cap the None
-                    # marking above stays: unresolvable, fail-closed.
+                    # marking above stays: unresolvable, fail-closed. Items
+                    # keep their order in the world list, so the
+                    # first-63-plus-last truncation keeps the first and last
+                    # items' worlds — the invariant the TASK-599 truncation
+                    # residual rests on.
                     per = []
                     for st in cur:
                         for it in items:
