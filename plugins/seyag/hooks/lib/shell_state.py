@@ -115,12 +115,28 @@ def unresolvable_cd_target(word):
     return "$" in word or "`" in word or any(c in GLOB_CHARS for c in word)
 
 
-def expand_vars(word, state):
+def unresolvable_for_item(word):
+    # For-list items take the stricter test: brace expansion (`{a,b}`) and
+    # tilde expansion (`~/…`) make a "literal" item more than the word the
+    # tokenizer saw, and the walk cannot see past them.
+    return (
+        "$" in word
+        or "`" in word
+        or any(c in GLOB_CHARS for c in word)
+        or "{" in word
+        or word.startswith("~")
+    )
+
+
+def expand_vars(word, state, use_env=True):
     """Replace `$NAME` and `${NAME}` in `word` from `state` (`PWD`, `OLDPWD`,
-    `state.vars`, else `os.environ`). A name with no value, a `vars` entry of
-    None, or any other `$` form leaves `$` in the word so it stays
-    unresolvable. A name in `_BASH_SET_NAMES` always stays unresolved, even
-    when `state.vars` or the environment holds a value for it."""
+    `state.vars`, else `os.environ`; with `use_env=False` the environment is
+    not consulted — the upstream-submission-guard's expansion runs that way,
+    since a hook-environment value can never verify a target). A name with no
+    value, a `vars` entry of None, or any other `$` form leaves `$` in the word
+    so it stays unresolvable. A name in `_BASH_SET_NAMES` always stays
+    unresolved, even when `state.vars` or the environment holds a value for
+    it."""
     if word is None or "$" not in word:
         return word
 
@@ -134,8 +150,10 @@ def expand_vars(word, state):
             val = None
         elif name in state.vars:
             val = state.vars[name]
-        else:
+        elif use_env:
             val = os.environ.get(name)
+        else:
+            val = None
         return val if val else m.group(0)
 
     return VAR_REF_RE.sub(_sub, word)
@@ -821,7 +839,7 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
                     if w == "for" and idx + 2 < len(piece) and piece[idx + 2] == "in":
                         cand = piece[idx + 3:]
                         if cand and all(isinstance(t, str) and t
-                                        and not unresolvable_cd_target(t) for t in cand):
+                                        and not unresolvable_for_item(t) for t in cand):
                             items = cand
                     for st in worlds + S + F + list_entry:
                         st.vars[vname] = None

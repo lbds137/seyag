@@ -321,8 +321,16 @@ check_pass "tracked variable B=worktree-agent-x in -b \"\$B\" expands and passes
 check_pass "command substitution in -b \"\$(echo worktree-agent-x)\" is unresolvable and passes" \
   "git worktree add -b \"\$(echo worktree-agent-x)\" .claude/worktrees/x HEAD" "$REPO"
 
-check_pass "for-loop variable in -b \$b is unresolvable and passes" \
-  "for b in a c; do git worktree add -b \$b .claude/worktrees/\$b HEAD; done" "$REPO"
+# A literal for-list now iterates one world per item, so the variable resolves:
+# branch a fails SYG_WORKTREE_BRANCH_RE and the guard denies. A list that is not
+# literal (a command substitution) keeps the variable unresolved, and passes.
+check_deny "for-loop variable in -b \$b resolves and denies (branch a fails the RE)" \
+  "for b in a c; do git worktree add -b \$b .claude/worktrees/\$b HEAD; done" "$REPO" \
+  "branch a for $REPO/.claude/worktrees/a does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-)" \
+  "name the branch worktree-agent-a"
+
+check_pass "for-loop over a command substitution in -b \$b stays unresolvable and passes" \
+  "for b in \$(seq 1); do git worktree add -b \$b .claude/worktrees/\$b HEAD; done" "$REPO"
 
 run_hook 0 "non-Bash tool passes" \
   "$(printf '%s' "$REPO" | jq -Rsc '{tool_name:"Read",tool_input:{file_path:"git worktree add -b bad .claude/worktrees/x"},cwd:.}')"

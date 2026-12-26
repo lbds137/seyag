@@ -32,4 +32,6 @@ Owner request (2026-12-25): one colour per company on every statusline surface. 
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
 Closed in the TASK-593 guard-fix PR. AC 3's contrast figures, computed 2026-12-25 with the WCAG contrast formula (method validated against this card's recorded zai 4.59:1, reproduced exactly): OpenRouter yellow `or_brand` (252,187,60) is 9.99:1 and SYG violet `syg_brand` (167,139,250) is 6.26:1 against #1c1c1c — both clear WCAG AA (yellow clears AAA). Colour never the only signal: labels carry text.
+
+Accessibility skill run 2026-12-26 (Seyag, post-merge evidence): labels carry the company name as text — colour is reinforcement, never the sole signal; contrast vs dark #1c1c1c by the WCAG relative-luminance formula (method validated: reproduces the recorded zai 4.59:1 exactly) — or_brand 9.99:1 (clears AAA) and syg_brand 6.26:1 (AA); zai 4.59:1 holds AA. The surface is a terminal statusline on a dark theme; a light-theme check does not apply and the residual is stated here.
 <!-- SECTION:FINAL_SUMMARY:END -->
