@@ -40,7 +40,18 @@ Riders from #970's merge review (round 3, all low, none blocking):
 - [x] CHANGELOG 0.12.5 wording, rides this unit's PR (it edits the file for its own bullet): drop "every" (only six of seven walkers are fixed), stop describing the lib walkers as "keyed on argv alone" (they stored rich keys and matched only the argv part), and drop the internal TASK-593 reference from the user-facing entry. (#971 round 0)
 - [ ] Shared judgment-key helper next to `State.snapshot()` — four lib sites still hand-build `(argv, cwd, unknown, sorted env[, worktrees])`, and stored-key/lookup drift is the #970 bug class; rides the next PR touching those four files, not necessarily this one.
 
-Done by PR #971 (review rounds r0-r5: r1 entry-only fallback, r2 containment-coincidence + multi-anchor grouping, r3 same class below-cap, r4 order-determinism regression in the r3 fix fixed by the ordered-list extend, r5 PASS; merged `9324996c`, shipping 0.12.6; the full round ledger with cites is in the PR body). The dual replay over session logs (`--since 7`, uncapped) was still in flight in a supervised background run on the authoring machine at close: pass criteria and the tick-back this card awaits are in the seyag role handoff (2026-12-25); the post-move session amends this paragraph with the replay numbers when it judges them.
+Done by PR #971 (review rounds r0-r5: r1 entry-only fallback, r2 containment-coincidence + multi-anchor grouping, r3 same class below-cap, r4 order-determinism regression in the r3 fix fixed by the ordered-list extend, r5 PASS; merged `9324996c`, shipping 0.12.6; the full round ledger with cites is in the PR body). The dual replay over session logs (`--since 7`, uncapped) finished after close; its result is below.
+
+Replay result (2026-12-25, `tests/replay-hook.sh HOOK --since 7`, uncapped): push-tree-guard 0 of 156,579 commands blocked, passed. upstream-submission-guard 2 of 154,838 blocked, both false blocks on the owner's own repos ("an unverifiable -R/--repo/GH_REPO value"), so that half is not passed yet.
+
+Decision for the upstream-submission-guard fix (option a, extended to every false-block shape found): every byte of the -R/--repo/GH_REPO value derives from literals in the same command or tracked state; anything else stays UNVERIFIABLE and blocks. No owner-prefix shortcut (`OWNER/$r` accepted on its literal owner alone): the variable could carry an extra slash and change what the slug means. Shapes covered:
+
+1. a variable set to a plain literal earlier in the command: `export GH_REPO=OWNER/REPO; gh pr edit N -R $GH_REPO` (replay hit)
+2. a literal for-list, every item checked: `for r in a b; do gh pr create --repo OWNER/$r; done` (replay hit; short form confirmed exit 2)
+3. a variable inside a mixed slug: `r=a; gh pr create --repo OWNER/$r` (short form confirmed exit 2; the slug written out exits 0)
+
+- [ ] Red-first probe rows: both replay hits, the mixed slug, and one unresolvable variable that must stay blocked
+- [ ] Replay criterion: rerun the upstream-submission-guard half on the fixed sha with 0 false blocks
 
 Promote trigger: FIRED 2026-12-25 (coordinating session's ruling: the residual choice is an engineering call, decided as the fail-closed stopgap; review round 2 then found that stopgap fail-open for span-only events - an at-cap push after a cross-tree commit passes where main blocks, an at-cap-only commit loses its record - and #970 reverted push_tree entirely, back to main's exact bytes). This is the promoted next unit: push_tree meanwhile carries only the pre-existing argv-dedup defect below, and the deferral-state tag resolves every replay-recording shape including the round-2 ones.
 <!-- SECTION:DESCRIPTION:END -->

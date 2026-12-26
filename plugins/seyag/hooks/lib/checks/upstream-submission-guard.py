@@ -6,8 +6,10 @@ field reads (json_fields.s, the old one-jq reads' semantics), the gh-argument
 parse (the per-(group, subcommand) value-flag tables built from gh 2.101.0's
 --help, pflag-style short-flag clusters), the submission shapes (create /
 comment / review / edit / close|reopen -c / api writes), the target
-resolution (explicit -R/GH_REPO values, GitHub URL operands, the endpoint
-literals, git remotes with gh-resolved priority — all via
+resolution (explicit -R/GH_REPO values resolved from the walk's tracked
+state: a `$`/backtick value expands and anything unresolved stays
+UNVERIFIABLE; GitHub URL operands, the endpoint literals, git remotes
+with gh-resolved priority — all via
 lib/upstream_guard_lib.py, shared with the --check preflight), the
 shell-state walk (lib/shell_state.py) that tracks cd/pushd/popd, exports and
 prefix assignments in execution order, the leftover-substitution pass judged
@@ -41,7 +43,7 @@ if _LIB not in sys.path:
 
 import json_fields
 from shell_quotes import strip_redirections, unwrap_runners
-from shell_state import State, TRACKED_ENV, apply_dir_builtin, effective_state, expand_home, walk
+from shell_state import State, TRACKED_ENV, apply_dir_builtin, effective_state, expand_home, expand_vars, walk
 from upstream_guard_lib import git_remotes_targets, load_own_owners, parse_repo_value
 
 _STANCE_LINES = """\
@@ -300,21 +302,29 @@ def gh_submission(unwrapped_argv):
 
 
 # A -R/--repo/GH_REPO value the hook cannot read: it holds `$` or a backtick
-# (a variable or substitution, resolved only at run time), or it doesn't
-# parse. gh never consults the remotes once such a value is given, so it is
-# judged as a target of its own — never owned, never bypassable.
+# that the walk's tracked state cannot resolve (untracked, or another
+# run-time-only form left over after expansion), or it doesn't parse. gh never
+# consults the remotes once such a value is given, so it is judged as a target
+# of its own — never owned, never bypassable.
 UNVERIFIABLE = ("\0unverifiable", "\0unverifiable")
 UNVERIFIABLE_DISPLAY = "an unverifiable -R/--repo/GH_REPO value"
 
 
-def explicit_target(value):
+def explicit_target(value, state=None):
     """The target a -R/--repo/GH_REPO value names: None when unset or empty
     (gh then falls back to the remotes, as the empty `-R ""` does),
-    UNVERIFIABLE when it can't be read, else (owner, repo)."""
+    UNVERIFIABLE when it can't be read, else (owner, repo). A value holding
+    `$` or a backtick first resolves from the walk's tracked state (via
+    `expand_vars`: PWD/OLDPWD, state.vars, os.environ); anything still
+    unresolved stays UNVERIFIABLE."""
     if not value:
         return None
     if "$" in value or "`" in value:
-        return UNVERIFIABLE
+        if state is None:
+            return UNVERIFIABLE
+        value = expand_vars(value, state)
+        if "$" in value or "`" in value:
+            return UNVERIFIABLE
     return parse_repo_value(value) or UNVERIFIABLE
 
 
@@ -414,7 +424,7 @@ def judge(argv, unwrapped, state, ctx, own_owners):
             usable_git_path(env.get("GIT_WORK_TREE")),
         )
 
-    gh_repo = explicit_target(env.get("GH_REPO"))
+    gh_repo = explicit_target(env.get("GH_REPO"), state)
     if sub["api"]:
         o, r = sub["endpoint_owner"], sub["endpoint_repo"]
         o_ph, r_ph = o == "{owner}", r == "{repo}"
@@ -431,7 +441,7 @@ def judge(argv, unwrapped, state, ctx, own_owners):
             else:
                 targets = []
     else:
-        explicit = explicit_target(sub["repo_flag"]) if sub["repo_flag"] else gh_repo
+        explicit = explicit_target(sub["repo_flag"], state) if sub["repo_flag"] else gh_repo
         targets = ([explicit] if explicit else []) + sub["url_targets"]
         if not targets:
             targets = remotes()

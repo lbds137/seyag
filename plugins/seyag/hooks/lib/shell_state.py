@@ -7,7 +7,8 @@ change (cd/pushd/popd, export, VAR=val). This module walks the text in
 execution order across a list of possible states ("worlds", capped at
 MAX_WORLDS = 64; past it, the first MAX_WORLDS - 1 and the last are kept),
 branching at conditional and uncertain directory moves, background lists,
-pipelines and compound commands, and tracks the directory (with OLDPWD, the
+pipelines and compound commands, iterating literal for-lists one world per
+item, and tracks the directory (with OLDPWD, the
 pushd stack and unknown moves), shell variables for expansion (`expand_vars`),
 and exported values; each caller passes its own `run_command(argv, state, ctx)`.
 Known gap: variable assignments and directory moves inside `eval` (walked on a
@@ -813,14 +814,32 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
                 frames.append(("case", [st.copy() for st in cur]))
                 break
             if w in ("for", "select"):
+                vname = None
+                items = None
                 if idx + 1 < len(piece) and not isinstance(piece[idx + 1], _Op):
                     vname = piece[idx + 1]
+                    if w == "for" and idx + 2 < len(piece) and piece[idx + 2] == "in":
+                        cand = piece[idx + 3:]
+                        if cand and all(isinstance(t, str) and t
+                                        and not unresolvable_cd_target(t) for t in cand):
+                            items = cand
                     for st in worlds + S + F + list_entry:
                         st.vars[vname] = None
                         if w == "select":  # select also rewrites REPLY
                             st.vars["REPLY"] = None
                 cur = _dedup(F + S) if list_op else worlds
                 frames.append(("for", [st.copy() for st in cur]))
+                if items and len(cur) * len(items) <= MAX_WORLDS:
+                    # bash runs the body once per item: one world per (entry
+                    # world, literal item). Past the worlds cap the None
+                    # marking above stays: unresolvable, fail-closed.
+                    per = []
+                    for st in cur:
+                        for it in items:
+                            c = st.copy()
+                            c.vars[vname] = it
+                            per.append(c)
+                    S = _dedup(per)
                 break
             if w == "{":
                 cur = _dedup(F + S) if list_op else worlds
