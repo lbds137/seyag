@@ -43,7 +43,16 @@ if _LIB not in sys.path:
 
 import json_fields
 from shell_quotes import strip_redirections, unwrap_runners
-from shell_state import State, TRACKED_ENV, apply_dir_builtin, effective_state, expand_home, expand_vars, walk
+from shell_state import (
+    GLOB_CHARS,
+    State,
+    TRACKED_ENV,
+    apply_dir_builtin,
+    effective_state,
+    expand_home,
+    expand_vars,
+    walk,
+)
 from upstream_guard_lib import git_remotes_targets, load_own_owners, parse_repo_value
 
 _STANCE_LINES = """\
@@ -318,7 +327,8 @@ def explicit_target(value, state=None):
     `expand_vars`: PWD/OLDPWD and state.vars only — the env fallback stays
     off, a hook-env value is not tracked state); anything still unresolved,
     and an expanded value carrying whitespace (bash word-splits an unquoted
-    expansion), stays UNVERIFIABLE."""
+    expansion) or a glob character (an unquoted expansion
+    pathname-expands), stays UNVERIFIABLE."""
     if not value:
         return None
     if "$" in value or "`" in value:
@@ -328,6 +338,8 @@ def explicit_target(value, state=None):
         if "$" in value or "`" in value:
             return UNVERIFIABLE
         if any(c in " \t\n" for c in value):
+            return UNVERIFIABLE
+        if any(c in GLOB_CHARS for c in value):
             return UNVERIFIABLE
     return parse_repo_value(value) or UNVERIFIABLE
 
