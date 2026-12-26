@@ -240,13 +240,13 @@ if [ "${1:-}" = "--check" ]; then
   # TASK-531: print the preflight as a non-absolute path — a copied command
   # carrying the absolute home path can trip private-term guards.
   CK_SELF=${BASH_SOURCE[0]}
-  CK_REAL=$(realpath --relative-to="$PWD" "$CK_SELF" 2>/dev/null) || CK_REAL=$CK_SELF
-  # The -n guard: with HOME unset the `#"$HOME"/` expansion would trip set -u.
   if [ "${CK_SELF#"$PWD"/}" != "$CK_SELF" ]; then
     CK_SELF=${CK_SELF#"$PWD"/}
   elif [ -n "${HOME:-}" ] && [ "${CK_SELF#"$HOME"/}" != "$CK_SELF" ]; then
+    # The -n guard: with HOME unset the `#"$HOME"/` expansion would trip set -u.
     CK_SELF="~${CK_SELF#"$HOME"}"
   else
+    CK_REAL=$(realpath --relative-to="$PWD" "$CK_SELF" 2>/dev/null) || CK_REAL=$CK_SELF
     CK_SELF=$CK_REAL
   fi
   CK_VERDICT=$(python3 -I "${SYG_PY_CACHE_ARG:--B}" \

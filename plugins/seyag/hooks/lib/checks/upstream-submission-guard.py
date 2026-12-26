@@ -315,15 +315,19 @@ def explicit_target(value, state=None):
     (gh then falls back to the remotes, as the empty `-R ""` does),
     UNVERIFIABLE when it can't be read, else (owner, repo). A value holding
     `$` or a backtick first resolves from the walk's tracked state (via
-    `expand_vars`: PWD/OLDPWD, state.vars, os.environ); anything still
-    unresolved stays UNVERIFIABLE."""
+    `expand_vars`: PWD/OLDPWD and state.vars only — the env fallback stays
+    off, a hook-env value is not tracked state); anything still unresolved,
+    and an expanded value carrying whitespace (bash word-splits an unquoted
+    expansion), stays UNVERIFIABLE."""
     if not value:
         return None
     if "$" in value or "`" in value:
         if state is None:
             return UNVERIFIABLE
-        value = expand_vars(value, state)
+        value = expand_vars(value, state, use_env=False)
         if "$" in value or "`" in value:
+            return UNVERIFIABLE
+        if any(c in " \t\n" for c in value):
             return UNVERIFIABLE
     return parse_repo_value(value) or UNVERIFIABLE
 

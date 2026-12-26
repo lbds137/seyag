@@ -490,6 +490,31 @@ run 2 "shape 2 discriminator: first non-own item blocks" "$OWN" -- \
 assert_out "shape 2 discriminator: other/x named" present "other/x"
 assert_out "shape 2 discriminator: unverifiable hint absent" absent \
   "re-run with the literal owner/repo so it can be judged"
+# The expansion's env fallback is off: a value only the hook environment holds
+# is not tracked state, so it never verifies a target.
+run 2 "env-only name does not resolve (env fallback off)" "$OWN" RUNV=me-owner/x -- \
+  'gh pr create -R $RUNV --fill'
+assert_out "env-only name: unverifiable hint present" present \
+  "re-run with the literal owner/repo so it can be judged"
+# bash word-splits an unquoted expansion: whitespace in the expanded value is
+# fail-closed UNVERIFIABLE, not a parser side effect.
+run 2 "expanded value with whitespace blocks" "$OWN" -- \
+  'r="me owner/x"; gh pr create --repo $r --fill'
+run 2 "brace item stays unresolvable" "$OWN" -- \
+  'for r in {me-owner,other}/x; do gh pr create --repo $r --fill; done'
+assert_out "brace item: unverifiable hint present" present \
+  "re-run with the literal owner/repo so it can be judged"
+assert_out "brace item: other/x never named" absent "other/x"
+run 2 "tilde item stays unresolvable" "$OWN" -- \
+  'for r in ~/notes; do gh pr create --repo $r --fill; done'
+# Cap overflow: _dedup keeps the first 63 worlds plus the last, and the kept-last
+# world is the end item's — a non-own end item still blocks, named.
+CAP593_ITEMS=""
+for _cap_i in $(seq 44); do CAP593_ITEMS="$CAP593_ITEMS me-owner/x"; done
+CAP593_ITEMS="$CAP593_ITEMS other/x"
+run 2 "cap overflow keeps the last item's world: end non-own item still blocks" "$OWN" -- \
+  "for r in$CAP593_ITEMS; do cd \"\$V\"; gh pr create --repo me-owner/\$r; done"
+assert_out "cap overflow: other/x named" present "other/x"
 
 # --- api -----------------------------------------------------------------------
 run 2 "r3: mixed placeholder repos/other/{repo}" "$OWN" -- \

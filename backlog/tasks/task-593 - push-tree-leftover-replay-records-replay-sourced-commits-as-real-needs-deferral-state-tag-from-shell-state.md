@@ -44,13 +44,15 @@ Done by PR #971 (review rounds r0-r5: r1 entry-only fallback, r2 containment-coi
 
 Replay result (2026-12-25, `tests/replay-hook.sh HOOK --since 7`, uncapped): push-tree-guard 0 of 156,579 commands blocked, passed. upstream-submission-guard 2 of 154,838 blocked, both false blocks on the owner's own repos ("an unverifiable -R/--repo/GH_REPO value"), so that half is not passed yet.
 
+Deck rerun on the first fix head (`4efab724`, 7-day window): upstream-submission-guard 0 of 152,419 commands blocked, all 75 project folders exit 0 (totals differ from the 12-25 run because the window moved on; not checked). The box below stays open for the rerun on the review-round-1 head — round 1 changed all three guard files (the env fallback went off, so the criterion reruns there).
+
 Decision for the upstream-submission-guard fix (option a, extended to every false-block shape found): every byte of the -R/--repo/GH_REPO value derives from literals in the same command or tracked state; anything else stays UNVERIFIABLE and blocks. No owner-prefix shortcut (`OWNER/$r` accepted on its literal owner alone): the variable could carry an extra slash and change what the slug means. Shapes covered:
 
 1. a variable set to a plain literal earlier in the command: `export GH_REPO=OWNER/REPO; gh pr edit N -R $GH_REPO` (replay hit)
 2. a literal for-list, every item checked: `for r in a b; do gh pr create --repo OWNER/$r; done` (replay hit; short form confirmed exit 2)
 3. a variable inside a mixed slug: `r=a; gh pr create --repo OWNER/$r` (short form confirmed exit 2; the slug written out exits 0)
 
-- [ ] Red-first probe rows: both replay hits, the mixed slug, and one unresolvable variable that must stay blocked
+- [x] Red-first probe rows: both replay hits, the mixed slug, and one unresolvable variable that must stay blocked (round 1 adds the env-only row pinning the expansion's off env fallback)
 - [ ] Replay criterion: rerun the upstream-submission-guard half on the fixed sha with 0 false blocks
 
 Promote trigger: FIRED 2026-12-25 (coordinating session's ruling: the residual choice is an engineering call, decided as the fail-closed stopgap; review round 2 then found that stopgap fail-open for span-only events - an at-cap push after a cross-tree commit passes where main blocks, an at-cap-only commit loses its record - and #970 reverted push_tree entirely, back to main's exact bytes). This is the promoted next unit: push_tree meanwhile carries only the pre-existing argv-dedup defect below, and the deferral-state tag resolves every replay-recording shape including the round-2 ones.
