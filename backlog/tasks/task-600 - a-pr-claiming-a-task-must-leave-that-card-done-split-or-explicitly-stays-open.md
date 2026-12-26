@@ -1,6 +1,6 @@
 ---
 id: TASK-600
-title: 'a PR claiming a task must leave that card Done, split, or explicitly stays open'
+title: 'a PR claiming a task must leave that card Done or split once the session moves on'
 status: To Do
 assignee:
   - Seyag
@@ -23,9 +23,9 @@ Absence verification: `skills/backlog-md/SKILL.md:86` states "the move to Done r
 
 The ruling, four parts:
 
-(a) A PR claiming a task (TASK-N in its title or body) must change that card's file in the same diff — `Done` with its boxes ticked, or a stays-open line naming what remains and why (valid only while the same session continues that task next).
+(a) A PR claiming a task (TASK-N in its title or body) must change that card's file in the same diff — `Done` with its boxes ticked, or a stays-open line naming what remains and why. The stays-open fate counts only while the same session goes straight on with the next part; it expires the moment the session moves on.
 
-(b) On moving on, the card is Done or split: the finished part closes Done; the remainder goes to one new card (or an existing fitting one) that names the old card and keeps its priority, with dependents re-pointed.
+(b) Once the session moves on, the card is Done or split — stays-open is no longer a fate: the finished part closes Done; the remainder goes to one new card (or an existing fitting one) that names the old card and keeps its priority, with dependents re-pointed. A far-off wait is not a stays-open: it goes Deferred with a testable trigger per (c).
 
 (c) A split-off card with a near wait stays open `blocked_on`; a far wait goes Deferred with a scriptable trigger — `after:YYYY-MM-DD`, `task:<repo>:TASK-N done`, `upstream:… closed`, `touches:…` — never a bare `event:` text (fleet checks cannot test it alone).
 
@@ -36,6 +36,7 @@ The check is this card's unit, built after the TASK-593 guard-fix PR and before 
 Red-first cases, verbatim:
 - refuse: a claimed card untouched (0 of N ticked)
 - refuse: a claimed card partially ticked (e.g. 3 of 5) with the claim released
+- refuse: a stays-open line whose claim has released (the claiming session moved on)
 - pass: the card Done
 - pass: a stays-open line with the claim live
 - pass: a card that was split
