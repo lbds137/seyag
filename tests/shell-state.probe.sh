@@ -25,7 +25,6 @@ import sys
 sys.path.insert(0, os.environ["LIB"])
 from shell_state import (
     MAX_WRAPPER_DEPTH,
-    TRACKED_ENV,
     State,
     do_cd,
     do_popd,
@@ -322,11 +321,9 @@ check(
     [BASE + "/a", BASE],
 )
 check(
-    # literal for-lists iterate one world per item: the two body ends at a
-    # differ in d (a and b), and _dedup keys on vars, so both survive.
     "for d in a b; do cd a; done; x: both",
     cwds_of("x", "for d in a b; do cd a; done; x"),
-    [BASE, BASE + "/a", BASE + "/a"],
+    [BASE, BASE + "/a"],
 )
 check(
     "case k in k) cd a;; esac; x: both",
@@ -349,8 +346,7 @@ check(
     [BASE, BASE + "/a"],
 )
 check("cd a && if: x at a only", cwds_of("x", "cd a && if true; then echo; fi; x"), [BASE + "/a"])
-# per-item iteration: the loop's None entry world and the i=1 body end both survive.
-check("cd a && for: x at a only", cwds_of("x", "cd a && for i in 1; do echo; done; x"), [BASE + "/a", BASE + "/a"])
+check("cd a && for: x at a only", cwds_of("x", "cd a && for i in 1; do echo; done; x"), [BASE + "/a"])
 check("cd a && case: x at a only", cwds_of("x", "cd a && case x in x) echo;; esac; x"), [BASE + "/a"])
 check("cd a && while: x at a only", cwds_of("x", "cd a && while false; do :; done; x"), [BASE + "/a"])
 check("cd a && { ...; } | cat: x at a only", cwds_of("x", "cd a && { echo; } | cat; x"), [BASE + "/a"])
@@ -425,134 +421,6 @@ check(
     'select writes REPLY: cd "$REPLY" in the loop resets, unknown',
     end_state('REPLY=a; select D in b; do cd "$REPLY"; x; done'),
     (BASE, True),
-)
-# --- literal for-lists iterate one world per item (TASK-593) --------------------
-# bash runs the body once per item: a literal for-list branches, one world per
-# (entry world, item). Non-literal and glob items, select, a missing `in`, and
-# lists that would push past MAX_WORLDS stay fail-closed (loop var None).
-check(
-    "for d in a b: each item cd-ed, final cwd is the last item",
-    end_state('for d in a b; do cd "$d"; done'),
-    (START + "/b", False),
-)
-check(
-    "for d in a $x: non-literal item, no iteration (resets, unknown)",
-    end_state('for d in a $x; do cd "$d"; done'),
-    (BASE, True),
-)
-check(
-    "for d in a*: glob item, no iteration (resets, unknown)",
-    end_state('for d in a*; do cd "$d"; done'),
-    (BASE, True),
-)
-check(
-    "select d in a b: no iteration (resets, unknown)",
-    end_state('select d in a b; do cd "$d"; done'),
-    (BASE, True),
-)
-check(
-    "for d; no `in`: no iteration (resets, unknown)",
-    end_state('for d; do cd "$d"; done'),
-    (BASE, True),
-)
-check(
-    "65-item literal list exceeds the cap: no iteration (resets, unknown)",
-    end_state("for d in " + " ".join("w%d" % i for i in range(65)) + '; do cd "$d"; done'),
-    (BASE, True),
-)
-
-# --- loop-carried reassignment and voiding (review round 2) ---------------------
-# bash reruns a loop body per iteration but the walk runs it once, so a name
-# the body reassigns starts the body's entry None (the loop variable excluded:
-# bash resets it per item). eval, source/. and a same-text function call write
-# tracked names the walk does not see: the walk voids every tracked name when
-# they finish rather than trust a stale value.
-
-
-def vars_runs(text, cmdname, state=None):
-    """The vars dict captured each time `cmdname` runs in `text`'s walk (once
-    per world for a multi-world text)."""
-
-    got = []
-
-    def run_command(argv, st, ctx):
-        if argv[0] == cmdname:
-            got.append(dict(st.vars))
-        verb = {"cd": do_cd}.get(argv[0])
-        if verb:
-            verb(st, argv[1:])
-
-    walk(text, 0, state or State(BASE, payload_cwd=BASE), Ctx(), run_command)
-    return got
-
-
-def env_runs(text, cmdname, state=None):
-    """The env value captured each time `cmdname` runs in `text`'s walk. The
-    walk itself only tracks vars, so the harness mirrors a consumer's export
-    handling for the tracked env (as the upstream guard's do_export does)."""
-
-    got = []
-
-    def run_command(argv, st, ctx):
-        if argv[0] == cmdname:
-            got.append(dict(st.env))
-        if argv[0] == "export":
-            for w in argv[1:]:
-                name, sep, val = w.partition("=")
-                if sep and name in TRACKED_ENV:
-                    st.env[name] = val
-
-    walk(text, 0, state or State(BASE, payload_cwd=BASE), Ctx(), run_command)
-    return got
-
-
-check(
-    "a body-assigned name is None at the following body command",
-    [v.get("r") for v in vars_runs("r=me; for i in 1 2; do x; r=other; done", "x")],
-    [None, None],
-)
-check(
-    "the loop variable still carries its item at the body command",
-    [v.get("i") for v in vars_runs("r=me; for i in 1 2; do x; r=other; done", "x")],
-    ["1", "2"],
-)
-check(
-    "the reassignment scan reaches past a nested loop's done",
-    (
-        [v.get("r") for v in vars_runs("r=me; for i in 1; do for j in 2; do x; r=other; done; done", "x")],
-        [v.get("j") for v in vars_runs("r=me; for i in 1; do for j in 2; do x; r=other; done; done", "x")],
-    ),
-    ([None], ["2"]),
-)
-check(
-    "while: a body-assigned name is None at the body command",
-    [v.get("r") for v in vars_runs("r=me; while true; do x; r=other; done", "x")],
-    [None],
-)
-check(
-    "eval rebinding voids tracked names",
-    [v.get("r") for v in vars_runs("r=me; eval r=other; x", "x")],
-    [None],
-)
-check(
-    "eval rebinding voids the tracked env too",
-    [v.get("GH_REPO") for v in env_runs("export GH_REPO=me; eval 'export GH_REPO=other'; x", "x")],
-    ["$"],
-)
-check(
-    ". (source) rebinding voids tracked names",
-    [v.get("r") for v in vars_runs("r=me; . ./f; x", "x")],
-    [None],
-)
-check(
-    "a same-text function call voids tracked names",
-    [v.get("r") for v in vars_runs("r=me; t(){ r=other; }; t; x", "x")],
-    [None],
-)
-check(
-    "negative control: an echo between assignment and read keeps the value",
-    [v.get("r") for v in vars_runs("r=me; echo hi; x", "x")],
-    ["me"],
 )
 check(
     "plain hash and bare alias leave tracked BASH_CMDS and BASH_ALIASES alone",

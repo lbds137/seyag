@@ -611,15 +611,9 @@ assert_blocks "T487_F set on two if-branches (states disagree) blocks naming the
 # shellcheck disable=SC2016
 run_hook "$T487REPO" 'read T487_F; gh pr create --base develop --body-file "$T487_F"'
 assert_blocks "read T487_F (value unknown) blocks naming the raw word" '"$T487_F"'
-# A literal one-item for-list now iterates one world per item, so the variable
-# resolves and the readable file passes the gate; after `done`, the merged entry
-# world (variable None) still blocks naming the raw word (the TASK-599 residual).
 # shellcheck disable=SC2016
 run_hook "$T487REPO" 'for T487_F in t487/clean.txt; do gh pr edit 5 --body-file "$T487_F"; done'
-assert_pass "for-loop variable with a literal list resolves and passes"
-# shellcheck disable=SC2016
-run_hook "$T487REPO" 'for T487_F in t487/clean.txt; do :; done; gh pr edit 5 --body-file "$T487_F"'
-assert_blocks "post-loop for variable (entry world) blocks naming the raw word" '"$T487_F"'
+assert_blocks "for-loop variable blocks naming the raw word" '"$T487_F"'
 # shellcheck disable=SC2016
 run_hook "$T487REPO" "T487_F=t487/clean.txt; gh pr create --base develop --body-file '\$T487_F'"
 assert_blocks "single-quoted '\$T487_F' stays literal (unresolved, blocks naming the raw word)" "'\$T487_F'"

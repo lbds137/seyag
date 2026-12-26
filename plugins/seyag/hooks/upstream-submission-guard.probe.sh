@@ -472,6 +472,8 @@ run 0 "shape 1: export GH_REPO literal, -R \$GH_REPO flag resolves" "$OWN" -- \
   'export GH_REPO=me-owner/x; gh pr edit 5 -R $GH_REPO'
 run 0 "shape 2: literal for-list, every item checked" "$OWN" -- \
   'for r in a b; do gh pr create --repo me-owner/$r; done'
+run 0 "a \$r after the loop resolves to every item (TASK-599)" "$OWN" -- \
+  'for r in a b; do :; done; gh pr create --repo me-owner/$r'
 run 0 "shape 3: mixed slug from a same-command assignment" "$OWN" -- \
   'r=x; gh pr create --repo me-owner/$r --fill'
 run 2 "shape 4: unresolvable variable stays unverifiable" "$OWN" -- \
@@ -546,6 +548,46 @@ run 2 "glob in expanded value blocks" "$OWN" -- \
 # later change keeps it harmless.
 run 0 "single-quoted \$r resolves like an unquoted one (known imprecision)" "$OWN" -- \
   "r=me-owner/x; gh pr create -R '\$r' --fill"
+
+# --- step-back: a name is trusted only when one literal write reaches gh ------
+# Each shape is one where the value bash gives the name differs from its
+# single literal write, or where that write never reaches gh in the same shell.
+run 2 "step-back: eval in a for body rebinds the name" "$OWN" -- \
+  'r=me-owner/x; for i in 1 2; do gh pr create --repo $r --fill; eval r=other/x; done'
+run 2 "step-back: eval in a while body rebinds the name" "$OWN" -- \
+  'r=me-owner/x; while true; do gh pr create --repo $r --fill; eval r=other/x; break; done'
+run 2 "step-back: function body rebinds, called after a braced definition" "$OWN" -- \
+  '{ f(){ r=other/x; }; }; r=me-owner/x; f; gh pr create --repo $r --fill'
+run 2 "step-back: function defined in an if body rebinds" "$OWN" -- \
+  'if true; then f(){ r=other/x; }; fi; r=me-owner/x; f; gh pr create --repo $r --fill'
+run 2 "step-back: subshell assignment never reaches gh" "$OWN" -- \
+  '( r=me-owner/x ); gh pr create --repo "$r" --fill'
+run 2 "step-back: pipeline assignment never reaches gh" "$OWN" -- \
+  'r=me-owner/x | cat; gh pr create --repo "$r" --fill'
+run 2 "step-back: background assignment never reaches gh" "$OWN" -- \
+  'r=me-owner/x & gh pr create --repo "$r" --fill'
+run 2 "step-back: short-circuited assignment never reaches gh" "$OWN" -- \
+  'false && r=me-owner/x; gh pr create --repo "$r" --fill'
+run 2 "step-back: zero-iteration while assignment never reaches gh" "$OWN" -- \
+  'while false; do r=me-owner/x; done; gh pr create --repo "$r" --fill'
+run 2 "step-back: loop-carried assignment is unset on the first iteration" "$OWN" -- \
+  'for i in 1 2; do gh pr create --repo "$r" --fill; r=me-owner/x; done'
+run 2 "step-back: bash -c body is not a same-shell walk" "$OWN" -- \
+  "r=me-owner/x; bash -c 'gh pr create --repo \"\$r\" --fill'"
+run 2 "step-back: prefix assignment on gh does not set the name" "$OWN" -- \
+  'r=other/x gh pr create --repo "$r" --fill'
+run 2 "step-back: for-list under && is untrusted" "$OWN" -- \
+  'false && for r in me-owner/x; do :; done; gh pr create --repo "$r" --fill'
+run 2 "step-back: subshell for-list never reaches gh" "$OWN" -- \
+  '(for r in me-owner/x; do :; done); gh pr create --repo "$r" --fill'
+run 2 "step-back: printf -v rebinds the name" "$OWN" -- \
+  'r=me-owner/x; printf -vr %s other/x; gh pr create --repo "$r" --fill'
+run 2 "step-back: read rebinds the name" "$OWN" -- \
+  'r=me-owner/x; read r; gh pr create --repo "$r" --fill'
+run 2 "step-back: default-assign and unset rebind the name" "$OWN" -- \
+  'r=me-owner/x; : "${r:=other/x}"; unset r; gh pr create --repo "$r" --fill'
+run 0 "step-back: once-written name, prose --body mentions the name" "$OWN" -- \
+  'repo=me-owner/x; gh pr create --repo "$repo" --title t --body "this repo is fine"'
 
 # --- api -----------------------------------------------------------------------
 run 2 "r3: mixed placeholder repos/other/{repo}" "$OWN" -- \
