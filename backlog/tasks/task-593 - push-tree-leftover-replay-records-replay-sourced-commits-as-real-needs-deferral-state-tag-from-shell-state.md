@@ -55,5 +55,7 @@ Decision for the upstream-submission-guard fix (option a, extended to every fals
 - [x] Red-first probe rows: both replay hits, the mixed slug, and one unresolvable variable that must stay blocked (round 1 adds the env-only row pinning the expansion's off env fallback)
 - [ ] Replay criterion: rerun the upstream-submission-guard half on the fixed sha with 0 false blocks
 
+How the decision was implemented (PR #976, after review round 3): "tracked state" means a name written exactly once in the whole command, by a literal assignment or literal for-list, with no eval, source, `.`, trap, function definition or nested shell in the command. An exported GH_REPO is also unverifiable beside those same-shell forms. Known gap, unchanged from main: a literal `export GH_REPO=` rewritten later in a loop body is judged by its first value.
+
 Promote trigger: FIRED 2026-12-25 (coordinating session's ruling: the residual choice is an engineering call, decided as the fail-closed stopgap; review round 2 then found that stopgap fail-open for span-only events - an at-cap push after a cross-tree commit passes where main blocks, an at-cap-only commit loses its record - and #970 reverted push_tree entirely, back to main's exact bytes). This is the promoted next unit: push_tree meanwhile carries only the pre-existing argv-dedup defect below, and the deferral-state tag resolves every replay-recording shape including the round-2 ones.
 <!-- SECTION:DESCRIPTION:END -->
