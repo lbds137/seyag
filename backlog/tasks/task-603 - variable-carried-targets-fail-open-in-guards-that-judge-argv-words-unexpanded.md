@@ -1,0 +1,24 @@
+---
+id: TASK-603
+title: variable-carried targets fail open in guards that judge argv words unexpanded
+status: To Do
+assignee: []
+created_date: '2026-12-26T01:57:00Z'
+labels: []
+dependencies: []
+priority: medium
+ordinal: 603000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Class: several guards judge argv words as the walk hands them over (unexpanded). A literal one-item for-list (or a plain assignment) carrying the target through the variable leaves the judged word literally the variable reference, so the guard matcher misses and the command passes or lands on a weaker verdict, while the same command with the literal target blocks. The shared walk binds literal for-items into tracked state now, but binding only reaches guards that expand the words they judge. Observed (2026-12-25, driver-commissioned recipe runs on probe harness copies; each verdict compared to the same tree non-loop form): local-suite-guard --shard 1/1 denies unrolled, passes as for s in 1/1 (shard_full sees the raw word); pr-parity-gate -F body-file lints unrolled, skips with body-file-not-readable as a loop; backlog-priority-guard edit id denies unrolled, passes in a loop (the documented expansion fail-open); push-tree-guard git push origin HEAD denies in the tree-dependent context, passes as for X in HEAD (refspec judged unexpanded); live-checkout-guard checkout other denies in the live checkout, passes in a loop (branch arg judged unexpanded); discard-guard git restore f denies unrolled, lands on ask in a loop (weaker, still blocking). Not affected: private-term-guard (matches raw text, identical verdicts), publish-gate (unresolvable targets block either way, its documented surface), force-push-guard (expands the refspec from tracked state, so the loop form judges exactly like the pinned literal-assignment row, correct resolution behavior). Basis: pre-existing, not introduced by the tracked-literal-targets PR: these guards never expand the judged argv words from tracked state (code-reading basis, not a base-tree run). Fix direction: each guard expands or fail-closes on the words its verdict depends on, mirroring how the directory-resolving guards already expand what they resolve; keep the fail-closed surface. Filed from the coordinating session, 2026-12-25.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Each named guard's for-loop form of its deny shape lands the same verdict as the unrolled form
+- [ ] #2 Unresolvable variables keep the documented fail-closed surface (no new false allows)
+- [ ] #3 Probe rows pin each guard's loop form, red-first against the pre-fix tree
+<!-- AC:END -->
