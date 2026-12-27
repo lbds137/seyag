@@ -54,6 +54,8 @@ run 2 'rm -rf "$TMPDIR/scratch"'
 run 2 $'cd /tmp\nrm -rf x'                      # a newline ends the cd
 run 2 $'x=$(cd b\nrm -rf n)'                    # a newline inside $() separates the interior's rm
 run 2 'echo "$(rm -rf X)"'
+# A data heredoc's apostrophe, inside a script a shell reads, hides no later substitution.
+run 2 $'bash <<\'EOF\'\ncat <<\'DOC\' >/dev/null\nit\'s data\nDOC\nx=`rm -rf X`\necho \'y\'\nEOF'
 run 2 'echo ${x:-a #b}; echo "$(rm -rf X)"'
 run 2 'echo "$(echo ${x:-a #b}; rm -rf X)"'
 # The quote readers must find the end of an ANSI-C string, and `$$` before a quote is the PID.

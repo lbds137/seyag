@@ -1153,6 +1153,11 @@ assert_pr "R1a: nested data heredoc inside a stdin-shell heredoc keeps the raw c
 new_case; invoke "$(printf 'cat <<%sDOC%s >/dev/null\nit%ss data\nDOC\nbash <<%sEOF%s\ngh pr merge 2002\necho %sdone%s\nEOF' "'" "'" "'" "'" "'" "'" "'")"
 assert_pr "R1b: data heredoc before a stdin-shell heredoc keeps the raw check and arms 2002" 2002
 
+# A repo substitution after the data apostrophe is still read as unresolvable
+# (root_sub_merge walks the substitution spans of the body a shell runs).
+new_case; invoke "$(printf 'bash <<%sEOF%s\ncat <<%sDOC%s >/dev/null\nit%ss data\nDOC\nx=`gh -R $(calc) pr merge 2002`\necho %sy%s\nEOF' "'" "'" "'" "'" "'" "'" "'")"
+assert_stderr_has "R1d: gh -R \$(calc) after a data apostrophe in a stdin-shell heredoc: refused as unresolvable" 'MERGE SCOPE UNRESOLVABLE'
+
 new_case; invoke "$(printf 'bash --rcfile /dev/null <<%sEOF%s\n# it%ss fine\ngh pr merge 2002\nEOF' "'" "'" "'")"
 assert_pr "R1c: stdin-shell heredoc with --rcfile option keeps the raw check and arms 2002" 2002
 

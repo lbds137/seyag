@@ -560,6 +560,9 @@ def check(text, depth=0):
     ):
         try:
             src = _neutralize(text)
+        except Exception:
+            src = text
+        try:
             evs = parse(src)
         except ValueError:
             return []

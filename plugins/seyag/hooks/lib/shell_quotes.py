@@ -3191,9 +3191,9 @@ def simple_commands(text):
       reading its script from stdin (`cat <<'EOF' | bash`, `bash <<'EOF'`,
       `sh -s <<EOF`): then bash runs the body, so the bodies are split too.
       That covers every heredoc in the text, not only the one fed to the
-      shell — an over-arm, the recoverable direction. In that split a body
-      that leaves a quote open has the quotes from that line on read as `_`, so it
-      cannot swallow the commands around it;
+      shell — an over-arm, the recoverable direction. There a body that leaves
+      a quote open has the quotes from that line on read as `_`, by the split and
+      the span readers, so it cannot swallow the commands around it;
     - the string argument of a wrapper (`bash -c`, `sh -c`, `zsh -c`, `eval`,
       a `trap` action, `watch`'s joined arguments, also behind a runner such as `sudo`/`timeout`; a
       here-string or an `echo … |` fed to a shell; `wrapped_command_strings`) is split as
@@ -3268,6 +3268,7 @@ def _command_pipelines_context(text, depth, body_spans=True):
     # both span readers below: each one used to recompute `_strip_heredoc`
     # and `substitution_span_offsets` over the same text, on every call and
     # every wrapper-recursion level.
+    raw = text  # `heredoc_body_spans` below keeps reading the quotes as written
     body_free, heredoc_regions = _strip_heredoc(text)
     offsets = substitution_span_offsets(text, heredoc_regions)
     pipelines = _pipelines_context(_tokens(body_free, with_context=True))
@@ -3276,9 +3277,8 @@ def _command_pipelines_context(text, depth, body_spans=True):
     ):
         from open_quote import neutralize_unbalanced_bodies  # it imports this module
 
-        pipelines = _pipelines_context(
-            _tokens(neutralize_unbalanced_bodies(text), with_context=True)
-        )
+        text = neutralize_unbalanced_bodies(text)
+        pipelines = _pipelines_context(_tokens(text, with_context=True))
         heredoc_regions = []
         offsets = substitution_span_offsets(text, [])
     # A span whose output is EXECUTED (eval, command position, a shell -c
@@ -3327,7 +3327,7 @@ def _command_pipelines_context(text, depth, body_spans=True):
                 pipelines.append([(c, True) for c, _ in pipeline])
         # A command already read (a body inside a span just walked, a body kept
         # as text) is not listed twice.
-        for interior in heredoc_body_spans(text) if body_spans else ():
+        for interior in heredoc_body_spans(raw) if body_spans else ():
             for pipeline in _command_pipelines_context(interior, depth + 1):
                 child = [(c, True) for c, _ in pipeline]
                 if child not in pipelines:
