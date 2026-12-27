@@ -3,11 +3,11 @@ id: TASK-195
 title: >-
   probe run leaves .cache/mise and .local/state in the worktree root; mise go
   resolve noise fails silence asserts
-status: To Do
+status: Deferred
 assignee:
   - Seyag
 created_date: '2026-11-26T03:10:00Z'
-updated_date: '2026-12-02T20:04:23Z'
+updated_date: '2026-12-27T21:00:00Z'
 labels:
   - probes
   - tests
