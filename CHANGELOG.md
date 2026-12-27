@@ -5,7 +5,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.12.17 - 2026-12-27
 
 ### Improvements
-- **rules:** the core rules now say that text between tool calls may never reach the owner, so findings and questions go in the turn's final message (TASK-615)
+- **rules:** the core rules now say that text between tool calls may never reach the owner, so findings and questions go in the turn's final message (TASK-615) (#984)
 
 ## 0.12.16 - 2026-12-27
 
