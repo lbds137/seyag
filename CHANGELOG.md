@@ -5,7 +5,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.12.15 - 2026-12-27
 
 ### Features
-- **hooks:** with `SYG_EVENT_CMD` set, that command gets one JSON line on stdin per session event: an ask opened, a turn ended, a boundary pick named, a handoff written. It runs detached with a 5 s limit and cannot change a hook's result; unset, nothing runs (TASK-93)
+- **hooks:** with `SYG_EVENT_CMD` set, that command gets one JSON line on stdin per session event: an ask opened, a turn ended, a boundary pick named, a handoff written. It runs detached with a 5 s limit and cannot change a hook's result; unset, nothing runs (TASK-93) (#982)
 
 ## 0.12.14 - 2026-12-27
 
