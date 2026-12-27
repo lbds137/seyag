@@ -1407,4 +1407,229 @@ else
   ok "no __pycache__ left beside lib (was $PYC_LIB_BEFORE before the run)"
 fi
 
+# --- dropped notes (TASK-608: the pre-push notes check, SYG_PRE_PUSH_NOTES_CHECK) ---
+# A push that leaves a task card with most of its recorded notes gone is refused.
+# Fixtures: a seeded base; the card carries 60 words of notes under real section
+# markers (or, for the older shape, under a plain ## Implementation Notes). The
+# notes words share no word with the frontmatter or the replacement text, so a
+# drop keeps 0% and an intact move keeps every shingle.
+NOTES_WORDS="anchor bitter cedar dusk ember flint grove harbor ivory jasper kettle lantern meadow nectar opal prairie quartz rivulet summit tundra umbra velvet willow xenon yonder zephyr amber basil cobalt dandelion evergreen fjord glacier hazel indigo juniper kimono lagoon marzipan needle oat palm quiver rosemary saffron thistle umami vanilla walnut yucca zeal basilisk cairn dome eddy fen gully hammock inlet jetty"
+CONDENSED_WORDS="kept only a short line"
+write_noted() { # write_noted <repo> <filename> <id> <notes words>: a card whose
+  # notes sit between real section markers
+  local repo=$1 fname=$2 id=$3 words=$4
+  mkdir -p "$repo/backlog/tasks"
+  {
+    printf '%s\n' '---' "id: $id" "title: Probe task $id" 'status: To Do' 'priority: medium' '---' ''
+    printf '%s\n' '<!-- SECTION:NOTES:BEGIN -->' "$words" '' '<!-- SECTION:NOTES:END -->'
+  } >"$repo/backlog/tasks/$fname"
+}
+write_oldnotes() { # write_oldnotes <repo> <filename> <id> <notes words>: the older
+  # card shape: notes under ## Implementation Notes, no markers
+  local repo=$1 fname=$2 id=$3 words=$4
+  mkdir -p "$repo/backlog/tasks"
+  {
+    printf '%s\n' '---' "id: $id" "title: Probe task $id" 'status: To Do' 'priority: medium' '---' ''
+    printf '%s\n' '## Implementation Notes' "$words" ''
+  } >"$repo/backlog/tasks/$fname"
+}
+write_condensed() { # write_condensed <repo> <filename> <id>: the card rewritten with
+  # its notes one short line
+  write_noted "$1" "$2" "$3" "$CONDENSED_WORDS"
+}
+commit_push() { # commit_push <repo> <message> <ref>: commit backlog and push <ref>
+  git -C "$1" add backlog && git -C "$1" commit -q -m "$2" && git -C "$1" push -q origin "$3"
+}
+
+# N1: a card with 60+ words of notes is pushed; the next commit replaces the notes
+# with one short line: refused, naming the id, the base path, --append-notes and
+# the off switch.
+fresh private
+seed_store "$R"
+write_noted "$R" "task-21 - Noted.md" "TASK-21" "$NOTES_WORDS"
+commit_push "$R" "card with notes" main || bad "dropped notes N1 fixture: the notes push failed"
+write_condensed "$R" "task-21 - Noted.md" "TASK-21"
+git -C "$R" add backlog && git -C "$R" commit -q -m "condense the notes"
+git -C "$R" push -q origin main >"$TMP/out" 2>&1; rc=$?
+[ "$rc" -ne 0 ] && grep -qF "drops most of a task card's notes" "$TMP/out" \
+  && grep -qF "task-21: backlog/tasks/task-21 - Noted.md keeps 0% of its notes" "$TMP/out" \
+  && grep -qFe "--append-notes" "$TMP/out" && grep -qF "SYG_PRE_PUSH_NOTES_CHECK=0" "$TMP/out" \
+  && ok "dropped notes N1: replacing a noted card's notes with one short line is refused" \
+  || bad "dropped notes N1: rc=$rc $(cat "$TMP/out")"
+
+# N1 control: the same push with SYG_PRE_PUSH_NOTES_CHECK=0 in the environment
+# passes (a second fixture: the first push would be up to date otherwise).
+fresh private
+seed_store "$R"
+write_noted "$R" "task-22 - Noted.md" "TASK-22" "$NOTES_WORDS"
+commit_push "$R" "card with notes" main || bad "dropped notes N1 control fixture: the notes push failed"
+write_condensed "$R" "task-22 - Noted.md" "TASK-22"
+git -C "$R" add backlog && git -C "$R" commit -q -m "condense the notes"
+SYG_PRE_PUSH_NOTES_CHECK=0 git -C "$R" push -q origin main >"$TMP/out" 2>&1 \
+  && ok "dropped notes N1 control: the same condensing push with SYG_PRE_PUSH_NOTES_CHECK=0 passes" \
+  || bad "dropped notes N1 control: $(cat "$TMP/out")"
+
+# N2: appending to the notes passes.
+fresh private
+seed_store "$R"
+write_noted "$R" "task-23 - Noted.md" "TASK-23" "$NOTES_WORDS"
+commit_push "$R" "card with notes" main || bad "dropped notes N2 fixture: the notes push failed"
+write_noted "$R" "task-23 - Noted.md" "TASK-23" "$NOTES_WORDS plus a few more words appended"
+commit_push "$R" "append to the notes" main >"$TMP/out" 2>&1 \
+  && ok "dropped notes N2: appending to a card's notes passes" \
+  || bad "dropped notes N2: $(cat "$TMP/out")"
+
+# N3: the notes move to a new card (a split): passes.
+fresh private
+seed_store "$R"
+write_noted "$R" "task-24 - Noted.md" "TASK-24" "$NOTES_WORDS"
+commit_push "$R" "card with notes" main || bad "dropped notes N3 fixture: the notes push failed"
+write_condensed "$R" "task-24 - Noted.md" "TASK-24"
+write_noted "$R" "task-24b - Split.md" "TASK-24B" "$NOTES_WORDS"
+commit_push "$R" "split the notes into a new card" main >"$TMP/out" 2>&1 \
+  && ok "dropped notes N3: the notes moved to a new card in the same push passes" \
+  || bad "dropped notes N3: $(cat "$TMP/out")"
+
+# N4: the card is retitled and moved to backlog/completed/ with its text intact:
+# passes.
+fresh private
+seed_store "$R"
+write_noted "$R" "task-25 - Noted.md" "TASK-25" "$NOTES_WORDS"
+commit_push "$R" "card with notes" main || bad "dropped notes N4 fixture: the notes push failed"
+mkdir -p "$R/backlog/completed"
+git -C "$R" mv "backlog/tasks/task-25 - Noted.md" "backlog/completed/task-25 - Renamed.md"
+commit_push "$R" "complete and retitle the card" main >"$TMP/out" 2>&1 \
+  && ok "dropped notes N4: a retitle and move to completed/ with the text intact passes" \
+  || bad "dropped notes N4: $(cat "$TMP/out")"
+
+# N5: an older-shape card (plain ## Implementation Notes, no markers) whose notes
+# are replaced: refused.
+fresh private
+seed_store "$R"
+write_oldnotes "$R" "task-26 - Old.md" "TASK-26" "$NOTES_WORDS"
+commit_push "$R" "old-shape card with notes" main || bad "dropped notes N5 fixture: the notes push failed"
+write_oldnotes "$R" "task-26 - Old.md" "TASK-26" "$CONDENSED_WORDS"
+git -C "$R" add backlog && git -C "$R" commit -q -m "condense the old-shape notes"
+git -C "$R" push -q origin main >"$TMP/out" 2>&1; rc=$?
+[ "$rc" -ne 0 ] && grep -qF "drops most of a task card's notes" "$TMP/out" \
+  && grep -qF "task-26: backlog/tasks/task-26 - Old.md keeps 0% of its notes" "$TMP/out" \
+  && ok "dropped notes N5: replacing an older-shape card's notes is refused too" \
+  || bad "dropped notes N5: rc=$rc $(cat "$TMP/out")"
+
+# N6: short notes (under 30 words) replaced: passes.
+fresh private
+seed_store "$R"
+write_noted "$R" "task-27 - Short.md" "TASK-27" "$CONDENSED_WORDS"
+commit_push "$R" "card with short notes" main || bad "dropped notes N6 fixture: the notes push failed"
+write_noted "$R" "task-27 - Short.md" "TASK-27" "entirely different tiny stub text now"
+commit_push "$R" "replace the short notes" main >"$TMP/out" 2>&1 \
+  && ok "dropped notes N6: replacing notes shorter than 30 words passes" \
+  || bad "dropped notes N6: $(cat "$TMP/out")"
+
+# N7: a branch pushed once with new notes, then a second commit drops them and is
+# pushed again: refused (only the remote_sha base sees this drop).
+fresh private
+seed_store "$R"
+git -C "$R" checkout -q -b mine
+write_noted "$R" "task-28 - Noted.md" "TASK-28" "$NOTES_WORDS"
+commit_push "$R" "card with notes on the branch" mine || bad "dropped notes N7 fixture: the first push failed"
+write_condensed "$R" "task-28 - Noted.md" "TASK-28"
+git -C "$R" add backlog && git -C "$R" commit -q -m "drop the notes"
+git -C "$R" push -q origin mine >"$TMP/out" 2>&1; rc=$?
+[ "$rc" -ne 0 ] && grep -qF "drops most of a task card's notes" "$TMP/out" \
+  && grep -qF "task-28: backlog/tasks/task-28 - Noted.md keeps 0% of its notes" "$TMP/out" \
+  && ok "dropped notes N7: a drop pushed after the notes were pushed once is refused" \
+  || bad "dropped notes N7: rc=$rc $(cat "$TMP/out")"
+
+# N8: the check off in .claude/seyag.toml (syg_pre_push_notes_check = 0) passes.
+fresh private
+seed_store "$R"
+write_noted "$R" "task-29 - Noted.md" "TASK-29" "$NOTES_WORDS"
+commit_push "$R" "card with notes" main || bad "dropped notes N8 fixture: the notes push failed"
+write_condensed "$R" "task-29 - Noted.md" "TASK-29"
+git -C "$R" add backlog && git -C "$R" commit -q -m "condense the notes"
+mkdir -p "$R/.claude" && printf 'syg_pre_push_notes_check = 0\n' >"$R/.claude/seyag.toml"
+env -u SYG_CONFIG -u SYG_PRE_PUSH_NOTES_CHECK XDG_CONFIG_HOME="$CFGE" \
+  git -C "$R" push -q origin main >"$TMP/out" 2>&1 \
+  && ok "dropped notes N8: syg_pre_push_notes_check = 0 in .claude/seyag.toml lets the condensing push through" \
+  || bad "dropped notes N8: $(cat "$TMP/out")"
+
+# N9: two task files share one id (different file names, both carrying 60+ words
+# of different notes), pushed with SYG_PRE_PUSH_BACKLOG_LINT=0 because the lint
+# refuses duplicate ids. A later push (same env) changes only an unrelated third
+# card: it must pass — the untouched duplicate is not judged against the other
+# file that shares its id.
+NOTES_WORDS2="apricot butter crumble donut eggnog fudge gingerbread honeycomb icing jelly ketchup lasagna meatball noodle omelette pancake quesadilla ravioli spaghetti tiramisu uptime vichyssoise waffle xacuti yogurt zabaglione artichoke broccoli cabbage dill endive fennel garlic habanero irish jackfruit kale leek mooli nutmeg onion parsley radish shallot turnip wasabi yam zucchini almond brazil cashew date elderberry fig gooseberry huckleberry imbe jambalaya kiwifruit lentil macaroni nectarine"
+fresh private
+seed_store "$R"
+write_noted "$R" "task-31 - Alpha.md" "TASK-31" "$NOTES_WORDS"
+write_noted "$R" "task-31 - Beta.md" "TASK-31" "$NOTES_WORDS2"
+write_noted "$R" "task-32 - Watched.md" "TASK-32" "$NOTES_WORDS"
+git -C "$R" add backlog && git -C "$R" commit -q -m "two cards share an id"
+SYG_PRE_PUSH_BACKLOG_LINT=0 git -C "$R" push -q origin main >"$TMP/out" 2>&1 \
+  || bad "dropped notes N9 fixture: the duplicate-id push failed: $(cat "$TMP/out")"
+write_noted "$R" "task-32 - Watched.md" "TASK-32" "$NOTES_WORDS plus a few more words appended"
+git -C "$R" add backlog && git -C "$R" commit -q -m "change the unrelated card"
+SYG_PRE_PUSH_BACKLOG_LINT=0 git -C "$R" push -q origin main >"$TMP/out" 2>&1 \
+  && ok "dropped notes N9: an untouched card that shares its id with another passes" \
+  || bad "dropped notes N9: $(cat "$TMP/out")"
+
+# N10: a card with notes is on main; branch mine is pushed from there; main then
+# condenses the card (pushed with SYG_PRE_PUSH_NOTES_CHECK=0); mine adds a
+# backlog change of its own so the merge commit itself reaches the check, merges
+# main and is pushed: it must pass — the integration branch already holds that
+# exact file, so the remote_sha base must not refuse the merge.
+fresh private
+seed_store "$R"
+write_noted "$R" "task-33 - Noted.md" "TASK-33" "$NOTES_WORDS"
+commit_push "$R" "card with notes" main || bad "dropped notes N10 fixture: the notes push failed"
+git -C "$R" checkout -q -b mine
+git -C "$R" push -q origin mine || bad "dropped notes N10 fixture: the branch push failed"
+git -C "$R" checkout -q main
+write_condensed "$R" "task-33 - Noted.md" "TASK-33"
+git -C "$R" add backlog && git -C "$R" commit -q -m "condense the notes on main"
+SYG_PRE_PUSH_NOTES_CHECK=0 git -C "$R" push -q origin main >"$TMP/out" 2>&1 \
+  || bad "dropped notes N10 fixture: the condense push failed: $(cat "$TMP/out")"
+git -C "$R" checkout -q mine
+write_noted "$R" "task-34 - Own.md" "TASK-34" "$NOTES_WORDS2"
+git -C "$R" add backlog && git -C "$R" commit -q -m "mine adds its own card"
+git -C "$R" merge -q --no-edit main
+git -C "$R" push -q origin mine >"$TMP/out" 2>&1 \
+  && ok "dropped notes N10: a condense already on the integration branch passes on a branch that merges it" \
+  || bad "dropped notes N10: $(cat "$TMP/out")"
+
+# N11: a noted card is on main; it is demoted to backlog/drafts/ the way
+# `backlog task demote` does — the file moves to drafts/draft-1 - Noted.md with
+# its id: line changed and the notes intact: passes. The pool must read the
+# moved file even though drafts/ is not a task folder.
+fresh private
+seed_store "$R"
+write_noted "$R" "task-35 - Noted.md" "TASK-35" "$NOTES_WORDS"
+commit_push "$R" "card with notes" main || bad "dropped notes N11 fixture: the notes push failed"
+mkdir -p "$R/backlog/drafts"
+git -C "$R" mv "backlog/tasks/task-35 - Noted.md" "backlog/drafts/draft-1 - Noted.md"
+sed -i 's/^id: TASK-35$/id: DRAFT-1/' "$R/backlog/drafts/draft-1 - Noted.md"
+commit_push "$R" "demote the card to drafts" main >"$TMP/out" 2>&1 \
+  && ok "dropped notes N11: a demote to drafts/ with the notes intact passes" \
+  || bad "dropped notes N11: $(cat "$TMP/out")"
+
+# N12: a noted card is on main; branch mine pushes a condense of it with
+# SYG_PRE_PUSH_NOTES_CHECK=0 (the bypass was given); a second commit on mine
+# adds an unrelated card and is pushed with the check ON: it must pass — the
+# branch's own old tip is the base, and there the condense was already allowed.
+fresh private
+seed_store "$R"
+write_noted "$R" "task-36 - Noted.md" "TASK-36" "$NOTES_WORDS"
+commit_push "$R" "card with notes" main || bad "dropped notes N12 fixture: the notes push failed"
+git -C "$R" checkout -q -b mine
+write_condensed "$R" "task-36 - Noted.md" "TASK-36"
+git -C "$R" add backlog && git -C "$R" commit -q -m "condense the notes on mine"
+SYG_PRE_PUSH_NOTES_CHECK=0 git -C "$R" push -q origin mine >"$TMP/out" 2>&1 \
+  || bad "dropped notes N12 fixture: the bypassed condense push failed: $(cat "$TMP/out")"
+write_noted "$R" "task-37 - Later.md" "TASK-37" "$NOTES_WORDS2"
+git -C "$R" add backlog && git -C "$R" commit -q -m "mine adds an unrelated card"
+git -C "$R" push -q origin mine >"$TMP/out" 2>&1 \
+  && ok "dropped notes N12: a bypassed condense is not refused again on the next push" \
+  || bad "dropped notes N12: $(cat "$TMP/out")"
+
 [ "$fail" -eq 0 ]
