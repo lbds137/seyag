@@ -209,6 +209,29 @@ refuses "claim: a lower-case id in the title" TASK-2 'not changed by this PR'
 run 'TASK-99: no such card' 'Closes TASK-98.'
 passes "pass: an id with no card at head is skipped"
 
+# an id wrapped in markdown still claims
+for body in 'Closes `TASK-2`.' 'Closes **TASK-2**.' 'Closes _TASK-2_.' \
+  'Closes (TASK-2).' 'Closes [TASK-2](docs/task-1.md).' \
+  'Closes **[TASK-2](https://example.com/x)**.'; do
+  run 'tidy' "$body"
+  if [ "$rc" -eq 1 ] && [ "$(grep -o '^card-fate: TASK-[0-9]*' <<<"$out")" = 'card-fate: TASK-2' ]; then
+    ok "claim: wrapped body \"$body\""
+  else
+    bad "claim: wrapped body \"$body\": rc=$rc out=$out"
+  fi
+done
+for body in 'Closes `TASK-1`, **TASK-2** and _TASK-3_.' \
+  'Closes [TASK-1](a.md), [TASK-2](b.md), and [TASK-3](c.md).'; do
+  run 'tidy' "$body"
+  if [ "$rc" -eq 1 ] && [ "$(grep -c '^card-fate: TASK-' <<<"$out")" -eq 3 ]; then
+    ok "claim: wrapped list \"$body\""
+  else
+    bad "claim: wrapped list \"$body\": rc=$rc out=$out"
+  fi
+done
+run 'tidy' 'Fixes _TASK-2_spec handling.'
+passes "reference: an id glued to more word by an underscore is ignored"
+
 # --- base state, moves, and where cards are read from ------------------------
 run 'TASK-4: already done' 'Body.'
 passes "pass: a card already Done at the merge base"
@@ -245,6 +268,19 @@ RUN_ENV=(SYG_CARD_FATE=off)
 run 'TASK-1: do the thing' 'Body.'
 RUN_ENV=()
 passes "pass: SYG_CARD_FATE=off"
+
+# the judged root decides the project config, not an inherited CLAUDE_PROJECT_DIR
+mkdir -p "$T/other/.claude" "$R/.claude"
+printf 'syg_card_fate = "off"\n' > "$T/other/.claude/seyag.toml"
+RUN_ENV=(SYG_CONFIG=1 "CLAUDE_PROJECT_DIR=$T/other")
+run 'TASK-1: do the thing' 'Body.'
+refuses "refuse: an inherited CLAUDE_PROJECT_DIR cannot turn the check off" TASK-1 'not changed by this PR'
+cp "$T/other/.claude/seyag.toml" "$R/.claude/seyag.toml"
+run 'TASK-1: do the thing' 'Body.'
+passes "pass: the judged root's own seyag.toml turns it off"
+rm "$R/.claude/seyag.toml"
+rmdir "$R/.claude"
+RUN_ENV=()
 
 branch no-store
 git -C "$R" rm -q backlog/config.yml
