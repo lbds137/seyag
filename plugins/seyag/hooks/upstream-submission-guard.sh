@@ -66,10 +66,8 @@
 # An explicit value parses in every form gh accepts: `OWNER/REPO`,
 # `HOST/OWNER/REPO`, a `https://`/`ssh://` URL, scp `git@host:o/r(.git)`. gh
 # never consults the remotes once one is given, so a value holding `$` or a
-# backtick resolves only through a name the command writes exactly once, by a
-# literal assignment or a literal for-list item, with no eval/source/trap/
-# function/nested shell anywhere (name_trust in the check module); anything
-# else is an UNVERIFIABLE target: it blocks, never bypassable, with a line telling
+# backtick (`-R "$r"`, resolved only at run time) or one that doesn't parse
+# is an UNVERIFIABLE target: it blocks, never bypassable, with a line telling
 # the agent to pass the literal owner/repo. An empty value (`-R ""`) is unset,
 # as in gh.
 #
