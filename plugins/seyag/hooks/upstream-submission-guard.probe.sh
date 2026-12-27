@@ -464,130 +464,63 @@ run 2 "r3: GH_REPO=\$(…) prefix is unverifiable" "$OWN" -- \
   'GH_REPO="$(cat f)" gh pr create --fill'
 run 0 "r3: empty -R \"\" is unset (own remotes)" "$OWN" -- 'gh pr create -R "" --fill'
 
-# --- repo values from tracked literal state (TASK-593 ruling) ------
-# Every byte of a -R/--repo/GH_REPO value must resolve from tracked literal
-# state (same-command assignments, literal for-list items); anything
-# unresolvable stays UNVERIFIABLE and blocks. NO owner-prefix shortcut.
-run 0 "shape 1: export GH_REPO literal, -R \$GH_REPO flag resolves" "$OWN" -- \
+# --- a $ target stays unverifiable (TASK-593: resolution ruled out) ------
+# Review of a resolver for these values found a stale-value path in every
+# round; each command below is one, or a replay hit it was meant to allow.
+# All stay blocked: bash can give the name another value than the text shows.
+run 2 "exported GH_REPO literal, then -R \$GH_REPO" "$OWN" -- \
   'export GH_REPO=me-owner/x; gh pr edit 5 -R $GH_REPO'
-run 0 "shape 2: literal for-list, every item checked" "$OWN" -- \
+run 2 "literal for-list in a mixed slug" "$OWN" -- \
   'for r in a b; do gh pr create --repo me-owner/$r; done'
-run 0 "a \$r after the loop resolves to every item (TASK-599)" "$OWN" -- \
-  'for r in a b; do :; done; gh pr create --repo me-owner/$r'
-run 0 "shape 3: mixed slug from a same-command assignment" "$OWN" -- \
+run 2 "same-command assignment in a mixed slug" "$OWN" -- \
   'r=x; gh pr create --repo me-owner/$r --fill'
-run 2 "shape 4: unresolvable variable stays unverifiable" "$OWN" -- \
-  'gh pr create -R "$MISSING_VAR" --fill'
-assert_out "shape 4: unverifiable hint present" present \
+run 2 "unresolvable variable" "$OWN" -- 'gh pr create -R "$MISSING_VAR" --fill'
+assert_out "unresolvable variable: unverifiable hint present" present \
   "re-run with the literal owner/repo so it can be judged"
-run 2 "cap fallback: 65-item literal list stays unverifiable" "$OWN" -- \
-  "for r in $(seq -s ' ' 0 64); do gh pr create --repo me-owner/\$r; done"
-run 2 "resolve to non-own still blocks, named" "$OWN" -- \
-  'r=other/x; gh pr create --repo $r --fill'
-assert_out "resolve to non-own: other/x named" present "other/x"
-assert_out "resolve to non-own: unverifiable hint absent" absent \
-  "re-run with the literal owner/repo so it can be judged"
-run 2 "shape 2 discriminator: first non-own item blocks" "$OWN" -- \
-  'for r in other/x me-owner/y; do gh pr create --repo $r; done'
-assert_out "shape 2 discriminator: other/x named" present "other/x"
-assert_out "shape 2 discriminator: unverifiable hint absent" absent \
-  "re-run with the literal owner/repo so it can be judged"
-# The expansion's env fallback is off: a value only the hook environment holds
-# is not tracked state, so it never verifies a target.
-run 2 "env-only name does not resolve (env fallback off)" "$OWN" RUNV=me-owner/x -- \
+run 2 "env-only name is not tracked state" "$OWN" RUNV=me-owner/x -- \
   'gh pr create -R $RUNV --fill'
-assert_out "env-only name: unverifiable hint present" present \
-  "re-run with the literal owner/repo so it can be judged"
-# bash word-splits an unquoted expansion: whitespace in the expanded value is
-# fail-closed UNVERIFIABLE, not a parser side effect.
-run 2 "expanded value with whitespace blocks" "$OWN" -- \
-  'r="me owner/x"; gh pr create --repo $r --fill'
-run 2 "brace item stays unresolvable" "$OWN" -- \
-  'for r in {me-owner,other}/x; do gh pr create --repo $r --fill; done'
-assert_out "brace item: unverifiable hint present" present \
-  "re-run with the literal owner/repo so it can be judged"
-assert_out "brace item: other/x never named" absent "other/x"
-run 2 "tilde item stays unresolvable" "$OWN" -- \
-  'for r in ~/notes; do gh pr create --repo $r --fill; done'
-# Cap overflow: _dedup keeps the first 63 worlds plus the last, and the kept-last
-# world is the end item's — a non-own end item still blocks, named.
-CAP593_ITEMS=""
-for _cap_i in $(seq 44); do CAP593_ITEMS="$CAP593_ITEMS me-owner/x"; done
-CAP593_ITEMS="$CAP593_ITEMS other/x"
-run 2 "cap overflow keeps the last item's world: end non-own item still blocks" "$OWN" -- \
-  "for r in$CAP593_ITEMS; do cd \"\$V\"; gh pr create --repo me-owner/\$r; done"
-assert_out "cap overflow: other/x named" present "other/x"
-# bash reruns the body per iteration; the walk runs it once, so a name the body
-# reassigns starts the body's entry None — a later iteration's target is never
-# judged against an earlier iteration's reassignment.
-run 2 "loop-carried reassignment: a later iteration's target is never judged" "$OWN" -- \
+run 2 "glob in the value" "$OWN" -- "r='*/me-owner/x'; gh pr create -R \$r --fill"
+run 2 "loop-carried reassignment" "$OWN" -- \
   'r=me-owner/x; for i in 1 2; do gh pr create --repo $r --fill; r=other/x; done'
-assert_out "loop-carried reassignment: unverifiable hint present" present \
-  "re-run with the literal owner/repo so it can be judged"
-assert_out "loop-carried reassignment: other/x never named" absent "other/x"
-run 2 "while-carried reassignment blocks" "$OWN" -- \
+run 2 "while-carried reassignment" "$OWN" -- \
   'r=me-owner/x; while true; do gh pr create --repo $r --fill; r=other/x; done'
-run 0 "for body without reassignments keeps full resolution" "$OWN" -- \
-  'r=me-owner/x; for i in 1 2; do gh pr create --repo $r --fill; done'
-# eval walks a copy and sourced scripts are never read, so the walk voids
-# tracked names once eval/source/. finishes rather than trust a stale value.
-run 2 "eval rebinding voids tracked names" "$OWN" -- \
+run 2 "eval rebinds the name" "$OWN" -- \
   'r=me-owner/x; eval r=other/x; gh pr create --repo $r --fill'
-run 2 "eval rebinding voids tracked env too" "$OWN" -- \
-  "export GH_REPO=me-owner/x; eval 'export GH_REPO=other/x'; gh pr create --fill"
 printf 'r=other/x\n' >"$TMP/env.sh"
-run 2 "source rebinding voids tracked names" "$OWN" -- \
+run 2 "source rebinds the name" "$OWN" -- \
   'r=me-owner/x; . ./env.sh; gh pr create --repo $r --fill'
-# An unquoted expansion pathname-expands: a glob character in the expanded value
-# is fail-closed UNVERIFIABLE, like the whitespace rule.
-run 2 "glob in expanded value blocks" "$OWN" -- \
-  "r='*/me-owner/x'; gh pr create -R \$r --fill"
-# A single-quoted '$r' is dequoted by the tokenizer into the word $r,
-# indistinguishable from an unquoted one, so the guard judges a value bash
-# never passes (gh rejects the literal $r, nothing is submitted); pinned so a
-# later change keeps it harmless.
-run 0 "single-quoted \$r resolves like an unquoted one (known imprecision)" "$OWN" -- \
-  "r=me-owner/x; gh pr create -R '\$r' --fill"
-
-# --- step-back: a name is trusted only when one literal write reaches gh ------
-# Each shape is one where the value bash gives the name differs from its
-# single literal write, or where that write never reaches gh in the same shell.
-run 2 "step-back: eval in a for body rebinds the name" "$OWN" -- \
+run 2 "eval in a for body" "$OWN" -- \
   'r=me-owner/x; for i in 1 2; do gh pr create --repo $r --fill; eval r=other/x; done'
-run 2 "step-back: eval in a while body rebinds the name" "$OWN" -- \
+run 2 "eval in a while body" "$OWN" -- \
   'r=me-owner/x; while true; do gh pr create --repo $r --fill; eval r=other/x; break; done'
-run 2 "step-back: function body rebinds, called after a braced definition" "$OWN" -- \
+run 2 "function defined in a brace group rebinds" "$OWN" -- \
   '{ f(){ r=other/x; }; }; r=me-owner/x; f; gh pr create --repo $r --fill'
-run 2 "step-back: function defined in an if body rebinds" "$OWN" -- \
+run 2 "function defined in an if body rebinds" "$OWN" -- \
   'if true; then f(){ r=other/x; }; fi; r=me-owner/x; f; gh pr create --repo $r --fill'
-run 2 "step-back: subshell assignment never reaches gh" "$OWN" -- \
+run 2 "background for loop never sets the name" "$OWN" -- \
+  'for r in me-owner/x; do :; done & gh pr create --repo "$r" --fill'
+run 2 "piped for loop never sets the name" "$OWN" -- \
+  'for r in me-owner/x; do :; done | cat; gh pr create --repo "$r" --fill'
+run 2 "break before an inner for loop" "$OWN" -- \
+  'for i in 1; do break; for r in me-owner/x; do :; done; done; gh pr create --repo "$r" --fill'
+run 2 "read -ar rebinds the name" "$OWN" -- \
+  'r=me-owner/x; read -ar <<<"other/x"; gh pr create --repo "$r" --fill'
+run 2 "wait -pr rebinds the name" "$OWN" -- \
+  'r=me-owner/x; wait -pr; gh pr create --repo "$r" --fill'
+run 2 "source spelled through a variable" "$OWN" -- \
+  'r=me-owner/x; c=.; $c ./env.sh; gh pr create --repo "$r" --fill'
+run 2 "eval spelled through a variable" "$OWN" -- \
+  'r=me-owner/x; c=eval; "${c}" "$(cat f)"; gh pr create --repo "$r" --fill'
+run 2 "subshell assignment never reaches gh" "$OWN" -- \
   '( r=me-owner/x ); gh pr create --repo "$r" --fill'
-run 2 "step-back: pipeline assignment never reaches gh" "$OWN" -- \
+run 2 "pipeline assignment never reaches gh" "$OWN" -- \
   'r=me-owner/x | cat; gh pr create --repo "$r" --fill'
-run 2 "step-back: background assignment never reaches gh" "$OWN" -- \
-  'r=me-owner/x & gh pr create --repo "$r" --fill'
-run 2 "step-back: short-circuited assignment never reaches gh" "$OWN" -- \
+run 2 "short-circuited assignment never reaches gh" "$OWN" -- \
   'false && r=me-owner/x; gh pr create --repo "$r" --fill'
-run 2 "step-back: zero-iteration while assignment never reaches gh" "$OWN" -- \
+run 2 "zero-iteration while never sets the name" "$OWN" -- \
   'while false; do r=me-owner/x; done; gh pr create --repo "$r" --fill'
-run 2 "step-back: loop-carried assignment is unset on the first iteration" "$OWN" -- \
-  'for i in 1 2; do gh pr create --repo "$r" --fill; r=me-owner/x; done'
-run 2 "step-back: bash -c body is not a same-shell walk" "$OWN" -- \
-  "r=me-owner/x; bash -c 'gh pr create --repo \"\$r\" --fill'"
-run 2 "step-back: prefix assignment on gh does not set the name" "$OWN" -- \
+run 2 "prefix assignment on gh does not set the name" "$OWN" -- \
   'r=other/x gh pr create --repo "$r" --fill'
-run 2 "step-back: for-list under && is untrusted" "$OWN" -- \
-  'false && for r in me-owner/x; do :; done; gh pr create --repo "$r" --fill'
-run 2 "step-back: subshell for-list never reaches gh" "$OWN" -- \
-  '(for r in me-owner/x; do :; done); gh pr create --repo "$r" --fill'
-run 2 "step-back: printf -v rebinds the name" "$OWN" -- \
-  'r=me-owner/x; printf -vr %s other/x; gh pr create --repo "$r" --fill'
-run 2 "step-back: read rebinds the name" "$OWN" -- \
-  'r=me-owner/x; read r; gh pr create --repo "$r" --fill'
-run 2 "step-back: default-assign and unset rebind the name" "$OWN" -- \
-  'r=me-owner/x; : "${r:=other/x}"; unset r; gh pr create --repo "$r" --fill'
-run 0 "step-back: once-written name, prose --body mentions the name" "$OWN" -- \
-  'repo=me-owner/x; gh pr create --repo "$repo" --title t --body "this repo is fine"'
 
 # --- api -----------------------------------------------------------------------
 run 2 "r3: mixed placeholder repos/other/{repo}" "$OWN" -- \

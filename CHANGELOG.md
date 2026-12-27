@@ -2,6 +2,14 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.12.10 - 2026-12-27
+
+### Bug Fixes
+- **hooks:** upstream-submission-guard prints its `--check` preflight as a relative or `~` path, so a copied command no longer carries the absolute home path (#976)
+
+### Tests
+- **hooks:** upstream-submission-guard pins that a `$` in `-R`/`--repo`/`GH_REPO` stays unverifiable, against the shapes a resolver for it would have let through (#976)
+
 ## 0.12.9 - 2026-12-25
 
 ### Bug Fixes
