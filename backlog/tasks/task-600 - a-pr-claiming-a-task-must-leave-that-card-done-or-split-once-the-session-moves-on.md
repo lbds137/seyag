@@ -1,10 +1,11 @@
 ---
 id: TASK-600
 title: 'a PR claiming a task must leave that card Done or split once the session moves on'
-status: To Do
+status: Done
 assignee:
   - Seyag
 created_date: '2026-12-26T00:04:26Z'
+updated_date: '2026-12-27T08:02:00Z'
 labels:
   - hooks
   - backlog-md
@@ -47,7 +48,15 @@ Red-first cases, verbatim:
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 the skill carries the rule (claim-release + Done/split/blocked/trigger wording, generic) and points at the check
-- [ ] #2 a check refuses the two refusal shapes and passes the six pass shapes, running on any backlog-md repo
-- [ ] #3 probe rows pin every red-first case and the card records the chosen hook location
+- [x] #1 the skill carries the rule (claim-release + Done/split/blocked/trigger wording, generic) and points at the check
+- [x] #2 a check refuses the two refusal shapes and passes the six pass shapes, running on any backlog-md repo
+- [x] #3 probe rows pin every red-first case and the card records the chosen hook location
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Hook location: `bin/card-fate`, run by `pr-open` (any repo with a `backlog/config.yml`) and by this repo's CI on pull requests. Probe: `tests/card-fate.probe.sh`.
+
+Limits: a raw `gh pr create` in another repo skips the check, and a claim released after the PR opened is not seen.
+<!-- SECTION:FINAL_SUMMARY:END -->

@@ -1,0 +1,234 @@
+#!/usr/bin/env -S python3 -I -B
+"""card-fate: refuse a PR that claims a backlog.md card and leaves it neither finished nor
+explicitly still being worked.
+
+Usage:
+  card-fate --title T --body-file F [--base REF] [--head REF] [--root DIR]
+  card-fate -h | --help
+
+Claimed ids are every TASK-N (or TASK-N.M, any case) in the title, plus, in the body, the ids
+that follow a closing verb (close, fix, resolve, implement, ship, complete, finish, deliver
+and their -s/-d forms), optionally after a colon, alone or as a list joined by "," or "and".
+Any other mention is a reference and is ignored.
+
+A claimed card is looked up by its frontmatter id under backlog/tasks, backlog/completed and
+backlog/archive. An id with no card at head, or a card already Done at the merge base, is
+skipped, and so is a PR whose changes all sit under backlog/. Otherwise the card's content or path must differ between the merge base and head,
+and either its status is Done with no unchecked acceptance criterion, or it is In Progress
+with an assignee and a line starting "Stays open: " that says what remains.
+
+Cards are read from git objects, never the working tree. Nothing is checked when head holds
+no backlog/config.yml, or when SYG_CARD_FATE is off.
+
+Options:
+  --title T       The PR title.
+  --body-file F   A file holding the PR body.
+  --base REF      The PR's base (default origin/HEAD, else origin/main).
+  --head REF      The PR's head (default HEAD).
+  --root DIR      The repository (default: the git toplevel of the current directory).
+
+Exit codes:
+  0  Pass (nothing is printed).
+  1  Refused: one stderr line per refused card.
+  2  Usage error, or the check could not run (bad ref, not a repository); message on stderr.
+"""
+import argparse
+import importlib.machinery
+import importlib.util
+import os
+import re
+import subprocess
+import sys
+
+TASK_ID = r"(?<![A-Za-z0-9_-])TASK-[0-9]+(?:\.[0-9]+)*(?![A-Za-z0-9_-]|\.[0-9])"
+VERBS = (r"(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?|implement(?:s|ed)?|ship(?:s|ped)?"
+         r"|complete[sd]?|finish(?:es|ed)?|deliver(?:s|ed)?)")
+# Whitespace with at most one line break, so a wrapped sentence still reads and a
+# blank line ends the claim.
+GAP = r"[ \t]*(?:\r?\n[ \t]*)?"
+CLAIM = re.compile(
+    rf"\b{VERBS}(?:{GAP}:|(?=\s)){GAP}{TASK_ID}"
+    rf"(?:{GAP}(?:,(?:{GAP}and\b)?|\band\b){GAP}{TASK_ID})*",
+    re.IGNORECASE,
+)
+ID_RE = re.compile(TASK_ID, re.IGNORECASE)
+STORE_DIRS = ("backlog/tasks", "backlog/completed", "backlog/archive")
+STAYS = "Stays open: "
+ACTION = ('set it Done with every box ticked, or keep it In Progress and assigned with a '
+          '"Stays open: <what remains and why>" line')
+
+
+class CannotRun(Exception):
+    pass
+
+
+def load_backlog_lint():
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "backlog-lint")
+    loader = importlib.machinery.SourceFileLoader("backlog_lint", path)
+    spec = importlib.util.spec_from_loader("backlog_lint", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def git(root, *args, data=None):
+    return subprocess.run(["git", "-C", root, *args], input=data, capture_output=True, check=False)
+
+
+def git_out(root, *args, data=None):
+    res = git(root, *args, data=data)
+    if res.returncode != 0:
+        why = res.stderr.decode("utf-8", "replace").strip().split("\n")[0]
+        raise CannotRun(f"git {args[0]} failed: {why}")
+    return res.stdout
+
+
+def commit_of(root, ref):
+    res = git(root, "rev-parse", "--verify", "--quiet", "--end-of-options", f"{ref}^{{commit}}")
+    if res.returncode != 0:
+        raise CannotRun(f"not a commit: {ref}")
+    return res.stdout.decode().strip()
+
+
+def default_base(root):
+    res = git(root, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD")
+    return res.stdout.decode().strip() or "origin/main"
+
+
+def claimed_ids(title, body):
+    """The claimed ids, upper-cased, in first-seen order."""
+    found = ID_RE.findall(title)
+    for m in CLAIM.finditer(body):
+        found += ID_RE.findall(m.group(0))
+    return list(dict.fromkeys(i.upper() for i in found))
+
+
+def cards_at(root, commit, lint):
+    """{ID: card} for the store at `commit`; with one id in two files, tasks/ wins, then
+    completed/, then archive/."""
+    listing = git_out(root, "ls-tree", "-r", "-z", "--full-tree", commit, "--", *STORE_DIRS)
+    entries = []
+    for record in listing.split(b"\0"):
+        if not record:
+            continue
+        meta, raw_path = record.split(b"\t", 1)
+        _, kind, sha = meta.split()
+        path = raw_path.decode("utf-8", "surrogateescape")
+        if kind == b"blob" and path.endswith(".md"):
+            rank = next(n for n, d in enumerate(STORE_DIRS) if path.startswith(d + "/"))
+            entries.append((rank, path, sha))
+    if not entries:
+        return {}
+    entries.sort()
+    stream = git_out(root, "cat-file", "--batch",
+                     data=b"".join(sha + b"\n" for _, _, sha in entries))
+
+    # default_status comes from this commit's own config, not the working tree's: seed
+    # backlog-lint's config cache under a key no directory has.
+    key = f"\0{commit}"
+    config = git(root, "cat-file", "blob", f"{commit}:backlog/config.yml")
+    lint.CONFIG_CACHE[key] = (config.stdout.decode("utf-8", "replace").splitlines()
+                              if config.returncode == 0 else [])
+    default_status = lint.config_value(key, "default_status") or "To Do"
+
+    cards, pos = {}, 0
+    for _, path, sha in entries:
+        eol = stream.index(b"\n", pos)
+        size = int(stream[pos:eol].split()[2])
+        blob = stream[eol + 1:eol + 1 + size]
+        pos = eol + 1 + size + 1
+        lines = blob.decode("utf-8", "replace").splitlines()
+        info = lint.parse_task_lines(lines, default_status)
+        if info is None or not info["id"]:
+            continue
+        cards.setdefault(info["id"].upper(), {
+            "path": path, "sha": sha, "lines": lines, "info": info})
+    return cards
+
+
+def refusal(card, base, lint):
+    """Why this claimed card refuses the PR, or None when it passes."""
+    if base is not None and (base["path"], base["sha"]) == (card["path"], card["sha"]):
+        return "not changed by this PR"
+    status = card["info"]["status"].strip()
+    if status.casefold() == "done":
+        unchecked = card["info"]["unchecked"]
+        return f"Done with {unchecked} unchecked acceptance criteria" if unchecked else None
+    if status.casefold() != "in progress":
+        return f'status is "{status}"'
+    if not lint.parse_assignees(card["lines"]):
+        return "In Progress with no assignee (the claim is released)"
+    if not any(line.startswith(STAYS) and line[len(STAYS):].strip() for line in card["lines"]):
+        return f'In Progress with no "{STAYS}" line'
+    return None
+
+
+def check(args, lint):
+    root = args.root
+    if root is None:
+        res = git(".", "rev-parse", "--show-toplevel")
+        if res.returncode != 0:
+            raise CannotRun("not inside a git work tree")
+        root = os.fsdecode(res.stdout.rstrip(b"\n"))
+    # SYG_CARD_FATE may come from a config file.
+    lint.load_store_config(os.path.abspath(root))
+    if os.environ.get("SYG_CARD_FATE", "").strip().casefold() == "off":
+        return 0
+
+    head = commit_of(root, args.head)
+    if git(root, "cat-file", "-e", f"{head}:backlog/config.yml").returncode != 0:
+        return 0
+    base = commit_of(root, args.base or default_base(root))
+    with open(args.body_file, encoding="utf-8-sig", errors="replace") as f:
+        body = f.read()
+    ids = claimed_ids(args.title, body)
+    if not ids:
+        return 0
+    merge_base = git_out(root, "merge-base", base, head).decode().strip()
+    # A change to the store alone files, defers or re-words cards; it ships no work.
+    changed = git_out(root, "diff", "--name-only", "--no-renames", "-z", merge_base, head)
+    paths = [p for p in changed.split(b"\0") if p]
+    if paths and all(p.startswith(b"backlog/") for p in paths):
+        return 0
+    at_head = cards_at(root, head, lint)
+    at_base = cards_at(root, merge_base, lint)
+
+    refused = 0
+    for ident in ids:
+        card = at_head.get(ident)
+        if card is None:
+            continue
+        old = at_base.get(ident)
+        if old is not None and old["info"]["status"].strip().casefold() == "done":
+            continue
+        why = refusal(card, old, lint)
+        if why:
+            refused = 1
+            print(f"card-fate: {ident} ({card['path']}): {why}: {ACTION}", file=sys.stderr)
+    return refused
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog="card-fate", add_help=False, allow_abbrev=False)
+    parser.add_argument("-h", "--help", action="store_true")
+    parser.add_argument("--title")
+    parser.add_argument("--body-file")
+    parser.add_argument("--base")
+    parser.add_argument("--head", default="HEAD")
+    parser.add_argument("--root")
+    args = parser.parse_args(argv)
+    if args.help:
+        print(__doc__.strip())
+        return 0
+    if args.title is None or args.body_file is None:
+        parser.error("--title and --body-file are required")
+    # An uncaught error would exit 1, which callers read as a refusal.
+    try:
+        return check(args, load_backlog_lint())
+    except Exception as e:
+        print(f"card-fate: could not run: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

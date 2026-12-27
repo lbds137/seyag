@@ -2,6 +2,14 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.12.12 - 2026-12-27
+
+### Features
+- **bin:** `card-fate` refuses a PR that claims a backlog card and leaves it neither Done with its boxes ticked nor In Progress, assigned, with a `Stays open:` line (TASK-600); `pr-open` runs it in any repo with a `backlog/config.yml`, this repo's CI runs it on pull requests, and `SYG_CARD_FATE=off` turns it off
+
+### Improvements
+- **skills:** backlog-md states what happens to a claimed card, and that the project's own work goes in the backlog while issues are for outside reporters (TASK-600, TASK-592)
+
 ## 0.12.11 - 2026-12-27
 
 ### Bug Fixes
