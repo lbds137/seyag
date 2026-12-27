@@ -2,6 +2,18 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.13.0 - 2026-12-27
+
+### Features
+- **hooks:** a `glob-section: NAME` line in the clock-stamp paths file limits the future-time rule of the glob above it to that section (`*` = the whole file). Config files without the line behave as before (#989)
+
+### Bug Fixes
+- **hooks:** `clock-stamp-bash-guard` now reads the default paths file, as `clock-stamp-guard` does (#989)
+- **hooks:** a `discard-guard` deny no longer says to approve a prompt, because a deny has none (#990)
+
+### Chores
+- **cloud:** the repo's own settings no longer register the `cloud-gate` SessionStart hook, which could stop a test-only cloud launch before its class was known (#988)
+
 ## 0.12.19 - 2026-12-27
 
 ### Breaking Changes
