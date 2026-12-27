@@ -57,11 +57,15 @@ def read_text(path):
 
 
 def load_config(path):
-    """Return (globs, section names) from the paths file; a missing file is empty."""
-    globs, names = [], set()
+    """Return (globs, section names, scopes) from the paths file; a missing file is empty.
+
+    scopes maps a glob's index in globs to the names of the glob-section: lines below it.
+    A glob-section: line with no glob above it, or with an empty name, is ignored.
+    """
+    globs, names, scopes = [], set(), {}
     text = read_text(path) if path else None
     if text is None:
-        return globs, names
+        return globs, names, scopes
     for raw in text.splitlines():
         line = raw.strip()
         if not line or line.startswith("#"):
@@ -71,8 +75,28 @@ def load_config(path):
             if name:
                 names.add(name)
             continue
+        if line.startswith("glob-section:"):
+            name = line[len("glob-section:"):].strip()
+            if name and globs:
+                scopes.setdefault(len(globs) - 1, set()).add(name)
+            continue
         globs.append(line)
-    return globs, names
+    return globs, names, scopes
+
+
+def effective_names(matched, names, scopes):
+    """Section names for a file matched by the globs at indexes matched; empty = the whole file.
+
+    A glob with glob-section: names uses those (`*` = the whole file), else the global names.
+    The scopes add up: any whole-file scope wins, else the union of the names.
+    """
+    out = set()
+    for i in matched:
+        scope = scopes.get(i, names)
+        if not scope or (i in scopes and "*" in scope):
+            return set()
+        out |= scope
+    return out
 
 
 def expand_glob(glob, home):
@@ -530,7 +554,7 @@ def check(payload, near=None):
     file_path = tin.get("file_path")
     if not isinstance(file_path, str) or not file_path:
         return None
-    globs, names = load_config(os.environ.get("SYG_CLOCK_STAMP_PATHS_FILE", ""))
+    globs, names, scopes = load_config(os.environ.get("SYG_CLOCK_STAMP_PATHS_FILE", ""))
     if not globs:
         return None
     cwd = payload.get("cwd")
@@ -539,9 +563,12 @@ def check(payload, near=None):
     abs_path = os.path.abspath(os.path.join(cwd, file_path))
     real = os.path.realpath(abs_path)
     home = os.environ.get("HOME", "")
-    pats = [p for p in (expand_glob(g, home) for g in globs) if p]
-    if not any(fnmatch.fnmatchcase(c, p) for p in pats for c in (abs_path, real)):
+    # Matched by index, so a glob expand_glob drops keeps its scope to itself.
+    matched = [i for i, p in enumerate(expand_glob(g, home) for g in globs)
+               if p and any(fnmatch.fnmatchcase(c, p) for c in (abs_path, real))]
+    if not matched:
         return None
+    names = effective_names(matched, names, scopes)
 
     now = now_epoch()
     mid = near is not None

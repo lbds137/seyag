@@ -109,7 +109,7 @@ SYG_CLOCK_STAMP_COMMANDS_FILE	user	guards	${XDG_CONFIG_HOME:-$HOME/.config}/seya
 SYG_CLOCK_STAMP_HINT	user	guards	unset	Optional line appended to clock-stamp-guard block messages (for example naming a project stamping tool).	-
 SYG_CLOCK_STAMP_NEAR_SECS	user	guards	prose:10800 for clock-stamp-bash-guard; unset (off) for clock-stamp-guard	Near-future-today window in seconds (integer above 60): a stamp dated today, over 60 s and at most this far ahead, is blocked. Bash hook: every stamp (default 10800). Edit hook: mid-line stamps, only when set.	host
 SYG_CLOCK_STAMP_NOW	internal	guards	unset	Test clock (integer epoch seconds) overriding current time in clock-stamp-guard.	-
-SYG_CLOCK_STAMP_PATHS_FILE	user	guards	${XDG_CONFIG_HOME:-$HOME/.config}/seyag/clock-stamp-paths	Config file of path globs and section: lines arming clock-stamp-guard.	path
+SYG_CLOCK_STAMP_PATHS_FILE	user	guards	${XDG_CONFIG_HOME:-$HOME/.config}/seyag/clock-stamp-paths	Config file of path globs, section: and glob-section: lines arming clock-stamp-guard.	path
 SYG_COMMAND_RULES_FILE	user	guards	${XDG_CONFIG_HOME:-$HOME/.config}/seyag/command-rules	Config file of command rules for command-rules-guard: one `ask PATTERN` or `deny PATTERN` per line, with an optional ` # reason`. PATTERN is a whole-command glob in which only the star is special. Missing = off.	path
 SYG_COMPONENTS_TSV	internal	session	<hooks_dir>/components.tsv	Internal variable holding the resolved path to hooks/components.tsv in lib/components.sh.	-
 SYG_CONFIG	user	misc	unset	Set to 0 to disable the config.toml loader entirely (hooks and wired bins ignore config files; any other value or unset: enabled).	-

@@ -16,11 +16,12 @@
 # of it matches a regex (re.search). Simple commands come from
 # shell_quotes.simple_commands (boundaries: newline ; && || | |& & and command
 # substitutions). A regex is matched against " ".join(argv) of one segment: the word
-# VALUES with quotes removed, redirections dropped, heredoc bodies excluded, so a regex
-# containing a quote character never matches. An unterminated quote (outside heredoc
-# bodies and comments) judges the whole text. A line `redirect-paths` (literal) also
-# judges a call that writes to a path the paths file (SYG_CLOCK_STAMP_PATHS_FILE, as for
-# clock-stamp-guard.sh) lists: a > or >> redirect, tee, or sed -i.
+# VALUES with quotes removed, redirections dropped, heredoc bodies excluded, so a
+# regex containing a quote character never matches. An unterminated quote (outside
+# heredoc bodies and comments) judges the whole text. A line `redirect-paths`
+# (literal) also judges a call that writes to a path the paths file lists
+# (SYG_CLOCK_STAMP_PATHS_FILE and its default, as for clock-stamp-guard.sh): a >
+# or >> redirect, tee, or sed -i.
 #
 # In a judged call every stamp in the WHOLE command text counts, line-leading or
 # mid-line (there is no old text to subtract; heredoc bodies are included). Stamp
@@ -67,7 +68,8 @@ DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 LIB="$DIR/lib/clock_stamp_bash.py"
 [ -r "$LIB" ] || { IFS= read -r -d '' _ || true; exit 0; }
 
-SYG_CLOCK_STAMP_COMMANDS_FILE="$CFG" python3 "$LIB"
+PATHS=${SYG_CLOCK_STAMP_PATHS_FILE:-${XDG_CONFIG_HOME:-${HOME:-}/.config}/seyag/clock-stamp-paths}
+SYG_CLOCK_STAMP_COMMANDS_FILE="$CFG" SYG_CLOCK_STAMP_PATHS_FILE="$PATHS" python3 "$LIB"
 RC=$?
 [ "$RC" = 2 ] && exit 2
 exit 0

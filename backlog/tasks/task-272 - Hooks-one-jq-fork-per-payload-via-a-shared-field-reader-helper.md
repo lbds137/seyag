@@ -4,7 +4,7 @@ title: 'Hooks: one jq fork per payload via a shared field-reader helper'
 status: Ruled Out
 assignee: []
 created_date: '2026-11-28T12:05:00Z'
-updated_date: '2026-12-27T21:00:00Z'
+updated_date: '2026-12-27T21:57:00Z'
 labels:
   - hooks
   - performance
@@ -35,4 +35,6 @@ Shape: a sourced hooks/lib helper owning the `s` def and the one-fork read (fiel
 
 <!-- SECTION:NOTES:BEGIN -->
 2026-12-27 (Seyag): ruled out, obsolete on the check against 4c4f0081. The hooks this card measured moved to Python check modules that run in the event bundle and parse the payload once (33 members in events.json), so their shell wrappers' jq reads no longer run in production. Measured with a counting jq shim on a benign Bash payload: the five Bash-run PreToolUse guards (self-matching-pattern, publish-gate, private-term, claim-shape, context-block) fork jq 4 times in total, about 2.7 ms per fork; one read per hook would save about 5 ms of CPU per Bash call. Stop hooks run once a turn. Reopen if a measurement shows jq forks as a real share of hook time.
+
+Only production CPU was measured, not suite wall time, which was the card's stated main win.
 <!-- SECTION:NOTES:END -->

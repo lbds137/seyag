@@ -217,6 +217,19 @@ pass_case "redirect-paths: sed without -i is not a write" \
 pass_case "without the redirect-paths line a listed path does not judge the call" \
   "$T_1035" "$CMDS" "$(jq_bash "echo \"- 11-20 10:40 x\" >> $TMP/notes/log.md")"
 
+# With SYG_CLOCK_STAMP_PATHS_FILE unset the paths file is read from its default place under HOME.
+mkdir -p "$TMP/home/.config/seyag"
+printf '%s\n' "$TMP/notes/*.md" > "$TMP/home/.config/seyag/clock-stamp-paths"
+OUT=$(printf '%s' "$(jq_bash "echo \"- 11-20 10:40 x\" >> $TMP/notes/log.md")" | env -i PATH="$PATH" HOME="$TMP/home" TZ=UTC \
+  SYG_CLOCK_STAMP_NOW="$T_1035" SYG_CLOCK_STAMP_COMMANDS_FILE="$CMDS_REDIR" bash "$HOOK" 2>&1)
+RC=$?
+if [ "$RC" = 2 ] && grep -qF -- "$BANNER_READ" <<<"$OUT" && grep -qF -- "future: today" <<<"$OUT"; then
+  ok
+  echo "ok: redirect-paths: unset paths variable reads the default paths file"
+else
+  bad "redirect-paths: unset paths variable reads the default paths file" "rc=$RC out=$OUT"
+fi
+
 # --- 4. SYG_CLOCK_STAMP_NEAR_SECS (Bash hook) -------------------------------
 block_has "NEAR_SECS=300: a stamp exactly 300 s ahead blocks" "future: today, 300 s ahead of now" \
   "$T_1035" "$CMDS" "$(jq_bash 'tasker edit 5 --notes "11-20 10:40"')" "SYG_CLOCK_STAMP_NEAR_SECS=300"

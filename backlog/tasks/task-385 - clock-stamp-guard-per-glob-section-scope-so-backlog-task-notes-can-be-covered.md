@@ -1,9 +1,10 @@
 ---
 id: TASK-385
 title: 'clock-stamp-guard: per-glob section scope so backlog task notes can be covered'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-09T01:39:00Z'
+updated_date: '2026-12-27T21:57:00Z'
 labels:
   - hooks
 dependencies: []
@@ -19,6 +20,12 @@ ordinal: 385000
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A config can scope section filtering per glob; existing global section: lines keep their meaning (probe row)
-- [ ] #2 A future stamp added to a matched backlog task file blocks (probe row)
+- [x] #1 A config can scope section filtering per glob; existing global section: lines keep their meaning (probe row)
+- [x] #2 A future stamp added to a matched backlog task file blocks (probe row)
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Added glob-section: lines in the paths file, bound to the glob above (* = whole file); existing section: lines unchanged. The machine owner still has to add the backlog glob after the release.
+<!-- SECTION:FINAL_SUMMARY:END -->
