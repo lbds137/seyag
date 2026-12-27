@@ -12,7 +12,7 @@
 # the NEXT request carries includes that turn's output (a 25k-output thinking
 # turn moved a real session from 188.4k to 214.6k). While armed-and-uncleared
 # every tool call that is not the handoff write itself — and not an
-# unambiguous reader or a session-record call (below) — is blocked here until
+# unambiguous reader, a session-record call or a demanded ask (below) — is blocked here until
 # ONE handoff write lands: a Bash command starting with a
 # SYG_CONTEXT_BLOCK_CMDS prefix, or a Write/Edit/NotebookEdit whose file_path matches a SYG_CONTEXT_BLOCK_PATHS
 # glob. That write creates the done marker (context-block-done-<session>, newer
@@ -20,7 +20,7 @@
 #
 # Opt-in stop state (SYG_CONTEXT_BLOCK_STOP=1): the handoff write no longer
 # frees the session; it is stopped for a fresh start. While stopped only
-# readers, session-record calls, a further handoff write and
+# readers, session-record calls, a demanded ask, a further handoff write and
 # "$SYG_PICK_CMD clear" pass, and every block names the pick. A stopped Bash
 # command that starts with "$SYG_PICK_CMD clear" and adds more after it stays blocked, but the gate runs
 # "$SYG_PICK_CMD clear" once itself first (insurance: a session that keeps
@@ -50,7 +50,8 @@
 #
 # Bash policy while armed (or stopped) is deliberately conservative (the friction window
 # ends at the first handoff write; there is no shell parser here):
-# - Read, Grep and Glob pass.
+# - Read, Grep, Glob and ToolSearch pass (a deferred tool cannot be called
+#   before ToolSearch loads it).
 # - A Bash command passes only as a SINGLE command whose first word is cat,
 #   ls, pwd, date, wc, head, tail, grep, rg or find (find only without its
 #   acting flags), or git with only status, log, diff, show, branch (bare or
@@ -83,7 +84,14 @@
 #   shape: no chaining, no redirect but 2>&1, no --set, --next or --handoff.
 #   Its bare key=value words (status=, holds=) pass: they too only record state.
 #   So does --file, which may name any role file: that is still only recording.
+# - A tool named in the ask marker (context-block-ask-<session>, written by
+#   blocking-question-channel-check.sh when it blocks a stop) passes once, armed
+#   or stopped: the marker is removed, and a marker that cannot be removed grants
+#   nothing. Otherwise the two hooks lock the session: one demands a SendMessage,
+#   the other refuses it. The pass is not the handoff and writes no done marker.
 # - Every other tool_name, including unknown ones, is blocked.
+# The armed text also names the way out when a sibling guard refuses the
+# handoff write for its size: a shorter handoff, or a second listed file.
 #
 # Known bound: the armed/cleared decision compares marker mtimes, and two
 # rapid writes can land identical mtime stamps (one kernel tick) that read as
@@ -311,6 +319,7 @@ block() {
         msg="context-block-gate: blocked $TOOL until the context handoff is written (SYG_CONTEXT_BLOCK active; one write to a SYG_CONTEXT_BLOCK_PATHS path or a SYG_CONTEXT_BLOCK_CMDS command lifts it)"
         lists=$(block_lists_line "$BLOCK_CMDS" "$BLOCK_PATHS")
         [ -z "$lists" ] || msg="$msg. ${lists^}"
+        msg="$msg. If another guard refuses the handoff write for size, shorten the handoff or write a second file that a SYG_CONTEXT_BLOCK_PATHS glob allows"
         if block_stop_on; then
             if [ -n "$pick" ]; then
                 msg="$msg. After the handoff, run '$pick clear' exactly, as its own command with nothing chained, and end your turn"
@@ -464,6 +473,22 @@ branch_read_only() {
     [ "$bad" = 0 ]
 }
 
+# ask_pass: 0 when the ask marker names this tool and was just removed, so the
+# call blocking-question-channel-check.sh demanded passes once. `rm` without -f:
+# of two parallel calls only the one that removed the marker passes, and a
+# marker that cannot be removed grants nothing. Forks only for a named tool.
+# The state dir's own symlink and ownership checks already ran above.
+ask_pass() {
+    local ask="$STATE_DIR/context-block-ask-$SAFE_SESSION" t
+    [ ! -L "$ask" ] && [ -f "$ask" ] && [ -O "$ask" ] || return 1
+    while IFS= read -r t; do
+        [ "$t" = "$TOOL" ] || continue
+        rm -- "$ask" 2>/dev/null
+        return
+    done 2>/dev/null <"$ask"
+    return 1
+}
+
 # bash_reader_policy: the Bash reader allowlist, shared by the armed and the
 # stopped state (block() renders whichever text applies). Exits 0 for an
 # unambiguous reader, blocks everything else. Reads CMD.
@@ -535,7 +560,7 @@ bash_reader_policy() {
 }
 
 case "$TOOL" in
-    Read | Grep | Glob | TaskStop)
+    Read | Grep | Glob | ToolSearch | TaskStop)
         exit 0
         ;;
     Write | Edit | MultiEdit | NotebookEdit)
@@ -587,6 +612,7 @@ case "$TOOL" in
         bash_reader_policy
         ;;
     *)
+        ask_pass && exit 0
         block
         ;;
 esac

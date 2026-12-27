@@ -144,6 +144,7 @@ block_text() { # $1 = tool_name → the pinned stderr line
         if [ -n "$live" ]; then live="$live; handoff commands: ${LAST_CMDS//:/, }"; else live="Handoff commands: ${LAST_CMDS//:/, }"; fi
     fi
     [ -z "$live" ] || t="$t. $live"
+    t="$t. If another guard refuses the handoff write for size, shorten the handoff or write a second file that a SYG_CONTEXT_BLOCK_PATHS glob allows"
     if [ "$LAST_STOP" = 1 ]; then
         if [ -n "$LAST_PICK" ]; then
             t="$t. After the handoff, run '$LAST_PICK clear' exactly, as its own command with nothing chained, and end your turn"
@@ -745,7 +746,7 @@ assert_allow "STOP=0: after the handoff write the session runs free (only 1 turn
 # sentence with STOP off. Literal pins beside the block_text-rendered ones.
 arm armtxt
 SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' run_gate armtxt Bash "$RMJSON"
-want="context-block-gate: blocked Bash until the context handoff is written (SYG_CONTEXT_BLOCK active; one write to a SYG_CONTEXT_BLOCK_PATHS path or a SYG_CONTEXT_BLOCK_CMDS command lifts it). Handoff file paths: */handoff-notes/*. After the handoff, run 'session-pick clear' exactly, as its own command with nothing chained, and end your turn"
+want="context-block-gate: blocked Bash until the context handoff is written (SYG_CONTEXT_BLOCK active; one write to a SYG_CONTEXT_BLOCK_PATHS path or a SYG_CONTEXT_BLOCK_CMDS command lifts it). Handoff file paths: */handoff-notes/*. If another guard refuses the handoff write for size, shorten the handoff or write a second file that a SYG_CONTEXT_BLOCK_PATHS glob allows. After the handoff, run 'session-pick clear' exactly, as its own command with nothing chained, and end your turn"
 [ "$RC" = 2 ] && [ "$ERR" = "$want" ] && echo "ok: armed text with STOP on names the pick command" || {
     echo "FAIL: armed STOP-on text: '$ERR'"
     fail=1
@@ -757,7 +758,7 @@ case "$ERR" in
     *) echo "FAIL: fresh-start sentence missing: $ERR"; fail=1 ;;
 esac
 SYG_PICK_CMD='session-pick' SYG_CONTEXT_BLOCK_CMDS='handoff-write --set' run_gate armtxt Bash "$RMJSON"
-want="context-block-gate: blocked Bash until the context handoff is written (SYG_CONTEXT_BLOCK active; one write to a SYG_CONTEXT_BLOCK_PATHS path or a SYG_CONTEXT_BLOCK_CMDS command lifts it). Handoff file paths: */handoff-notes/*; handoff commands: handoff-write --set"
+want="context-block-gate: blocked Bash until the context handoff is written (SYG_CONTEXT_BLOCK active; one write to a SYG_CONTEXT_BLOCK_PATHS path or a SYG_CONTEXT_BLOCK_CMDS command lifts it). Handoff file paths: */handoff-notes/*; handoff commands: handoff-write --set. If another guard refuses the handoff write for size, shorten the handoff or write a second file that a SYG_CONTEXT_BLOCK_PATHS glob allows"
 [ "$RC" = 2 ] && [ "$ERR" = "$want" ] && echo "ok: armed text with STOP off carries the lists and no pick sentence" || {
     echo "FAIL: armed STOP-off text: '$ERR'"
     fail=1
@@ -991,6 +992,71 @@ assert_blocked "armed: claude-role --set is still blocked" "Bash"
 SYG_CONTEXT_BLOCK_CMDS='claude-role --stamp' run_gate recarm Bash '{"command": "claude-role --stamp"}'
 assert_allow "armed: an operator prefix covering --stamp still clears"
 assert_marker_shape "an operator prefix covering --stamp still writes the done marker" recarm ""
+
+# ---- Case 16: the ask marker lets a demanded call through once (TASK-606) ------
+# blocking-question-channel-check.sh writes context-block-ask-<session> naming
+# the tools its block just asked for.
+ask_file() { printf '%s/context-block-ask-%s-%s' "$STATE_DIR" "$SESSION_PREFIX" "$1"; }
+assert_ask() { # $1 = label, $2 = suffix, $3 = present|gone
+    local got=gone
+    [ ! -e "$(ask_file "$2")" ] || got=present
+    if [ "$got" = "$3" ]; then echo "ok: $1"; else
+        echo "FAIL: $1 — ask marker is $got, want $3"
+        fail=1
+    fi
+}
+SENDJSON='{"message": "Option A or B?"}'
+arm_old ask1
+run_gate ask1 SendMessage "$SENDJSON"
+assert_blocked "armed, no ask marker: SendMessage is blocked" "SendMessage"
+run_gate ask1 ToolSearch '{"query": "select:SendMessage"}'
+assert_allow "armed: ToolSearch passes"
+printf 'SendMessage\n' >"$(ask_file ask1)"
+run_gate ask1 PushNotification "$SENDJSON"
+assert_blocked "armed, ask marker: a tool it does not name is blocked" "PushNotification"
+run_gate ask1 Bash "$RMJSON"
+assert_blocked "armed, ask marker: rm is blocked" "Bash"
+assert_ask "blocked calls leave the ask marker" ask1 present
+run_gate ask1 SendMessage "$SENDJSON"
+assert_allow "armed, ask marker: the named tool passes"
+assert_ask "the pass removed the ask marker" ask1 gone
+assert_no_done "the ask pass" ask1
+run_gate ask1 SendMessage "$SENDJSON"
+assert_blocked "armed: the second SendMessage is blocked again" "SendMessage"
+for t in AskUserQuestion PushNotification; do
+    printf 'AskUserQuestion\nPushNotification\n' >"$(ask_file ask1)"
+    run_gate ask1 "$t" '{}'
+    assert_allow "armed, two-tool ask marker: $t passes"
+    assert_ask "$t used the two-tool marker up" ask1 gone
+done
+pending_state ask2 ""
+stop_gate ask2 SendMessage "$SENDJSON"
+assert_stop_blocked "stopped, no ask marker: SendMessage is blocked" "SendMessage"
+stop_gate ask2 ToolSearch '{"query": "select:SendMessage"}'
+assert_allow "stopped: ToolSearch passes"
+printf 'SendMessage\n' >"$(ask_file ask2)"
+stop_gate ask2 SendMessage "$SENDJSON"
+assert_allow "stopped, ask marker: the named tool passes"
+assert_marker "stopped: the ask pass leaves the done marker alone" ask2 "$E14"
+stop_gate ask2 SendMessage "$SENDJSON"
+assert_stop_blocked "stopped: the second SendMessage is blocked again" "SendMessage"
+arm_old ask3
+printf 'SendMessage\n' >"$TMPDIR_PROBE/planted"
+ln -s "$TMPDIR_PROBE/planted" "$(ask_file ask3)"
+run_gate ask3 SendMessage "$SENDJSON"
+assert_blocked "a symlinked ask marker grants nothing" "SendMessage"
+# A failing rm, first on PATH: a marker that cannot be removed must not pass.
+arm_old ask4
+printf 'SendMessage\n' >"$(ask_file ask4)"
+mkdir "$TMPDIR_PROBE/rmbin"
+printf '#!/bin/sh\nexit 1\n' >"$TMPDIR_PROBE/rmbin/rm"
+chmod +x "$TMPDIR_PROBE/rmbin/rm"
+PATH="$TMPDIR_PROBE/rmbin:$PATH" run_gate ask4 SendMessage "$SENDJSON"
+assert_blocked "an ask marker that cannot be removed grants nothing" "SendMessage"
+case "$ERR" in
+    *"refuses the handoff write for size, shorten the handoff or write a second file"*) echo "ok: the armed text names the size way-out" ;;
+    *) echo "FAIL: the armed text lacks the size way-out: $ERR"; fail=1 ;;
+esac
 
 # The Case-1 fixture is armed now (reused); leave the trap to clean up.
 exit $fail

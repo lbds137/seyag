@@ -115,7 +115,7 @@ SYG_CONFIG	user	misc	unset	Set to 0 to disable the config.toml loader entirely (
 SYG_CONTEXT_BLOCK	user	session	unset	Token count for the hard context tier: at or above it, context-size-reminder or context-block-gate itself (PreToolUse) arms the gate instead of the soft banner; counts the last turn's output; unset or non-numeric: off.	-
 SYG_CONTEXT_BLOCK_CMDS	user	session	unset	Colon-separated Bash command prefixes that clear an armed context block; literal prefix, no word boundary — a matching compound command clears and runs whole (operator-config trust); unset or empty: no command can clear.	-
 SYG_CONTEXT_BLOCK_PATHS	user	session	unset	Colon-separated path globs matched literally (no tilde or variable expansion) against a Write, Edit, MultiEdit or NotebookEdit file path to lift an armed context block; unset or empty means no file write can clear it.	path
-SYG_CONTEXT_BLOCK_STOP	user	session	unset	1 keeps a session stopped after its handoff write: only readers, `claude-role` record calls, handoff writes and `$SYG_PICK_CMD clear` pass (the gate runs a chained pick) until a newer compaction; else one write frees it.	-
+SYG_CONTEXT_BLOCK_STOP	user	session	unset	1 stops a session after its handoff write: only readers, `claude-role` records, a demanded ask, handoff writes and `$SYG_PICK_CMD clear` pass (a chained pick is run) until a newer compaction; else one write frees it.	-
 SYG_CONTEXT_COOLDOWN_MIN	user	session	30	Cooldown in minutes between context-size-reminder banners in a session.	-
 SYG_CONTEXT_THRESHOLD	user	session	300000	Context token threshold at which context-size-reminder fires on non-Fable models.	-
 SYG_CONTEXT_THRESHOLD_FABLE	user	session	200000	Context token threshold at which context-size-reminder fires when the model starts with claude-fable.	-
@@ -361,7 +361,7 @@ SYG_SHELL_FILES_ROOT	internal	worktrees	unset	Root the tests/shell-files.sh enum
 SYG_STABLE_PROMPT	user	session	unset	Set to 1 by a launcher on prompt-cache lanes: claude-usage prints a fixed line, session-start replaces the security-sweep line with a fixed pointer line.	host
 SYG_STALLED_NOW	internal	misc	unset	Test seam: ISO-8601 timestamp with a UTC offset that session-stalled uses as the current time; a value without an offset is a usage error.	-
 SYG_STALLED_ZAI_TZ	user	session	Asia/Shanghai	IANA time zone in which session-stalled reads the z.ai quota-reset stamp (`Your limit will reset at YYYY-MM-DD HH:MM:SS`); an unknown zone leaves the reset unparsed.	-
-SYG_STATE_DIR	internal	session	/tmp/claude-<uid>	Test seam overriding the directory session-start prunes and the hooks that keep per-session state (queued-message-receipt, context-size-reminder, context-block-gate, compact-trigger) write into.	-
+SYG_STATE_DIR	internal	session	/tmp/claude-<uid>	Test seam overriding the directory session-start prunes and the hooks that keep per-session state write into.	-
 SYG_STATE_MAX_DAYS	internal	session	7	Age in whole days after which session-start deletes stale prompt-hook state files in SYG_STATE_DIR.	-
 SYG_STATUSLINE_CREDIT_STALE_MIN	user	statusline	30	Minutes of data age at which a prepaid-credit figure on the statusline API-key lane gains a gray `as of HH:MM` (weekday, MM-DD past six days); 0 turns it off, a non-numeric or over-9-digit value counts as 30.	-
 SYG_STATUSLINE_CRITICAL_MARK	user	statusline	1	Set to 0 to drop the bold figure and `!` mark the statusline puts on a plan or z.ai window, or the fable cap, at 80% or more.	-

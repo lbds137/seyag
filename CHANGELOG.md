@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.12.11 - 2026-12-27
+
+### Bug Fixes
+- **hooks:** blocking-question-channel-check and context-block-gate no longer lock a session between them (TASK-606): on a `SYG_BQ_NO_RC_LANES` lane a delivered SendMessage still credits when only record-keeping (a handoff or backlog file, a `claude-role` note, a handoff command, the pick) follows it; the stop block says that an ask already sent needs one line and a second stop; the context gate lets the call that block demanded through once, passes `ToolSearch`, and its armed text names the way out when another guard refuses the handoff write for size (#978)
+
 ## 0.12.10 - 2026-12-27
 
 ### Bug Fixes
