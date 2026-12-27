@@ -1,6 +1,6 @@
 #!/bin/bash
-# Fixture check for .claude/hooks/cloud-gate.sh (the cloud session's usage gate) and its SessionStart hook line
-# in .claude/settings.json — run after ANY edit to either. A local bare repo stands in for GitHub: each case
+# Fixture check for .claude/hooks/cloud-gate.sh (the cloud session's usage gate) and that .claude/settings.json
+# registers no hook for it — run after ANY edit to either. A local bare repo stands in for GitHub: each case
 # writes a usage.json onto its usage-meter branch, or hands the gate a file with --file. Never touches the
 # network or the real branch. Also pins the vendored copy's body-sha256 marker against the canonical upstream's
 # digest as the re-vendor guard.
@@ -329,9 +329,8 @@ run_in "$CLONE"
 check "R12: exit 0 on the stale-but-under-stop test-only reading" '[ $rc -eq 0 ] && has "cloud-gate: session-start: cloud-test run (refs/heads/cloud-test/base-$bs on origin): judged --class test-only"'
 check "R12: the stale warning and the (stale) go" 'has "warning: meter stale since" && has "cloud-gate: go (stale) week=80% stop 98%, test-only"'
 
-# The real VM call shape: --session-start with no --file (an empty args array under set -u) through
-# git. The label names the argument shape, not the class: the class depends on the checkout's refs,
-# the argument parsing does not.
+# --session-start with no --file (an empty args array under set -u) through git. The label names the
+# argument shape, not the class: the class depends on the checkout's refs, the argument parsing does not.
 out=$(cd "$t/vm" && CLAUDE_CODE_REMOTE=true "$GATE" --session-start </dev/null 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "cloud-gate: go week=46%" <<<"$out" && ! grep -q "USAGE GATE STOP" <<<"$out" \
   && ok "--session-start with empty args under set -u passes a go through git" || bad "session-start empty args (rc $rc: $out)"
@@ -351,7 +350,7 @@ out=$(CLAUDE_CODE_REMOTE=true CLOUD_GATE_WARN_S=x "$GATE" --session-start --clas
 cp "$GATE" "$t/cg-noexec" && chmod 644 "$t/cg-noexec"
 out=$(CLAUDE_CODE_REMOTE=true bash "$t/cg-noexec" --session-start --class implementation --file "$j" </dev/null 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "cloud-gate: go" <<<"$out" && ! grep -q "USAGE GATE STOP" <<<"$out" \
-  && ok "--session-start works from a copy without the exec bit (the hook runs bash FILE)" || bad "session-start noexec (rc $rc: $out)"
+  && ok "--session-start works from a copy without the exec bit (run as bash FILE)" || bad "session-start noexec (rc $rc: $out)"
 # The continuing-session skip: compact and resume are continuing units and judge nothing; clear and a
 # missing source are not (a clear starts a new unit) — judged against the stop reading, they instruct.
 reading stop 60 >"$j"
@@ -364,29 +363,24 @@ grep -q "USAGE GATE STOP" <<<"$out" && ok "session-start clear is judged (a clea
 out=$(printf '{}' | CLAUDE_CODE_REMOTE=true "$GATE" --session-start --class implementation --file "$j" 2>&1); rc=$?
 grep -q "USAGE GATE STOP" <<<"$out" && ok "session-start with no source is judged" || bad "no-source judged (rc $rc: $out)"
 
-# The hook line itself, read from settings.json: no process and no output off the VM, exit 0 on the VM even
-# when the script is missing (an older checkout), and a STOP on the VM with no reading.
-hookcmd=$(python3 -I -c '
+# settings.json registers no hook for the gate: cloud-guard calls it, and the guard's PreToolUse is the judge.
+# A file the reader cannot walk to the end prints no sentinel, so it never counts as "no gate hook".
+cmds=$(python3 -I -c '
 import json, sys
-for group in json.load(open(sys.argv[1]))["hooks"]["SessionStart"]:
-    for h in group["hooks"]:
-        if "cloud-gate" in h["command"]:
-            print(h["command"])
+for event, groups in json.load(open(sys.argv[1]))["hooks"].items():
+    for group in groups:
+        for h in group["hooks"]:
+            command = h.get("command", "")
+            if "cloud-gate" in command:
+                print("gate", event)
+            if event == "SessionStart" and "cloud-guard" in command:
+                print("guard-on-start")
+print("walked")
 ' "$SETTINGS")
-[ -n "$hookcmd" ] && ok "settings.json has a SessionStart cloud-gate hook" || bad "no SessionStart cloud-gate hook in settings.json"
-# Off the VM, against a project whose gate is a canary: the line's own CLAUDE_CODE_REMOTE check must stop it
-# before any script starts (the gate's internal check would hide a missing one, so it isn't the real gate).
-mkdir -p "$t/canary/.claude/hooks" && printf '#!/bin/bash\necho spawned\nexit 1\n' >"$t/canary/.claude/hooks/cloud-gate.sh"
-out=$(cd / && env -u CLAUDE_CODE_REMOTE CLAUDE_PROJECT_DIR=$t/canary bash -c "$hookcmd" 2>&1); rc=$?
-[ $rc = 0 ] && [ -z "$out" ] && ok "the hook line starts no script off the VM" || bad "hook line local (rc $rc: $out)"
-out=$(cd / && CLAUDE_CODE_REMOTE=true CLAUDE_PROJECT_DIR=$t/nowhere bash -c "$hookcmd" 2>&1); rc=$?
-[ $rc = 0 ] && [ -z "$out" ] && ok "the hook line exits 0 on the VM when the project dir is missing" || bad "hook line bad cd (rc $rc: $out)"
-mkdir -p "$t/nogate"
-out=$(cd / && CLAUDE_CODE_REMOTE=true CLAUDE_PROJECT_DIR=$t/nogate bash -c "$hookcmd" 2>&1); rc=$?
-[ $rc = 0 ] && [ -z "$out" ] && ok "the hook line exits 0 silently on the VM when cloud-gate.sh is missing" || bad "hook line missing gate (rc $rc: $out)"
-mkdir -p "$t/proj/.claude/hooks" && cp "$GATE" "$t/proj/.claude/hooks/" && git init -q "$t/proj" && git -C "$t/proj" remote add origin "$t/none.git"
-out=$(cd / && CLAUDE_CODE_REMOTE=true CLAUDE_PROJECT_DIR=$t/proj bash -c "$hookcmd" 2>&1); rc=$?
-[ $rc = 0 ] && grep -q "USAGE GATE STOP" <<<"$out" && ok "the hook line stops a VM session with no reading (from any cwd)" || bad "hook line VM (rc $rc: $out)"
+grep -qx walked <<<"$cmds" && ! grep -q '^gate ' <<<"$cmds" \
+  && ok "no hook in settings.json runs cloud-gate" || bad "no hook in settings.json runs cloud-gate (reader: ${cmds//$'\n'/, })"
+grep -qx guard-on-start <<<"$cmds" \
+  && ok "settings.json still registers cloud-guard on SessionStart" || bad "settings.json still registers cloud-guard on SessionStart"
 
 [ $fail = 0 ] && echo "cloud-gate.probe: all passed" || echo "cloud-gate.probe: FAILURES"
 exit $fail
