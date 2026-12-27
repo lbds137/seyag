@@ -28,7 +28,7 @@ Entrypoints (importable or runnable via CLI):
     holds at the same path is not judged; no fetch is made.
 
 Pure Python 3 stdlib; the module's one top-level side effect is adding its own
-folder to `sys.path` (below) so `prepush_env` imports under `python3 -I`.
+folder to `sys.path` (below) so `prepush_env` imports in isolated mode.
 prepush_env.git_env() on every git call (replace refs and grafts ignored). Never
 invokes `backlog doctor --fix`.
 """
