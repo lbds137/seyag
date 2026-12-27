@@ -540,6 +540,43 @@ deny_line "skill step-0 block with a dirty WT tree names the dirty count and rou
 deny_line "checkout HEAD -- an unstaged path denies with the commit-or-snapshot route" "$WT_DIRTY" \
   "git checkout HEAD -- f" "route: commit or snapshot the named paths first, then retry"
 
+# A deny has no prompt behind it, so its reason must not tell the reader to
+# approve one; an ask reason still does. One deny row per deny exit.
+# reason_text <label> <cwd> <command> <deny|ask> <must-contain> <must-not-contain>...
+reason_text() {
+  local label=$1 cwd=$2 cmd=$3 want=$4 has=$5 bad decision reason why=""
+  shift 5
+  count=$((count + 1))
+  run_hook "$cwd" "$cmd"
+  decision=$(jq -r '.hookSpecificOutput.permissionDecision' <<<"$LAST_OUT" 2>/dev/null)
+  reason=$(jq -r '.hookSpecificOutput.permissionDecisionReason' <<<"$LAST_OUT" 2>/dev/null)
+  if [ "$LAST_RC" != 0 ] || [ -n "$LAST_ERR" ] || [ "$decision" != "$want" ]; then
+    why="rc=$LAST_RC stderr=$LAST_ERR decision=$decision"
+  elif [[ "$reason" != *"$has"* ]]; then
+    why="reason lacks '$has'"
+  else
+    for bad in "$@"; do
+      [[ "$reason" != *"$bad"* ]] || why="reason carries '$bad'"
+    done
+  fi
+  if [ -z "$why" ]; then
+    echo "ok   [$label]: $want + reason text"
+  else
+    echo "FAIL [$label]: $why: $reason"
+    fail=1
+  fi
+}
+reason_text "deny text: step-0 block, dirty WT tree" "$REPO" "$(skill_cmd "$WT_DIRTY")" \
+  deny "there is no prompt to approve" "approve the prompt." "Ask the owner"
+reason_text "deny text: step-0 block, wrong-branch WT tree" "$REPO" "$(skill_cmd "$WT_PLAIN")" \
+  deny "there is no prompt to approve" "approve the prompt." "Ask the owner"
+reason_text "deny text: dirty named path, tracked change" "$WT_DIRTY" "git checkout HEAD -- f" \
+  deny "there is no prompt to approve" "approve the prompt." "Ask the owner"
+reason_text "deny text: dirty named path, untracked only" "$WT_DIRTY" "git checkout HEAD -- new-file" \
+  deny "there is no prompt to approve" "approve the prompt." "Ask the owner"
+reason_text "ask text keeps the approve sentence" "$REPO" "git reset --hard HEAD~1" \
+  ask "approve the prompt." "Refused:"
+
 # --- an odd quote anywhere in the command does not switch the guard off: the
 # --- walk handles comments and open quotes, so a git form is judged wherever
 # --- it sits. The step-0 block is judged with an apostrophe in its comment too.

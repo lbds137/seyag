@@ -920,10 +920,20 @@ def judge_git(unwrapped, state, payload_cwd, session_id, raw="", fanout=False, r
     words = " ".join(["git"] + args)
     if len(words) > LABEL_MAX:
         words = words[:LABEL_MAX]
+    if wt_v == "deny" or pv == "dirty":
+        # a deny has no prompt behind it, so it must not tell the reader to approve one
+        advice = [
+            "Refused: there is no prompt to approve. Deal with the work or condition this protects "
+            "(commit or copy it elsewhere, or fix the named cause), then retry.",
+        ]
+    else:
+        advice = [
+            "Ask the owner before git reset/restore/clean/checkout of paths.",
+            "If the owner already said yes, approve the prompt.",
+        ]
     sentences = [
         f"DISCARD GUARD — '{words}' can discard uncommitted work or move a branch in {info[0]}.",
-        "Ask the owner before git reset/restore/clean/checkout of paths.",
-        "If the owner already said yes, approve the prompt.",
+        *advice,
         "Unstage-only (restore --staged) and reset --soft/--mixed pass; "
         "so do temp-dir fixture repos and the delegation step-0 heal.",
     ]
