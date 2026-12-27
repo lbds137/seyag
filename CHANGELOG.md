@@ -2,6 +2,17 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.12.19 - 2026-12-27
+
+### Features
+- **hooks:** `env-print-guard` now stops `cat`, `tac`, `head`, `tail`, `less`, `more`, `nl` and `grep` from printing an env file (`.env`, `.env.*`, `*.env`), and stops the Read tool on those names. Because Edit needs a Read first, the Edit tool can no longer edit an env file; shell edits still work. Example files and reads that print no values pass (#987)
+
+### Bug Fixes
+- **hooks:** `run.sh` no longer lets the guards go quiet: a broken temp dir falls back to another folder, a fail-closed check that crashes now blocks the call (`discard-guard` and `force-push-guard` join that set), and a project copy of a hook replaces the plugin's only when the project's settings wire it (#987)
+- **hooks:** `SYG_ALLOW_RM=1` and `SYG_ALLOW_CACHE_RM=1` now approve only the command they stand in front of, not every delete on the line (#987)
+- **hooks:** `force-push-guard` now asks about a force push from a repo in a temp dir when its remote is somewhere else (#987)
+- **hooks:** `discard-guard` now asks about `git checkout` and `git restore` run under `xargs` or `parallel` (#987)
+
 ## 0.12.18 - 2026-12-27
 
 ### Bug Fixes
