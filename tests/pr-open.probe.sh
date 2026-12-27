@@ -701,6 +701,84 @@ run_open "Parity title" "$T/p31.md" "$F"
   && ok "case38: format error prints the format hint only" \
   || bad "case38: rc=$rc gh=$(wc -l < "$GH_LOG") out=$out"
 
+# Card fixture (TASK-600): a backlog.md store on main (origin/main pinned to it) with one claimed
+# card, and a feat branch that leaves the card alone.
+C="$T/cards"
+mkdir -p "$C/backlog/tasks"
+git -C "$C" init -q -b main
+git -C "$C" config user.email t@t
+git -C "$C" config user.name t
+git -C "$C" remote add origin https://github.com/fixowner/cardrepo.git
+printf 'project_name: "example-app"\n' > "$C/backlog/config.yml"
+printf -- '---\nid: TASK-1\nstatus: In Progress\nassignee: [lane-a]\n---\n\n## Description\n' \
+  > "$C/backlog/tasks/task-1 - example.md"
+git -C "$C" add -A
+git -C "$C" commit -qm "main: store"
+git -C "$C" update-ref refs/remotes/origin/main HEAD
+git -C "$C" checkout -q -b feat
+echo work > "$C/work.txt"
+git -C "$C" add -A
+git -C "$C" commit -qm "feat: work"
+printf 'Clean body.\n' > "$T/p39.md"
+
+# Case 39 — card-fate refuses the claimed, untouched card: its line passes through, pr-open
+# names the block, gh is never called.
+run_open "TASK-1: do the work" "$T/p39.md" "$C"
+[ "$rc" -eq 1 ] \
+  && [[ "$out" == *"card-fate: TASK-1 (backlog/tasks/task-1 - example.md): not changed by this PR"* ]] \
+  && [[ "$out" == *"pr-open: BLOCK: card-fate refused"* ]] \
+  && ok "case39: card refusal named and blocked" || bad "case39: rc=$rc out=$out"
+[ ! -s "$GH_LOG" ] && ok "case39: gh never called" || bad "case39: gh called"
+
+# Case 40 — the card check cannot run (no base ref, no ref for --head): one note, PR created.
+OPEN_ARGS=(--base nosuch)
+run_open "TASK-1: do the work" "$T/p39.md" "$C"
+OPEN_ARGS=()
+[ "$rc" -eq 0 ] && [ "$(wc -l < "$GH_LOG")" -eq 1 ] \
+  && [[ "$out" == *"pr-open: card check skipped: base ref origin/nosuch not found"* ]] \
+  && ok "case40a: no base ref skips the card check; PR created" \
+  || bad "case40a: rc=$rc gh=$(wc -l < "$GH_LOG") out=$out"
+OPEN_ARGS=(--head ghost)
+run_open "TASK-1: do the work" "$T/p39.md" "$C"
+OPEN_ARGS=()
+[ "$rc" -eq 0 ] && [ "$(wc -l < "$GH_LOG")" -eq 1 ] \
+  && [[ "$out" == *"pr-open: card check skipped: no local or origin ref for ghost"* ]] \
+  && ok "case40b: no head ref skips the card check; PR created" \
+  || bad "case40b: rc=$rc gh=$(wc -l < "$GH_LOG") out=$out"
+if [ -e "$NOPY/bash" ]; then
+  OPEN_ENV=(PATH="$T/bin:$NOPY")
+  run_open "TASK-1: do the work" "$T/p39.md" "$C"
+  OPEN_ENV=()
+  [ "$rc" -eq 0 ] && [ -s "$GH_LOG" ] \
+    && [[ "$out" == *"pr-open: card check skipped: python3 missing"* ]] \
+    && ok "case40c: no python3 skips the card check; PR created" \
+    || bad "case40c: rc=$rc out=$out"
+else
+  bad "case40c: no python3-free PATH available (case20 built none)"
+fi
+# A card-fate that cannot run (here: absent beside the copied wrapper) never blocks.
+mkdir -p "$T/nocf/bin"
+cp "$BIN" "$T/nocf/bin/pr-open"
+ln -s "$(cd "$SCRIPT_DIR/.." && pwd)/plugins/seyag/hooks" "$T/nocf/hooks"
+ln -s "$(cd "$SCRIPT_DIR/.." && pwd)/plugins/seyag/lib" "$T/nocf/lib"
+OPEN_BIN="$T/nocf/bin/pr-open"
+run_open "TASK-1: do the work" "$T/p39.md" "$C"
+OPEN_BIN=""
+[ "$rc" -eq 0 ] && [ -s "$GH_LOG" ] \
+  && [[ "$out" == *"pr-open: card check skipped: card-fate could not run (rc 127)"* ]] \
+  && ok "case40d: a card-fate that cannot run skips; PR created" \
+  || bad "case40d: rc=$rc out=$out"
+
+# Case 41 — the card left Done passes: PR created, nothing about cards printed.
+printf -- '---\nid: TASK-1\nstatus: Done\nassignee: []\n---\n\n## Description\n' \
+  > "$C/backlog/tasks/task-1 - example.md"
+git -C "$C" commit -qam "feat: close the card"
+run_open "TASK-1: do the work" "$T/p39.md" "$C"
+[ "$rc" -eq 0 ] && [ "$(wc -l < "$GH_LOG")" -eq 1 ] && [[ "$out" != *"card"*"skipped"* ]] \
+  && [[ "$out" != *"card-fate"* ]] \
+  && ok "case41: a Done card passes silently; PR created" \
+  || bad "case41: rc=$rc gh=$(wc -l < "$GH_LOG") out=$out"
+
 echo "---"
 if [ "$fail" -eq 0 ]; then
   echo "all ok"

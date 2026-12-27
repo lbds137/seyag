@@ -3,9 +3,10 @@ id: TASK-592
 title: >-
   tracking rule: own work goes in the backlog, GitHub issues are for outside
   reporters
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-25T05:21:00Z'
+updated_date: '2026-12-27T08:02:00Z'
 labels:
   - docs
 dependencies: []
@@ -24,3 +25,9 @@ Work (rides the next PR touching each file - not standalone):
 
 Filed alongside the guard-dedup card so the rule is not lost when issue #69 is closed.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Shipped with TASK-600: the backlog-md skill's "Issues are for outside reporters" bullet and the README's Issues section.
+<!-- SECTION:FINAL_SUMMARY:END -->

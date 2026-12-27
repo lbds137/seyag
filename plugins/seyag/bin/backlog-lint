@@ -298,6 +298,36 @@ def parse_task_lines(lines, default_status):
     }
 
 
+def parse_assignees(lines):
+    """The frontmatter assignee: names, inline (`[a, b]`, `a`) or block (`- a` lines);
+    [] when unset. Read by card-fate."""
+    if not lines or lines[0].strip() != "---":
+        return []
+    for idx, line in enumerate(lines[1:], start=1):
+        if line.strip() == "---":
+            break
+        m = re.match(r"^assignee:\s*(.*?)\s*$", line)
+        if not m:
+            continue
+        rest = _strip_comment(m.group(1))
+        if rest.startswith("["):
+            items = rest.strip("[]").split(",")
+        elif rest:
+            items = [rest]
+        else:
+            items = []
+            for follow in lines[idx + 1:]:
+                if not _strip_comment(follow):
+                    continue
+                item = re.match(r"^\s*-\s+(.*)$", follow)
+                if not item:
+                    break
+                items.append(_strip_comment(item.group(1)))
+        names = [_unquote(i).strip() for i in items]
+        return [n for n in names if n and n not in ("~", "null")]
+    return []
+
+
 def follow_merged(ident, merged_into, known):
     """Walk merged_into: links from `ident` to the card that now carries the work.
 

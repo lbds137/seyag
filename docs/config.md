@@ -266,6 +266,7 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 | Name | Default | What it does | Found in | Config |
 | --- | --- | --- | --- | --- |
 | `PR_CI_WAIT_MAX_S` | `1500` | Maximum total wait time in seconds before pr-ci-wait gives up with CI_GATE_TIMEOUT. | `bin/pr-ci-wait` | user + project |
+| `SYG_CARD_FATE` | unset | Set to off to stop card-fate (run by pr-open) refusing a PR that claims a backlog card and leaves it neither Done nor visibly still open. | `bin/card-fate`, `bin/pr-open` | user + project |
 | `SYG_CI_ANCHOR` | unset | Workflow name whose completion (with nothing pending) settles pr-ci-wait; unset uses the quiet-window rule. | `bin/pr-ci-wait` | user + project |
 | `SYG_CI_AUTOMERGE_JOB` | unset | Automerge job name in the review workflow run checked by pr-ci-wait: if skipped on a green, open, non-draft PR authored by the authenticated gh user, reports CI_GATE_AUTOMERGE_SKIPPED; unset or empty disables the check. | `bin/pr-ci-wait` | user + project |
 | `SYG_CI_REVIEW` | auto-detected: the workflow named Claude Code Review if one exists, otherwise no review check | Review workflow name that must complete before pr-ci-wait releases; set empty to disable. | `bin/pr-ci-wait` | user + project |
