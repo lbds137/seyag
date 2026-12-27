@@ -2862,9 +2862,8 @@ def _comment_ranges(text, bodies=()):
 
 def strip_comments(text, bodies=()):
     """`text` with its word-start `#` comments removed; newlines and every
-    other byte stay. Pass heredoc-free text (`strip_heredoc_bodies` first), or
-    the body ranges as `bodies` (a tuple) to keep them: either way a `#` inside
-    a consumed heredoc body is not read as a comment."""
+    other byte stay. Pass heredoc-free text (`strip_heredoc_bodies` first) or
+    the body ranges as `bodies` (a tuple), so a body `#` starts no comment."""
     out = []
     last = 0
     for start, end in _comment_ranges(text, bodies).items():
