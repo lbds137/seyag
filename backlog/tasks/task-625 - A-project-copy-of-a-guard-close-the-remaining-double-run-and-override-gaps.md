@@ -1,0 +1,17 @@
+---
+id: TASK-625
+title: 'A project copy of a guard: close the remaining double-run and override gaps'
+status: To Do
+assignee: []
+created_date: '2026-12-27T19:36:00Z'
+labels: []
+dependencies: []
+priority: low
+ordinal: 625000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+From the review of the 0.12.19 guard batch (read of the change, not reproduced). run.sh now stands down only for a project copy that the settings wire. (1) A project copy run from a git commit hook is not seen as wired, so the plugin copy runs too and the advice is doubled. (2) bin/pr-ci-wait still treats any project copy as an override, wired or not; five comments near it describe the old rule.
+<!-- SECTION:DESCRIPTION:END -->
