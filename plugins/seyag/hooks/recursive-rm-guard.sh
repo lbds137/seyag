@@ -82,8 +82,12 @@
 # --force (also behind git's global options or a runner prefix) passes with one line of
 # additionalContext pointing at safe-worktree-clean. Whoever insists simply proceeds.
 #
-# Bypass: put SYG_ALLOW_RM=1 in the command, ONLY for a deletion the owner
-# approved in this conversation.
+# Bypass: put SYG_ALLOW_RM=1 in front of the deleting command, ONLY for a deletion
+# the owner approved in this conversation. The token approves that command alone
+# (lib/approval_token.py): the pipeline it prefixes a stage of (`SYG_ALLOW_RM=1 rm -r x`,
+# `env SYG_ALLOW_RM=1 rm -r x`, `SYG_ALLOW_RM=1 find ... | xargs rm`) or the wrapper it
+# prefixes (`SYG_ALLOW_RM=1 bash -c '...'`). Another delete in the same command still
+# blocks, and the token in a comment, a quoted string or an `export` approves nothing.
 # Fail-open: no python3/jq, unparsable input or command, lib import failure → exit 0.
 
 set -uo pipefail
@@ -93,7 +97,6 @@ command -v python3 >/dev/null 2>&1 || exit 0
 INPUT=$(cat)
 CMD=$(jq -r '.tool_input.command // empty' <<<"$INPUT" 2>/dev/null) || exit 0
 [ -n "$CMD" ] || exit 0
-case "$CMD" in *SYG_ALLOW_RM=1*) exit 0 ;; esac
 # Cheap prefilter, deliberately loose so the word splitter decides: an r followed anywhere later
 # by an m (rm, r\m, r''m), a -delete, or an ANSI-C / locale string that could spell either.
 case "$CMD" in

@@ -568,6 +568,39 @@ SROOT="/nonexistent-scratch-root"
 run 2 "rm -rf $TMP/sroot/$SID/x" "" $SID                              # root knob points elsewhere
 # Bypass: the owner approved this deletion.
 run 0 'SYG_ALLOW_RM=1 rm -rf build'
+# The token approves only the command it stands in front of (lib/approval_token.py).
+run 2 'SYG_ALLOW_RM=1 rm -rf build && rm -rf dist'                    # a second delete nobody approved
+run 2 'rm -rf dist; SYG_ALLOW_RM=1 rm -rf build'
+run 2 'rm -rf build # SYG_ALLOW_RM=1'                                 # in a comment
+run 2 'echo "SYG_ALLOW_RM=1" && rm -rf build'                         # in a quoted string
+run 2 'echo SYG_ALLOW_RM=1; rm -rf build'                             # another command's argument
+run 2 "git commit -m 'SYG_ALLOW_RM=1 rm -rf build' && rm -rf build"   # in a commit message
+run 2 'export SYG_ALLOW_RM=1; rm -rf build'                           # exported, not in front of the delete
+run 2 'SYG_ALLOW_RM=1; rm -rf build'                                  # a bare assignment is its own command
+run 2 'rm -rf build SYG_ALLOW_RM=1'                                   # after the program word: an argument
+run 2 'XSYG_ALLOW_RM=1 rm -rf build'                                  # another variable's name
+run 2 'SYG_ALLOW_RM=1 ls && find . -name "*.log" -delete'
+run 2 'SYG_ALLOW_CACHE_RM=1 rm -rf node_modules && rm -rf build'      # the cache token is not this one
+msg=$(jq -nc --arg c 'SYG_ALLOW_RM=1 rm -rf build && rm -rf dist' '{tool_input: {command: $c}}' | CLAUDE_JOB_DIR="" bash "$HOOK" 2>&1 >/dev/null)
+case "$msg" in
+  *'- rm -rf build'*) echo "FAIL the block lists the approved delete: $msg"; fail=1 ;;
+  *'- rm -rf dist'*) echo "ok   the block lists only the delete nobody approved" ;;
+  *) echo "FAIL the block does not list the unapproved delete: $msg"; fail=1 ;;
+esac
+# Ordinary approved forms still pass.
+run 0 'SYG_ALLOW_RM=1 rm -rf build && SYG_ALLOW_RM=1 rm -rf dist'     # each delete carries its own
+run 0 'cd sub && SYG_ALLOW_RM=1 rm -rf build'
+run 0 'env SYG_ALLOW_RM=1 rm -rf build'
+run 0 'SYG_ALLOW_RM=1 sudo rm -rf /opt/thing'
+run 0 'FOO=1 SYG_ALLOW_RM=1 rm -rf build'
+run 0 'SYG_ALLOW_RM=1 find . -name "*.log" -delete'
+run 0 'SYG_ALLOW_RM=1 find . -name "*.orig" | xargs rm -f'            # in front of the pipeline that deletes
+run 0 'find . -name "*.orig" -print0 | SYG_ALLOW_RM=1 xargs -0 rm -f'
+run 0 "SYG_ALLOW_RM=1 bash -c 'cd out && rm -rf build'"               # in front of the wrapper that deletes
+run 0 'if [ -d build ]; then SYG_ALLOW_RM=1 rm -rf build; fi'
+run 0 '(SYG_ALLOW_RM=1 rm -rf build)'
+run 0 'SYG_ALLOW_RM=1 rm -rf build; echo "SYG_ALLOW_RM=1 was used"'
+run 0 'SYG_ALLOW_RM=1 rm -rf node_modules'                            # cache-rm-redirect judges this one
 
 # The no-job-dir line: printed only when the hook has no usable job dir, so a block never
 # implies an exemption that could not apply.

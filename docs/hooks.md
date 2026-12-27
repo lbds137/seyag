@@ -26,8 +26,8 @@ In the last column, a `SYG_ALLOW_...=1` or `..._CHECKED=` token lets one command
 | `context-block-gate` | Blocks most tool calls past a hard context threshold until a handoff is written. | The soft reminder does not carry itself out. | Off until `SYG_CONTEXT_BLOCK` and a handoff list are set; `SYG_DISABLE=context-block` |
 | `self-matching-pattern-guard` | Blocks `pgrep -f` and `pkill -f` when the pattern is not in bracket form. | The pattern matches the shell that runs it, so a wait loop never ends or the session is killed. | `SYG_DISABLE=self-matching-pattern-guard` |
 | `grep-escaped-dollar-guard` | Blocks a grep whose double-quoted pattern holds a backslash-dollar. | The shell removes the backslash, so the empty result reads as a real absence. | `SYG_ALLOW_GREP_DOLLAR=1` |
-| `cache-rm-redirect` | Blocks a hand-written recursive delete of a regenerable cache and names `safe-clean`. | `safe-clean` checks the repo, symlinks and tracked files, and a hand-written delete checks none of them. | `SYG_ALLOW_CACHE_RM=1` |
-| `recursive-rm-guard` | Blocks recursive and mass deletes without the owner's approval. | The same rule written as prose did not hold. | `SYG_ALLOW_RM=1` |
+| `cache-rm-redirect` | Blocks a hand-written recursive delete of a regenerable cache and names `safe-clean`. | `safe-clean` checks the repo, symlinks and tracked files, and a hand-written delete checks none of them. | `SYG_ALLOW_CACHE_RM=1` in front of the approved delete |
+| `recursive-rm-guard` | Blocks recursive and mass deletes without the owner's approval. | The same rule written as prose did not hold. | `SYG_ALLOW_RM=1` in front of the approved delete |
 | `broad-walk-guard` | Blocks searches that start at `/`, `/home`, the home folder or a configured network mount. | Walking a mounted share can wedge it. | `SYG_ALLOW_BROAD_WALK=1` |
 | `python-heredoc-edit-guard` | Blocks an inline script that edits a file it also reads. | Such a script costs its whole body in tokens and bypasses edit tracking. | `SYG_ALLOW_HEREDOC_EDIT=1` |
 | `lossy-pipe-guard` | Blocks piping commits, pushes, `gh` reads, test suites and long jobs into filters that drop output. | A filter can hide a rejected commit or a failing check. | `SYG_LOSSY_PIPE_SUITES=0` and `SYG_LOSSY_PIPE_JOBS=0` turn off those families; `SYG_DISABLE=lossy-pipe-guard` |
@@ -141,9 +141,9 @@ To get one command past a blocking guard on purpose, put an env prefix on that c
 | Token | Guard |
 |---|---|
 | `SYG_ALLOW_HEREDOC_EDIT=1` | python-heredoc-edit-guard |
-| `SYG_ALLOW_CACHE_RM=1` | cache-rm-redirect (an rm the owner approved) |
+| `SYG_ALLOW_CACHE_RM=1` | cache-rm-redirect (an rm the owner approved; in front of that rm, and it covers that command alone) |
 | `SYG_ALLOW_NO_PRIORITY=1` | backlog-priority-guard (a priority-less task the owner approved) |
-| `SYG_ALLOW_RM=1` | recursive-rm-guard (only a deletion the owner approved in this conversation) |
+| `SYG_ALLOW_RM=1` | recursive-rm-guard (only a deletion the owner approved in this conversation; in front of that delete, and it covers that command alone) |
 | `SYG_ALLOW_GREP_DOLLAR=1` | grep-escaped-dollar-guard |
 | `SYG_ALLOW_BROAD_WALK=1` | broad-walk-guard (a walk meant to be broad) |
 | `SYG_ALLOW_TEMPORAL=1` | temporal-marker-guard (a marker that must stay, e.g. a quoted spec date; put it in the `git commit` command's own prefix) |
@@ -187,7 +187,7 @@ PreToolUse on `Bash`: blocks unescaped backticks and `$(...)` inside double-quot
 
 ### cache-rm-redirect
 
-Points a hand-rolled recursive delete of a regenerable cache at `safe-clean`.
+Points a hand-rolled recursive delete of a regenerable cache at `safe-clean`; bypass `SYG_ALLOW_CACHE_RM=1` in front of the deleting command, which approves that command alone (another cache delete in the same command line still blocks).
 
 ### broad-walk-guard
 
@@ -195,7 +195,7 @@ Blocks find/du/grep -r/rg/fd walks of `/`, `/home`, `~`, and of the network moun
 
 ### recursive-rm-guard
 
-Blocks recursive `rm` (`-r`, `-R`, any `--r…` prefix of `--recursive`), `find -delete`, `find -exec rm` and `xargs`/`parallel rm` with any flags, without the owner's approval; a single `rm file` stays allowed; it defers to `cache-rm-redirect` when every delete is a cache delete and exempting deletes strictly inside the job scratch dir `$CLAUDE_JOB_DIR/tmp` and the session scratch dir `scratch-dir` makes (`SYG_SCRATCH_ROOT`; globs only in the last path component, no symlink-following or operand-bearing `find`); a blocked delete whose target is under `.claude/worktrees/` also names `safe-worktree-clean`, and a hand-typed `git worktree remove --force` gets a non-blocking nudge toward it; bypass `SYG_ALLOW_RM=1`, only for a deletion the owner approved.
+Blocks recursive `rm` (`-r`, `-R`, any `--r…` prefix of `--recursive`), `find -delete`, `find -exec rm` and `xargs`/`parallel rm` with any flags, without the owner's approval; a single `rm file` stays allowed; it defers to `cache-rm-redirect` when every delete is a cache delete and exempting deletes strictly inside the job scratch dir `$CLAUDE_JOB_DIR/tmp` and the session scratch dir `scratch-dir` makes (`SYG_SCRATCH_ROOT`; globs only in the last path component, no symlink-following or operand-bearing `find`); a blocked delete whose target is under `.claude/worktrees/` also names `safe-worktree-clean`, and a hand-typed `git worktree remove --force` gets a non-blocking nudge toward it; bypass `SYG_ALLOW_RM=1` in front of the deleting command, only for a deletion the owner approved: the token approves the pipeline it prefixes a stage of (`SYG_ALLOW_RM=1 rm -r x`, `SYG_ALLOW_RM=1 find ... | xargs rm`) or the wrapper it prefixes (`SYG_ALLOW_RM=1 bash -c '...'`), so another delete in the same command line still blocks, and the token in a comment, a quoted string or an `export` approves nothing.
 
 ### lossy-pipe-guard
 
