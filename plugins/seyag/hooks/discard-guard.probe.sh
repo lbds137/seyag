@@ -382,6 +382,38 @@ deny "unresolvable cd is judged in the payload cwd repo" "$WT_DIRTY" "cd \$NOPE_
 ask  "cd \$(git rev-parse --show-toplevel) && clean -fdx" "$REPO" "cd \"\$(git rev-parse --show-toplevel)\" && git clean -fdx"
 ask  "git -C \$(toplevel) reset --hard" "$REPO" "git -C \"\$(git rev-parse --show-toplevel)\" reset --hard"
 
+# --- xargs / parallel: more words reach git than the text shows (stdin, an
+# arg file, `:::` inputs), and they can be paths, so a checkout or a
+# worktree-touching restore under one asks whatever the written words say.
+ask  "xargs git checkout -- (paths from stdin)" "$REPO" "git diff --name-only | xargs git checkout --"
+ask  "xargs -0 git checkout HEAD -- (paths from stdin)" "$REPO" "git ls-files -m -z | xargs -0 git checkout HEAD --"
+ask  "xargs git checkout (no --, paths from stdin)" "$REPO" "git ls-files -m | xargs git checkout"
+ask  "xargs -n1 git checkout main (stdin may add paths)" "$REPO" "git ls-files -m | xargs -n1 git checkout main"
+ask  "xargs git checkout -- f (a clean named path, more from stdin)" "$REPO" "git ls-files -m | xargs git checkout -- f"
+ask  "xargs -a list git checkout -- (paths from a file)" "$REPO" "xargs -a list git checkout --"
+ask  "parallel git checkout -- (paths from stdin)" "$REPO" "git ls-files -m | parallel git checkout --"
+ask  "parallel git checkout -- :::: list (paths from a file)" "$REPO" "parallel git checkout -- :::: list"
+ask  "xargs git restore -- f (a clean named path, more from stdin)" "$REPO" "git ls-files -m | xargs git restore -- f"
+ask  "xargs git restore --source=HEAD~1 -- f (clean, more from stdin)" "$REPO" "git ls-files -m | xargs git restore --source=HEAD~1 -- f"
+ask  "xargs git restore (paths from stdin)" "$REPO" "git ls-files -m | xargs git restore"
+ask  "xargs git clean -fd"          "$REPO" "git ls-files -o | xargs git clean -fd"
+ask  "env + xargs git checkout --"  "$REPO" "git ls-files -m | env LC_ALL=C xargs git checkout --"
+deny "xargs git checkout -- a dirty named path still denies" "$WT_DIRTY" "git ls-files -m | xargs git checkout -- f"
+# ordinary xargs/parallel use that must still pass
+pass "xargs git restore --staged (unstage only) passes" "$REPO" "git diff --cached --name-only | xargs git restore --staged"
+pass "xargs git clean -n passes"    "$REPO" "git ls-files -o | xargs git clean -n"
+pass "xargs git reset -- (unstage) passes" "$REPO" "git diff --cached --name-only | xargs git reset --"
+pass "xargs git add passes (word checkout elsewhere)" "$REPO" "git ls-files -m | xargs git add; git checkout main"
+pass "xargs git branch -d passes"   "$REPO" "git branch --merged | grep -v checkout | xargs git branch -d"
+pass "xargs grep checkout passes"   "$REPO" "git ls-files | xargs grep -l checkout"
+pass "xargs git diff -- passes (word restore elsewhere)" "$REPO" "git ls-files -m | xargs git diff -- ; echo restore"
+pass "xargs git switch passes"      "$REPO" "echo main | xargs git switch"
+pass "xargs git checkout -- in a non-repo passes" "$NOGIT" "ls | xargs git checkout --"
+pass "checkout main -- without a runner still passes" "$REPO" "git ls-files -m | cat; git checkout main --"
+HOOK_ENV=(-u SYG_DISCARD_TEMP_ROOTS_OVERRIDE)
+pass "temp-root repo, seam unset: xargs git checkout -- passes" "$REPO" "git ls-files -m | xargs git checkout --"
+HOOK_ENV=(SYG_DISCARD_TEMP_ROOTS_OVERRIDE=)
+
 # --- the ask JSON: reason text pieces ---
 count=$((count + 1))
 run_hook "$REPO" "git reset --hard HEAD~1"

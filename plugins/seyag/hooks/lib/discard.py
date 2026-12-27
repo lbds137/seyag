@@ -7,7 +7,9 @@ uncommitted work or move a branch (`reset --hard|--merge`, a worktree-touching
 positionals, `--pathspec-from-file`, `--ours/--theirs`, a single existing non-commit
 path, `-f` or `-p`,
 `switch --discard-changes|-f`). A hit in a repo that is not excused is the
-result: one reason line on stdout, the first hit only.
+result: one reason line on stdout, the first hit only. Under `xargs` or
+`parallel` the words git gets are not all in the text: every `checkout` there
+is the path form and a clean written path does not excuse it.
 
 Excused (nothing printed):
   - the effective dir's git common dir lies under a temp root (the common dir
@@ -850,17 +852,23 @@ def _single_is_path(eff_dir, word):
     return _git_out(eff_dir, "rev-parse", "--verify", "--quiet", word + "^{commit}") is None
 
 
-def judge_git(unwrapped, state, payload_cwd, session_id, raw=""):
+def judge_git(unwrapped, state, payload_cwd, session_id, raw="", fanout=False):
     """The (verdict, reason) pair for a hit — verdict "ask" or "deny" — else
     None. `raw` is the full command text the
     walk reached this git occurrence in (the step-0 WT-literal verdict scans
-    it; the judged words alone cannot carry the block's `WT=` assignment)."""
+    it; the judged words alone cannot carry the block's `WT=` assignment).
+    `fanout`: git runs under xargs or parallel, which append words the text
+    does not show (stdin, an arg file, `:::` inputs). Those words can be
+    paths, so every `checkout` is then the path form, and no checkout or
+    restore passes as clean on its written path words alone."""
     args = strip_redirections(unwrapped[1:])
     base = payload_cwd if state.unknown else state.cwd
     eff_dir, subcmd, rest = commit_diff.parse_git(args, base)
     if subcmd is None:
         return None
     form = destructive(subcmd, rest)
+    if fanout and subcmd == "checkout":
+        form = "checkout"
     if form is None:
         return None
     eff_dir = expand_home(expand_vars(eff_dir, state))
@@ -879,6 +887,8 @@ def judge_git(unwrapped, state, payload_cwd, session_id, raw=""):
     if wt_v == "allow":
         return None
     pv, porcelain = _paths_porcelain(eff_dir, rest, form)
+    if pv == "clean" and fanout:
+        pv = "opaque"
     if pv == "clean":
         return None
     words = " ".join(["git"] + args)
@@ -912,7 +922,7 @@ def _main():
     session_id = os.environ.get("DG_SESSION", "")
 
     def run_command(argv, state, ctx):
-        unwrapped, _ = unwrap_runners(argv)
+        unwrapped, runner = unwrap_runners(argv)
         if not unwrapped:
             return
         if apply_dir_builtin(argv, state):
@@ -929,7 +939,7 @@ def _main():
                 return
         else:
             ctx.judged.add(wkey)
-        hit = judge_git(unwrapped, state, payload_cwd, session_id, cmd)
+        hit = judge_git(unwrapped, state, payload_cwd, session_id, cmd, runner["fanout"])
         if hit is not None:
             verdict, reason = hit
             print(verdict + "\t" + reason)
