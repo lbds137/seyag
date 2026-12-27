@@ -2873,6 +2873,32 @@ def strip_comments(text):
     return "".join(out)
 
 
+def _neutralize_unbalanced_bodies(text, depth=0):
+    """`text`, same length, with every `'` and `"` replaced by `_` in each
+    consumed heredoc body from the line that opens a quote it never closes
+    (nested heredocs first, to `MAX_WRAPPER_DEPTH`). For tokenizing raw text
+    with the bodies kept, so a data quote cannot pair with one outside its
+    body. The lines before stay as written: bash runs them."""
+    from open_quote import before_open_quote  # it imports this module
+
+    if depth >= MAX_WRAPPER_DEPTH:
+        return text
+    pieces = []
+    last = 0
+    for start, end in _strip_heredoc(text)[1]:
+        cut = text.rfind("\n", start, end)  # the terminator line stays as is
+        if cut < 0:
+            continue
+        body = _neutralize_unbalanced_bodies(text[start:cut], depth + 1)
+        kept = len(before_open_quote(body))
+        body = body[:kept] + body[kept:].replace("'", "_").replace('"', "_")
+        pieces.append(text[last:start])
+        pieces.append(body)
+        last = cut
+    pieces.append(text[last:])
+    return "".join(pieces)
+
+
 def _last_command_boundary(text, lo, boundary, dq_regions):
     """The last `\\n;&|` before `boundary` that sits OUTSIDE the double-quoted
     `dq_regions` (in text order), or -1 when there is none in `[lo, boundary)`.
@@ -3191,7 +3217,9 @@ def simple_commands(text):
       reading its script from stdin (`cat <<'EOF' | bash`, `bash <<'EOF'`,
       `sh -s <<EOF`): then bash runs the body, so the bodies are split too.
       That covers every heredoc in the text, not only the one fed to the
-      shell — an over-arm, the recoverable direction;
+      shell — an over-arm, the recoverable direction. In that split a body
+      that leaves a quote open has the quotes from that line on read as `_`, so it
+      cannot swallow the commands around it;
     - the string argument of a wrapper (`bash -c`, `sh -c`, `zsh -c`, `eval`,
       a `trap` action, `watch`'s joined arguments, also behind a runner such as `sudo`/`timeout`; a
       here-string or an `echo … |` fed to a shell; `wrapped_command_strings`) is split as
@@ -3272,7 +3300,11 @@ def _command_pipelines_context(text, depth, body_spans=True):
     if body_free != text and any(
         _reads_script_from_stdin(c) for pipeline in pipelines for c, _ in pipeline
     ):
-        pipelines = _pipelines_context(_tokens(text, with_context=True))
+        # Only this tokenize reads the neutralized copy; the span readers
+        # below still get `text`.
+        pipelines = _pipelines_context(
+            _tokens(_neutralize_unbalanced_bodies(text), with_context=True)
+        )
         heredoc_regions = []
         offsets = substitution_span_offsets(text, [])
     # A span whose output is EXECUTED (eval, command position, a shell -c

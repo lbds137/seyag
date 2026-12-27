@@ -24,6 +24,8 @@ sys.path.insert(0, LIB_DIR)
 from shell_quotes import (  # noqa: E402
     HEREDOC_OPENER,
     MASK_FILL,
+    MAX_WRAPPER_DEPTH,
+    _command_pipelines,
     executed_segments,
     heredoc_openers,
     inline_command_count,
@@ -1036,6 +1038,34 @@ check_equal(
     command_pipelines('a | b |& c && d || e; f'),
     [[['a'], ['b'], ['c']], [['d']], [['e']], [['f']]],
 )
+
+# With a stdin shell present the raw text is tokenized: a quote inside one
+# heredoc body must not pair with a quote outside it (TASK-152).
+_MERGE = "gh pr merge 2002 -t 'title'"
+_MERGE_ARGV = ['gh', 'pr', 'merge', '2002', '-t', 'title']
+_DOC = "cat <<'DOC' >/dev/null\nit's data\nDOC\n"
+_NESTED = "bash <<'EOF'\n" + _DOC + _MERGE + "\nEOF\n"
+for _label, _inp, _want in (
+    ('a data apostrophe nested in a shell body does not swallow the next command',
+     _NESTED, _MERGE_ARGV),
+    ('a data apostrophe before a shell body does not swallow its commands',
+     _DOC + "bash <<'EOF'\n" + _MERGE + "\necho 'x'\nEOF\n", _MERGE_ARGV),
+    ('a data apostrophe does not swallow a following rm',
+     "bash <<'EOF'\n" + _DOC + "rm -rf /x/y 'z'\nEOF\n", ['rm', '-rf', '/x/y', 'z']),
+    ('an apostrophe in a comment leaves a healthy body quoted',
+     "bash <<'EOF'\n# it's ready\necho 'a; b'\nEOF\n", ['echo', 'a; b']),
+    ('a stray quote leaves the lines before it quoted as written',
+     "bash <<'EOF'\nbash -c 'rm -rf x'\necho it's\nEOF\n", ['rm', '-rf', 'x']),
+    ('a heredoc piped into bash stays seen',
+     "cat <<'EOF' | bash\n" + _MERGE + "\nEOF\n", _MERGE_ARGV),
+    ('a heredoc written to a file that bash reads stays seen',
+     "cat <<'EOF' >f.sh\n" + _MERGE + "\nEOF\nbash <f.sh\nbash <<'X'\ntrue\nX\n", _MERGE_ARGV),
+):
+    _flat = [a for p in command_pipelines(_inp) for a in p]
+    report('command_pipelines: ' + _label, _want in _flat, _flat, _want)
+_flat = [a for p in _command_pipelines(_NESTED, MAX_WRAPPER_DEPTH) for a in p]
+report('_command_pipelines at the depth bound: a data apostrophe does not swallow the next command',
+       _MERGE_ARGV in _flat, _flat, _MERGE_ARGV)
 
 # unwrap_runners — [label, argv, expected argv, expected info subset]
 UNWRAP_CASES = [
