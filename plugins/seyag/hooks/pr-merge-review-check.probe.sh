@@ -1144,6 +1144,7 @@ assert_no_fetch "an apostrophe in an unquoted-delimiter heredoc body does not ar
 new_case; SHIM_NUMBER_EXIT=0; SHIM_PR_NUMBER=4242
 invoke "$(printf '# it%ss ready\ngh pr merge --rebase' "'")"
 assert_pr "a numberless merge under a comment apostrophe arms the gate" 4242
+SHIM_NUMBER_EXIT=1; SHIM_PR_NUMBER=''
 
 new_case; invoke "$(printf '# it%ss ready\ngh pr merge feature-x' "'")"
 assert_view_has "a selector merge under a comment apostrophe resolves the selector" 'feature-x'
@@ -1151,6 +1152,7 @@ assert_view_has "a selector merge under a comment apostrophe resolves the select
 new_case; SHIM_NUMBER_EXIT=0; SHIM_PR_NUMBER=4242
 invoke "$(printf 'gh pr merge --rebase\necho %soops' "'")"
 assert_pr "a numberless merge before a really open quote arms the gate" 4242
+SHIM_NUMBER_EXIT=1; SHIM_PR_NUMBER=''
 
 new_case; invoke "$(printf 'gh pr merge feature-x\necho %soops' "'")"
 assert_view_has "a selector merge before a really open quote resolves the selector" 'feature-x'

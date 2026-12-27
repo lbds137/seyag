@@ -69,7 +69,6 @@ try:
         QUOTED_SPAN,
         _backtick_unescape,
         _command_pipelines,
-        _comment_ranges,
         _lexer_regions,
         _pipelines_context,
         _reads_script_from_stdin,
@@ -1247,16 +1246,10 @@ def heredoc_bodies_inert(text):
 
 def open_quote_left(text):
     """True when a quote in `text` never closes, comments aside: an apostrophe
-    in `# it's` opens nothing. Comments are located with the heredoc bodies
+    in `# it's` opens nothing. Comments are located with any heredoc bodies
     blanked and only those are removed, so a quote in a body still counts."""
     bodies = tuple(_strip_heredoc(text)[1])
-    kept = []
-    last = 0
-    for start, end in _comment_ranges(text, bodies).items():
-        kept.append(text[last:start])
-        last = end
-    kept.append(text[last:])
-    return strip_quoted("".join(kept)) is None
+    return strip_quoted(strip_comments(text, bodies)) is None
 
 
 def extract(text):

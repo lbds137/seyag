@@ -7,6 +7,9 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ### Bug Fixes
 - **hooks:** `pr-merge-review-check` now arms on a merge with no PR number, or one that names a branch, when a comment holds an apostrophe or a quote is left open elsewhere in the command; an apostrophe in a comment also no longer makes it read a number out of heredoc prose (TASK-154) (#986)
 
+### Improvements
+- **docs:** the README is short and public-facing, with the detail moved into `docs/` and a probe that checks the coverage (TASK-616, TASK-39) (#985)
+
 ## 0.12.17 - 2026-12-27
 
 ### Improvements

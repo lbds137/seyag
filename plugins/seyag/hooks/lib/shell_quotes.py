@@ -2860,13 +2860,14 @@ def _comment_ranges(text, bodies=()):
     return types.MappingProxyType(dict(state.comments))
 
 
-def strip_comments(text):
+def strip_comments(text, bodies=()):
     """`text` with its word-start `#` comments removed; newlines and every
-    other byte stay. Pass heredoc-free text (`strip_heredoc_bodies` first), so
-    a `#` inside a consumed heredoc body is not read as a comment."""
+    other byte stay. Pass heredoc-free text (`strip_heredoc_bodies` first), or
+    the body ranges as `bodies` (a tuple) to keep them: either way a `#` inside
+    a consumed heredoc body is not read as a comment."""
     out = []
     last = 0
-    for start, end in _comment_ranges(text).items():
+    for start, end in _comment_ranges(text, bodies).items():
         out.append(text[last:start])
         last = end
     out.append(text[last:])
