@@ -14,8 +14,8 @@ Each line is {"ts","session_id","cwd","kind","detail"} (ts: UTC, second precisio
     idle             every Stop, always the last line; detail: ""
 
 What counts as a handoff or a pick is the handoff-pick-check gate's own reading
-(handoff_scan). With SYG_PICK_CMD set the pick is the turn's last call of it.
-Without it the pick is a token in the closing text, and only on a turn that wrote a
+(handoff_scan). With SYG_PICK_CMD set the pick is the turn's last call of it; on a
+turn that wrote a handoff, only a call made from the write on counts. Without it the pick is a token in the closing text, and only on a turn that wrote a
 handoff, the one case where the gate reads the closing for a pick: `keep` is an
 ordinary word anywhere else.
 
@@ -53,8 +53,9 @@ def turn_events(payload):
     words = handoff_scan.parse_emitter(os.environ.get("SYG_PICK_CMD", ""))
     pick = None
     if words is not None:
-        for _, pick in handoff_scan.emitter_calls(turn, words, handoff_scan.tool_error_map(records)):
-            pass  # the last call wins
+        for off, word in handoff_scan.emitter_calls(turn, words, handoff_scan.tool_error_map(records)):
+            if write is None or off >= write[0]:  # the gate's rule: a pick before the write is stale
+                pick = word  # the last call wins
     elif write is not None:
         lam = payload.get("last_assistant_message")
         closing = closing_text([entry for _, entry in turn], lam if isinstance(lam, str) else "")

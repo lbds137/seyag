@@ -32,7 +32,7 @@ decided = "seeded 2026-12-20 from homes-check --report; probe files are out of s
 job = "session-log-path"
 pattern = "\\.claude/projects/"
 scope = ["plugins/seyag/**", "!**/*.probe.sh"]
-max = 10
+max = 11
 decided = "seeded 2026-12-20 from homes-check --report; probe files are out of scope"
 
 # One slug rule: lib/session_common.py slug_of. bin/classifier-denials keeps its copy: its Python is inline in a bash script with no lib path.

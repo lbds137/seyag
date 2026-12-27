@@ -264,9 +264,9 @@ A project that keeps the plugin disabled, so that its skills and agents do not l
 
 **Session events:** `SYG_EVENT_CMD` is a shell command (user scope only) that gets one JSON line on stdin per session event, with the keys `ts` (UTC), `session_id`, `cwd`, `kind` and `detail`. Off when unset or blank. The kinds:
 
-- `ask-open`: an `AskUserQuestion` call was let through; `detail` is its first question, cut at 500 characters.
+- `ask-open`: an `AskUserQuestion` call was let through; `detail` is its first question, cut at 500 characters. A hook that answers with a permission prompt has not denied it, so the line goes out even if the prompt is then refused.
 - `handoff-written`: the turn that just ended wrote a handoff, as `handoff-pick-check` counts one; `detail` is the file, or empty for a command write.
-- `pick-named`: that turn carries a boundary pick; `detail` is `clear`, `compact` or `keep`. With `SYG_PICK_CMD` set it is the turn's last call of that command; without it, the pick token in the closing message of a turn that wrote a handoff.
+- `pick-named`: that turn carries a boundary pick; `detail` is `clear`, `compact` or `keep`. With `SYG_PICK_CMD` set it is the turn's last call of that command (on a turn that wrote a handoff, only a call made from the write on); without it, the pick token in the closing message of a turn that wrote a handoff.
 - `idle`: a turn ended; always the last line of the turn, `detail` empty.
 
 `run.sh --event` starts the delivery in the background once an event is not blocked, so a blocked turn end or a denied ask sends nothing. The command runs once per line, one after the other, with its output discarded; it is killed after 5 seconds, and it cannot change a hook's result. A scheduled prompt does not start a new turn, so a turn end after one can repeat the `handoff-written` and `pick-named` lines of the owner's last turn. Not under `--harness agy`.

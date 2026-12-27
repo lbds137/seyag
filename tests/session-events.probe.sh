@@ -178,6 +178,8 @@ result_rec() { # ID IS_ERROR
   bash_rec b3 'fake-pick compact'; result_rec b3 false; } >"$TMP/cmd.jsonl"
 { user; bash_rec b1 'fake-pick clear'; result_rec b1 true; } >"$TMP/errored.jsonl"
 { user; bash_rec b1 'fake-pick clear'; user; } >"$TMP/earlier.jsonl"
+{ user; bash_rec b1 'fake-pick clear'; result_rec b1 false
+  bash_rec b2 'myrole --set x'; result_rec b2 false; } >"$TMP/early.jsonl"
 
 # --- 1/2. the kinds ------------------------------------------------------------------
 run_event "$(ask a1 AskUserQuestion 'Ship it?')" SYG_EVENT_CMD="$SINK" -- --event PreToolUse
@@ -203,6 +205,9 @@ run_event "$(stop s4 "$TMP/cmd.jsonl" 'done')" SYG_EVENT_CMD="$SINK" SYG_PICK_CM
 want s4 idle 'handoff-written=|pick-named=compact|idle=' \
   "handoff-written (command: empty detail) and pick-named from the last SYG_PICK_CMD call"
 if grep -q token-value "$EV"; then bad "the handoff command's text leaked"; else ok "no command text in any line"; fi
+# The retry Stop: the gate has blocked the first one for this pick.
+run_event "$(stop s4b "$TMP/early.jsonl" 'done' true)" SYG_EVENT_CMD="$SINK" SYG_PICK_CMD=fake-pick SYG_HANDOFF_CMDS='^myrole --set' -- --event Stop
+want s4b idle 'handoff-written=|idle=' "a pick call before the handoff write is no pick, as for the gate"
 run_event "$(stop s5 "$TMP/errored.jsonl" 'Recorded.')" SYG_EVENT_CMD="$SINK" SYG_PICK_CMD=fake-pick -- --event Stop
 want s5 idle 'idle=' "an errored pick call is no pick"
 run_event "$(stop s6 "$TMP/earlier.jsonl" 'Recorded.')" SYG_EVENT_CMD="$SINK" SYG_PICK_CMD=fake-pick -- --event Stop
