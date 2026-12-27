@@ -352,15 +352,19 @@ def effective_state(state, info):
 
 
 def _tokens_of(text):
+    """`(tokens, pipelines, scan_text, bodies_dropped)`. With the bodies kept (a
+    shell reads stdin), `scan_text` is the neutralized copy the tokens come
+    from, so no data quote hides a later span."""
     body_free = strip_heredoc_bodies(text)
     tokens = _tokens(body_free)
     pipelines = _pipelines(tokens)
     if body_free != text and any(
         _reads_script_from_stdin(c) for p in pipelines for c in p
     ):
-        tokens = _tokens(neutralize_unbalanced_bodies(text))
-        return tokens, _pipelines(tokens), text
-    return tokens, pipelines, body_free
+        kept = neutralize_unbalanced_bodies(text)
+        tokens = _tokens(kept)
+        return tokens, _pipelines(tokens), kept, False
+    return tokens, pipelines, body_free, body_free != text
 
 
 def pipelines_of(text):
@@ -369,10 +373,11 @@ def pipelines_of(text):
     WITHOUT its trailing wrapper expansion — the walk below places each
     wrapper's commands right after the pipeline that runs them.
     Also returns the text the walk scans for substitutions: the same
-    body-free text, since a heredoc body is data (the lib's convention);
+    body-free text, since a heredoc body is data (the lib's convention), and
     `walk` adds the `$( )` spans an unquoted-delimiter body runs
-    (`heredoc_body_spans`)."""
-    _, pipelines, scan_text = _tokens_of(text)
+    (`heredoc_body_spans`); or, with the bodies kept, `text` with its
+    unbalanced body quotes neutralized."""
+    _, pipelines, scan_text, _ = _tokens_of(text)
     return pipelines, scan_text
 
 
@@ -594,7 +599,7 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
     word appears there, single quotes hide nothing at any depth, and the span
     fed to it is walked. A replay of `ctx.leftovers` keeps that verdict.
     Defaults to `False` so other callers keep the fail-closed extract-everything fallback."""
-    tokens, _, scan_text = _tokens_of(text)
+    tokens, _, scan_text, bodies_dropped = _tokens_of(text)
     if depth == 0 or not hasattr(ctx, "shell_fed"):
         ctx.shell_fed = names_shell(text)
     if not hasattr(ctx, "deferral_states"):
@@ -619,7 +624,7 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
     else:
         pending = list(executed_spans(scan_text, ctx.shell_fed))
     heredoc_spans = set()
-    if scan_text != text:
+    if bodies_dropped:
         # `pending` order is the replay order (push-tree's record follows it),
         # so extend with the producer's ordered list; the set is for `in` only.
         hd = heredoc_body_spans(text)

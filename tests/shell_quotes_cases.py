@@ -48,7 +48,7 @@ from shell_quotes import (  # noqa: E402
     unwrap_runners,
     wrapped_command_strings,
 )
-from open_quote import before_open_quote  # noqa: E402
+from open_quote import before_open_quote, neutralize_unbalanced_bodies  # noqa: E402
 from prose_skip import prose_skip_safe  # noqa: E402
 
 QUOTED_SPAN = "\ue000"
@@ -1066,6 +1066,38 @@ for _label, _inp, _want in (
 _flat = [a for p in _command_pipelines(_NESTED, MAX_WRAPPER_DEPTH) for a in p]
 report('_command_pipelines at the depth bound: a data apostrophe does not swallow the next command',
        _MERGE_ARGV in _flat, _flat, _MERGE_ARGV)
+
+# The span readers see the same bodies-kept text as the tokenizer (TASK-152).
+_SUB_ARGV = ['gh', 'pr', 'merge', '2002']
+for _label, _doc, _line in (
+    ('a backtick span after a data apostrophe', _DOC, 'x=`gh pr merge 2002`'),
+    ('a quoted $( ) after a data apostrophe', _DOC, 'echo "$(gh pr merge 2002)"'),
+    ('a quoted $( ) after an unbalanced double quote in a data body',
+     "cat <<'DOC' >/dev/null\nsay \"it data\nDOC\n", 'echo "$(gh pr merge 2002)"'),
+    ('a backtick span after an unquoted-delimiter data body',
+     "cat <<DOC >/dev/null\nit's data\nDOC\n", 'x=`gh pr merge 2002`'),
+):
+    _inp = "bash <<'EOF'\n" + _doc + _line + "\necho 'y'\nEOF\n"
+    _flat = [a for p in command_pipelines(_inp) for a in p]
+    report('command_pipelines: ' + _label + ' is seen', _SUB_ARGV in _flat, _flat, _SUB_ARGV)
+
+# neutralize_unbalanced_bodies — direct
+_RAW = "cat <<'A'\necho 'ok'\nit's \"x\"\nA\necho 'z'\n"
+check_equal(
+    "neutralize_unbalanced_bodies: quotes go from the open line on; earlier lines, "
+    "the terminator and the text outside stay",
+    neutralize_unbalanced_bodies(_RAW),
+    "cat <<'A'\necho 'ok'\nit_s _x_\nA\necho 'z'\n",
+)
+check_equal(
+    "neutralize_unbalanced_bodies: a terminator that holds a quote is left as written",
+    neutralize_unbalanced_bodies("cat <<E\\'\nit's\nE'\necho z\n"),
+    "cat <<E\\'\nit_s\nE'\necho z\n",
+)
+check_equal("neutralize_unbalanced_bodies: the length is unchanged",
+            len(neutralize_unbalanced_bodies(_RAW)), len(_RAW))
+check_equal("neutralize_unbalanced_bodies: past MAX_WRAPPER_DEPTH the level is unchanged",
+            neutralize_unbalanced_bodies(_RAW, MAX_WRAPPER_DEPTH), _RAW)
 
 # unwrap_runners — [label, argv, expected argv, expected info subset]
 UNWRAP_CASES = [

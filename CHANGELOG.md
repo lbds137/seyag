@@ -5,7 +5,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 ## 0.12.16 - 2026-12-27
 
 ### Bug Fixes
-- **hooks:** an apostrophe in a data heredoc no longer hides later commands from the guards when the same command feeds a shell its script (TASK-152)
+- **hooks:** an apostrophe in a data heredoc no longer hides later commands from the guards when the same command feeds a shell its script (TASK-152) (#983)
 
 ## 0.12.15 - 2026-12-27
 

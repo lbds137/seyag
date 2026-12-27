@@ -197,6 +197,32 @@ check(
     "bash <<EOF\ncd a\nEOF",
 )
 
+# A data apostrophe inside a shell-fed body hides no substitution (TASK-152).
+_DOC = "cat <<'DOC' >/dev/null\nit's data\nDOC\n"
+
+
+def gh_walks(text, **kw):
+    seen = []
+    walk(text, 0, State(BASE, payload_cwd=BASE), Ctx(),
+         lambda argv, st, ctx: seen.append(argv), **kw)
+    return sum(argv[:3] == ["gh", "pr", "merge"] for argv in seen)
+
+
+for quoting, line in (("backtick", "x=`gh pr merge 2002`"),
+                      ('quoted $( )', 'echo "$(gh pr merge 2002)"')):
+    check(
+        f"walk sees a {quoting} gh subject after a data apostrophe, skipping single quotes",
+        gh_walks("bash <<'EOF'\n" + _DOC + line + "\necho 'y'\nEOF\n",
+                 skip_single_quoted_spans=True),
+        1,
+    )
+# Queuing the body's spans a second time loses the quoted form (0 walks, not 1).
+_UNQUOTED = "bash <<EOF\n" + _DOC + 'echo "$(gh pr merge 2002)"\nEOF\n'
+check("an unquoted-delimiter body's $( ) walks once beside a data apostrophe",
+      gh_walks(_UNQUOTED), 1)
+check("and once when single-quoted spans are skipped",
+      gh_walks(_UNQUOTED, skip_single_quoted_spans=True), 1)
+
 # --- walk order ----------------------------------------------------------------
 recs, _, st = run('echo "$(cd a && true)"; true')
 check(

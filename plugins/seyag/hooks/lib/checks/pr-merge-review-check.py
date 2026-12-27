@@ -63,6 +63,7 @@ try:
         def claim_diff(_repo_scope_args, _pr_num):
             return ""  # as after a failed fetch: no claims shown, gate intact
     from outbound import git_parts  # noqa: E402
+    from open_quote import neutralize_unbalanced_bodies  # noqa: E402
     from shell_quotes import (  # noqa: E402
         MAX_WRAPPER_DEPTH,
         QUOTED_SPAN,
@@ -433,6 +434,7 @@ def root_sub_merge(text, depth=0):
         for pipeline in _pipelines_context(_tokens(body_free, with_context=True))
         for c, _ in pipeline
     ):
+        text = neutralize_unbalanced_bodies(text)  # a data quote hides no span
         regions = []
     offsets = substitution_span_offsets(text, regions)
     comments = _lexer_regions(text, offsets, regions)[1]
