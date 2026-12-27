@@ -36,7 +36,7 @@ In the last column, a `SYG_ALLOW_...=1` or `..._CHECKED=` token lets one command
 | `env-print-guard` | Blocks bulk dumps of the environment or of secret files. | The values would land in the session transcript. | `SYG_ALLOW_ENV_PRINT=1` |
 | `long-job-chain-guard` | Blocks chaining a command after `long-job run`. | The chained command would run at once, outside the job. | `SYG_DISABLE=long-job-chain` |
 | `quoted-cmdsub-guard` | Blocks backticks and `$(...)` inside double-quoted message text. | Bash runs the inner command and mangles the message. | `SYG_ALLOW_QUOTED_CMDSUB=1` |
-| `local-suite-guard` | Blocks a full local test run in a repo that adopted cloud-first tests. | Full runs go through the repo's cloud entry point, so the local machine stops loading for nothing. | `SYG_ALLOW_LOCAL_FULL_SUITE=1` |
+| `local-suite-guard` | Blocks a full local test run in a repo that adopted cloud-first tests. | Full runs go through the repo's cloud entry point, so the local machine stops loading for nothing. | `SYG_ALLOW_LOCAL_FULL_SUITE=1`; `SYG_DISABLE=local-suite` |
 | `command-rules-guard` | Asks about or denies commands that match the user's own rules file. | It serves a harness that has no permission list of its own. | Off until a rules file exists; `SYG_DISABLE=command-rules` |
 | `discard-guard` | Asks before a `git` command that can discard uncommitted work, and denies some of them. | One data-loss miss costs hours of work. | `SYG_DISABLE=discard` |
 | `force-push-guard` | Asks before a hand-typed force push and denies a push whose source can expand to nothing. | A force push rewrites remote history and cannot be undone from the session. | `SYG_FORCE_PUSH_ALLOW` lists branches that pass; `SYG_DISABLE=force-push` |
@@ -154,6 +154,8 @@ To get one command past a blocking guard on purpose, put an env prefix on that c
 | `SYG_ALLOW_LIVE_CHECKOUT=1` | live-checkout-guard (an action in a live checkout the owner approved; in the git command's own prefix or exported earlier in the command, or in the hook's environment) |
 | `SYG_ALLOW_UNDECLARED_REPO=1` | repo-declaration-guard (a commit or push into a repository outside `SYG_DECLARED_REPOS` that the owner approved; in the git command's own prefix or exported earlier in the command, or in the hook's environment) |
 | `SYG_ALLOW_QUOTED_CMDSUB=1` | quoted-cmdsub-guard (intentional command substitution in a message argument) |
+| `SYG_ALLOW_PRIVATE_TERM=1` | private-term-guard (text the owner approved going out; in the command's own prefix) |
+| `SYG_ALLOW_LOCAL_FULL_SUITE=1` | local-suite-guard (a full local run, for a cloud outage) |
 
 The context-size reminder has three tuning variables: `SYG_CONTEXT_THRESHOLD` (in tokens), `SYG_CONTEXT_THRESHOLD_FABLE` (in tokens, used when the last assistant turn's model starts with `claude-fable`) and `SYG_CONTEXT_COOLDOWN_MIN`. A hard tier opts in with `SYG_CONTEXT_BLOCK`: at or above that (typically lower) token count the reminder arms `context-block-gate` instead of printing the banner, and the gate also arms itself on a tool call (counting the last turn's output), so a session working without a user prompt still stops. `SYG_CONTEXT_BLOCK_STOP=1` keeps it stopped after its handoff write. `SYG_CONTEXT_BLOCK_CMDS` and `SYG_CONTEXT_BLOCK_PATHS` name the handoff writes that clear it (both unset keeps the tier off, and so does an unset threshold).
 
