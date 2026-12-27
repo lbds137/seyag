@@ -100,6 +100,21 @@ run_event() {
   MS=$((($(date +%s%N) - t0) / 1000000))
 }
 
+# group_running PGID: its members that still run. A killed child nothing has reaped yet is a
+# zombie: `kill -0` on the group counts it, so read the process states instead.
+group_running() {
+  ps -A -o pgid=,pid=,stat=,args= | awk -v g="$1" '$1 == g && $3 !~ /^Z/'
+}
+# group_stopped PGID: 0 once nothing in it runs (up to 3 s, well short of the command's sleep).
+group_stopped() {
+  local n=0
+  while [ -n "$(group_running "$1")" ]; do
+    [ "$n" -lt 30 ] || return 1
+    sleep 0.1
+    n=$((n + 1))
+  done
+}
+
 # wait_line SESSION KIND: 0 once that line is in $EV (up to 20 s).
 wait_line() {
   local n=0
@@ -282,8 +297,8 @@ same "slow command"
 SLOW_PID=$(cat "$TMP/slow.pid" 2>/dev/null)
 if [ -z "$SLOW_PID" ]; then
   bad "slow command: it never started"
-elif kill -0 -- "-$SLOW_PID" 2>/dev/null; then
-  bad "slow command: its process group outlived the timeout"
+elif ! group_stopped "$SLOW_PID"; then
+  bad "slow command: its process group outlived the timeout: $(group_running "$SLOW_PID" | tr '\n' ';')"
 else
   ok "slow command: its whole process group is gone"
   SLOW_PID=""
