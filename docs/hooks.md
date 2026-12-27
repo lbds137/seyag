@@ -33,7 +33,7 @@ In the last column, a `SYG_ALLOW_...=1` or `..._CHECKED=` token lets one command
 | `lossy-pipe-guard` | Blocks piping commits, pushes, `gh` reads, test suites and long jobs into filters that drop output. | A filter can hide a rejected commit or a failing check. | `SYG_LOSSY_PIPE_SUITES=0` and `SYG_LOSSY_PIPE_JOBS=0` turn off those families; `SYG_DISABLE=lossy-pipe-guard` |
 | `pipe-status-guard` | Blocks reading `$?` right after a pipeline that ends in a filter. | `$?` is then the filter's status, so a failed build reads as 0. | `SYG_DISABLE=pipe-status` |
 | `cwd-drift-guard` | Blocks a bare `git` command whose path only exists from the repo root, and stops once before a state change in a linked worktree. | The command fails or stages a stray copy. | `SYG_CWD_DRIFT_WORKTREE=0` turns off the worktree rules; `SYG_DISABLE=cwd-drift-guard` |
-| `env-print-guard` | Blocks bulk dumps of the environment or of secret files. | The values would land in the session transcript. | `SYG_ALLOW_ENV_PRINT=1` |
+| `env-print-guard` | Blocks bulk dumps of the environment or of secret files, and printing an env file with `cat`, `head`, `tail`, `grep` or the Read tool. | The values would land in the session transcript. | `SYG_ALLOW_ENV_PRINT=1` |
 | `long-job-chain-guard` | Blocks chaining a command after `long-job run`. | The chained command would run at once, outside the job. | `SYG_DISABLE=long-job-chain` |
 | `quoted-cmdsub-guard` | Blocks backticks and `$(...)` inside double-quoted message text. | Bash runs the inner command and mangles the message. | `SYG_ALLOW_QUOTED_CMDSUB=1` |
 | `local-suite-guard` | Blocks a full local test run in a repo that adopted cloud-first tests. | Full runs go through the repo's cloud entry point, so the local machine stops loading for nothing. | `SYG_ALLOW_LOCAL_FULL_SUITE=1`; `SYG_DISABLE=local-suite` |
@@ -247,7 +247,7 @@ PreToolUse on `SubagentHandback`: refuses a subagent's hand-back while backgroun
 
 ### env-print-guard
 
-Blocks bulk environment or secret dumps into the transcript via `env`, `printenv` or `set` without a downstream names-only selector, or bulk `jq` reads on `.env`, `.env.*`, `*.env` or `settings.json`; `$VAR` file-sink targets trust only the built-in directory-variable allowlist plus space-separated names in `SYG_EPG_TRUSTED_VARS`; bypass `SYG_ALLOW_ENV_PRINT=1` anywhere in the bypassed segment's own words.
+Blocks bulk environment or secret dumps into the transcript via `env`, `printenv` or `set` without a downstream names-only selector, bulk `jq` reads on `.env`, `.env.*`, `*.env` or `settings.json`, or `cat`, `tac`, `head`, `tail`, `less`, `more`, `nl` and `grep`/`egrep`/`fgrep` reading `.env`, `.env.*` or `*.env` (a file operand or `< file`), and the Read tool on those names (wired on `Read` as well as `Bash`). Example files pass (`.env.example`, `.env.sample`, `template.env` and the like), and so does a read that plainly does not print: `grep -c`/`-q`/`-l`, a names-only selector or a silent grep later in the pipeline, a consumer or redaction downstream, stdout sent to a file, and a pipeline captured by `$(...)`. Other secret files, other readers (`rg`, `sed`, `awk`, the Grep tool) and a path held in a variable are not seen. A blocked Read names the shell routes, since a tool call has no command to prefix; `$VAR` file-sink targets trust only the built-in directory-variable allowlist plus space-separated names in `SYG_EPG_TRUSTED_VARS`; bypass `SYG_ALLOW_ENV_PRINT=1` anywhere in the bypassed segment's own words.
 
 ### local-suite-guard
 

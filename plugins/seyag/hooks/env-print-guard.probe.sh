@@ -941,6 +941,105 @@ expect_deny 'S4e: sudo bash -c with the span as its script' $'sudo bash -c "$(ca
 # here (bash ground truth; the count-tagged deferral reproduces it).
 expect_allow 'cross-talk: a dead frame body is collected at the next physical newline' $'echo $(cat <<A) $(\nenv\nA\n)\nx\nA'
 
+# --- Printing a secrets file: cat/tac/head/tail/less/more/nl and grep on an env file ---
+expect_deny "cat .env" "cat .env" "prints a secrets file"
+expect_deny "cat with a path" "cat services/api/.env" "'cat' on 'services/api/.env'"
+expect_deny "cat .env.local" "cat .env.local" "prints a secrets file"
+expect_deny "cat prod.env" "cat deploy/prod.env" "prints a secrets file"
+expect_deny "cat -n .env" "cat -n .env" "prints a secrets file"
+expect_deny "cat beside an example file" "cat .env.example .env" "'cat' on '.env'"
+expect_deny "head -3 .env.local" "head -3 .env.local" "'head' on '.env.local'"
+expect_deny "head -n 5 .env" "head -n 5 .env" "prints a secrets file"
+expect_deny "tail .env.production" "tail -n 20 .env.production" "prints a secrets file"
+expect_deny "tac .env" "tac .env" "prints a secrets file"
+expect_deny "less .env" "less .env" "prints a secrets file"
+expect_deny "nl .env" "nl .env" "prints a secrets file"
+expect_deny "grep KEY .env" "grep KEY .env" "'grep' on '.env'"
+expect_deny "grep -n -i key .env" "grep -n -i key .env" "prints a secrets file"
+expect_deny "grep -e KEY .env" "grep -e KEY .env" "prints a secrets file"
+expect_deny "grep -rn TOKEN .env*" "grep -rn TOKEN .env*" "prints a secrets file"
+expect_deny "egrep on two files" "egrep 'A|B' README.md .env.staging" "'egrep' on '.env.staging'"
+expect_deny "grep -v comments" "grep -v '^#' .env" "prints a secrets file"
+expect_deny "cat < .env" "cat < .env" "prints a secrets file"
+expect_deny "grep KEY <.env" "grep KEY <.env" "prints a secrets file"
+# shellcheck disable=SC2016
+expect_deny "a variable folder" 'cat "$APP_DIR/.env"' "prints a secrets file"
+expect_deny "sudo cat .env" "sudo cat .env" "prints a secrets file"
+expect_deny "after a cd" "cd app && cat .env" "prints a secrets file"
+expect_deny "inside bash -c" "bash -c 'cat .env'" "prints a secrets file"
+expect_deny "cat .env | head" "cat .env | head -5" "prints a secrets file"
+expect_deny "cat .env | grep KEY" "cat .env | grep KEY" "prints a secrets file"
+expect_deny "cat .env | sort" "cat .env | sort" "prints a secrets file"
+expect_deny "cat .env | tee copy" "cat .env | tee copy.txt" "prints a secrets file"
+expect_deny "cat .env 2>/dev/null" "cat .env 2>/dev/null" "prints a secrets file"
+expect_deny "cat .env >&2" "cat .env >&2" "prints a secrets file"
+expect_deny "cat .env > /dev/stderr" "cat .env > /dev/stderr" "prints a secrets file"
+expect_deny "the token on another command" "SYG_ALLOW_ENV_PRINT=1 true; cat .env" "prints a secrets file"
+expect_deny "the remedy names the override" "cat .env" "or prefix with \`SYG_ALLOW_ENV_PRINT=1\` if intentional."
+expect_deny "the remedy names a names-only read of the hit's path" "cat app/.env" "\`cut -s -d= -f1 app/.env\`"
+# The per-command override.
+expect_allow "SYG_ALLOW_ENV_PRINT=1 cat .env" "SYG_ALLOW_ENV_PRINT=1 cat .env"
+expect_allow "SYG_ALLOW_ENV_PRINT=1 grep KEY .env" "SYG_ALLOW_ENV_PRINT=1 grep KEY .env"
+expect_allow "cd then the override" "cd app && SYG_ALLOW_ENV_PRINT=1 head -3 .env"
+# Ordinary commands that must still pass: example files, names, counts, tests,
+# captures, sinks, consumers the guard does not model, and commands that do not print.
+expect_allow "cat .env.example" "cat .env.example"
+expect_allow "cat .env.sample" "cat .env.sample"
+expect_allow "cat .env.template" "cat config/.env.template"
+expect_allow "cat .env.local.example" "cat .env.local.example"
+expect_allow "cat example.env" "cat example.env"
+expect_allow "head .env.dist" "head -20 .env.dist"
+expect_allow "grep in an example file" "grep DATABASE_URL .env.example"
+expect_allow "grep for the name in docs" "grep -rn '.env' docs/"
+expect_allow "grep for the name in a file" "grep .env .gitignore"
+expect_allow "grep -e name in a file" "grep -n -e '.env.local' README.md"
+expect_allow "ls | grep .env" "ls -a | grep .env"
+expect_allow "grep -q key .env" "grep -q '^API_KEY=' .env"
+expect_allow "if grep -q" "if grep -q '^API_KEY=' .env; then echo set; else echo missing; fi"
+expect_allow "grep -c . .env" "grep -c . .env"
+expect_allow "grep -l" "grep -l API_KEY .env .env.local"
+expect_allow "grep --count" "grep --count '^[A-Z]' .env"
+expect_allow "names only with cut" "cut -s -d= -f1 .env"
+expect_allow "cat | names-only cut" "cat .env | cut -s -d= -f1"
+expect_allow "cat | wc -l" "cat .env | wc -l"
+expect_allow "cat | grep -c" "cat .env | grep -c '^[A-Z]'"
+expect_allow "cat | grep -q" "cat .env | grep -q API_KEY"
+expect_allow "cat | sort | cut names" "cat .env | sort | cut -s -d= -f1"
+expect_allow "grep | wc -l" "grep -v '^#' .env | wc -l"
+expect_allow "wc -l .env" "wc -l .env"
+expect_allow "cat to a file" "cat .env > /tmp/env-copy"
+expect_allow "cat to a relative file in a chain" "cat .env.production > .env.runtime && echo done"
+expect_allow "cat >> a file" "cat .env.local >> merged.txt"
+expect_allow "cat to /dev/null" "cat .env > /dev/null"
+expect_allow "grep to a file" "grep -v '^#' .env > /tmp/env-lines"
+expect_allow "cat | sort > file" "cat .env | sort > /tmp/env-sorted"
+expect_allow "cat | tee file > /dev/null" "cat .env | tee copy.txt > /dev/null"
+# shellcheck disable=SC2016
+expect_allow "a captured value" 'TOKEN=$(grep "^TOKEN=" .env | cut -d= -f2)'
+# shellcheck disable=SC2016
+expect_allow "export from a capture" 'export $(grep -v "^#" .env | xargs)'
+# shellcheck disable=SC2016
+expect_allow "a capture inside bash -c" "bash -c 'KEY=\$(cat .env); test -n \"\$KEY\"'"
+expect_allow "a redaction downstream" "cat .env | sed 's/=.*/=<hidden>/'"
+expect_allow "a consumer downstream" "cat .env | xargs -n1 echo >/dev/null"
+expect_allow "a loop consumer" "cat .env | while IFS= read -r line; do :; done"
+expect_allow "writing the file from a heredoc" $'cat > .env <<EOT\nPORT=3000\nEOT'
+expect_allow "cat >> .env" "cat extra.txt >> .env"
+expect_allow "cp example to .env" "cp .env.example .env"
+expect_allow "test -f .env" "test -f .env && echo present"
+expect_allow "source .env" "set -a; source .env; set +a"
+expect_allow "ls -la .env" "ls -la .env"
+expect_allow "chmod .env" "chmod 600 .env"
+expect_allow "git status of .env" "git status --short .env"
+expect_allow "diff of two example files" "diff .env.example .env.sample"
+expect_allow "a venv folder named .env" "cat .env/pyvenv.cfg"
+expect_allow "a folder operand" "grep -rn TODO .env/"
+expect_allow "quoted prose" "echo 'never cat .env here'"
+expect_allow "a commit message" "git commit -m 'docs: do not cat .env'"
+expect_allow "cat of an unrelated file" "cat environment.md"
+expect_allow "cat .envrc" "cat .envrc"
+expect_allow "head of a script" "head -20 scripts/load-env.sh"
+
 # --- Fail-open on malformed JSON ---
 out=$(printf 'not json {' | env -i PATH="$PATH" HOME="$HOME" PYTHONDONTWRITEBYTECODE=1 bash "$HOOK" 2>&1)
 rc=$?
@@ -983,6 +1082,32 @@ else
   echo "FAIL [single-mode 200 KB big-admission anchor]: expected rc=2 + empty stdout + ENV-PRINT BLOCKED + 'bulk environment dump via' on stderr, got rc=$rc stdout=$out stderr=$err" >&2
   fail=$((fail + 1))
 fi
+
+# --- The Read tool on a secrets file (single payloads: the batch reads commands only) ---
+read_case() { # read_case <want-rc> <label> <tool_name> <file_path>
+  local want="$1" label="$2" err rc
+  err=$(jq -nc --arg t "$3" --arg f "$4" '{tool_name:$t,cwd:"/tmp/proj",tool_input:{file_path:$f}}' \
+    | env -i PATH="$PATH" HOME="$HOME" PYTHONDONTWRITEBYTECODE=1 bash "$HOOK" 2>&1 >/dev/null)
+  rc=$?
+  if [ "$rc" -eq "$want" ] && { [ "$want" -eq 0 ] && [ -z "$err" ] || [[ "$err" == *"ENV-PRINT BLOCKED: the Read tool on '$4'"*"SYG_ALLOW_ENV_PRINT=1 cat"* ]]; }; then
+    pass=$((pass + 1))
+  else
+    echo "FAIL [$label]: expected rc=$want, got rc=$rc stderr=$err" >&2
+    fail=$((fail + 1))
+  fi
+}
+read_case 2 "Read .env" Read /tmp/proj/.env
+read_case 2 "Read .env.local" Read /tmp/proj/app/.env.local
+read_case 2 "Read prod.env" Read /srv/app/prod.env
+read_case 0 "Read .env.example" Read /tmp/proj/.env.example
+read_case 0 "Read .env.sample" Read /tmp/proj/.env.sample
+read_case 0 "Read example.env" Read /tmp/proj/example.env
+read_case 0 "Read a file inside a folder named .env" Read /tmp/proj/.env/pyvenv.cfg
+read_case 0 "Read README.md" Read /tmp/proj/README.md
+read_case 0 "Read environment.ts" Read /tmp/proj/src/environment.ts
+read_case 0 "Read .envrc" Read /tmp/proj/.envrc
+read_case 0 "Write .env is not a read" Write /tmp/proj/.env
+read_case 0 "Edit .env is not a read" Edit /tmp/proj/.env
 
 # --- Equivalence: batch vs single ---
 EQ_KIND=()
@@ -1093,6 +1218,8 @@ queue_equiv "allow" "equiv: pipeline-selector allow cut" "env | cut -s -d= -f1" 
 queue_equiv "allow" "equiv: pipeline-selector allow wc" "printenv | wc -l" ""
 queue_equiv "allow" "equiv: admission-miss heredoc-body allow" $'cat > f <<EOF\nexport FOO=1\nEOF' ""
 queue_equiv "deny" "equiv: jq-file deny" "jq . settings.json" "bulk jq filter"
+queue_equiv "deny" "equiv: secrets-file print deny" "head -3 .env.local" "prints a secrets file"
+queue_equiv "allow" "equiv: example-file print allow" "cat .env.example" ""
 # shellcheck disable=SC2016
 queue_equiv "deny" "equiv: double-quoted substitution deny" 'echo "$(env)"' "bulk environment dump via"
 queue_equiv "deny" "equiv: multi-line command deny" $'echo start\nenv\necho end' "bulk environment dump via"
