@@ -53,9 +53,9 @@ from shell_quotes import (  # noqa: E402
 
 # The wrapper's pure-bash admission regex, applied again here so the module
 # called directly in bundle mode skips the scan for the same commands the
-# wrapper's fast path skipped the python spawn for (case-sensitive, as the
-# bash =~ was — this hook sets no nocasematch).
-_ADMIT_RE = re.compile(r"(^|[^A-Za-z0-9_])(env|printenv|set|jq)([^A-Za-z0-9_]|$)")
+# wrapper's fast path skipped the python spawn for (command words lowercase
+# only; an env file's name counts in any case).
+_ADMIT_RE = re.compile(r"(^|[^A-Za-z0-9_])(env|printenv|set|jq)([^A-Za-z0-9_]|$)|\.[eE][nN][vV]([^A-Za-z0-9_]|$)")
 
 # The read matcher is a token scanner, not a regex: the flag run's regex
 # spelling keeps a quantified alternation that static analysis flags as

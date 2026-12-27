@@ -449,7 +449,22 @@ ask  "seam names another root: the repo is not excused" "$REPO" "git reset --har
 HOOK_ENV=(SYG_DISCARD_TEMP_ROOTS_OVERRIDE="$TMP/not-the-root
 $TMP")
 pass "seam names the repo's parent: excused (newline list)" "$REPO" "git reset --hard"
+
+# --- git pointed at another tree: the directory's own state is no excuse ---
+HOOK_ENV=(-u SYG_DISCARD_TEMP_ROOTS_OVERRIDE)
+ask  "re-pointed: temp repo with --work-tree=, checkout . asks" "$NOGIT" "git -C $REPO --work-tree=\"\$HOME/proj\" checkout ."
+ask  "re-pointed: temp repo with a separate --work-tree word asks" "$NOGIT" "git -C $REPO --work-tree \"\$HOME/proj\" checkout ."
+ask  "re-pointed: temp repo with --git-dir=, reset --hard asks" "$NOGIT" "git -C $REPO --git-dir=\"\$HOME/proj/.git\" reset --hard"
+ask  "re-pointed: temp repo with GIT_WORK_TREE= in front asks" "$NOGIT" "GIT_WORK_TREE=\"\$HOME/proj\" git -C $REPO clean -fd"
+ask  "re-pointed: temp repo with GIT_DIR= in front asks" "$NOGIT" "GIT_DIR=\"\$HOME/proj/.git\" git -C $REPO reset --hard"
+ask  "re-pointed: temp repo with GIT_DIR exported earlier asks" "$NOGIT" "export GIT_DIR=\"\$HOME/proj/.git\"; git -C $REPO reset --hard"
+pass "unrelated assignments: the temp repo still passes" "$NOGIT" "export FOO=1; BAR=2 git -C $REPO reset --hard"
 HOOK_ENV=(SYG_DISCARD_TEMP_ROOTS_OVERRIDE=)
+pass "control: checkout of a clean path passes" "$NOGIT" "git -C $REPO checkout -- f"
+ask  "re-pointed: a path clean here, with --work-tree=, asks" "$NOGIT" "git -C $REPO --work-tree=\"\$HOME/proj\" checkout -- f"
+ask  "re-pointed: a path clean here, with GIT_DIR= in front, asks" "$NOGIT" "GIT_DIR=\"\$HOME/proj/.git\" git -C $REPO restore f"
+deny "re-pointed: a path dirty here still denies" "$NOGIT" "git -C $REPO --work-tree=\"\$HOME/proj\" checkout -- e/a"
+pass "a path word that only looks like a variable name still passes" "$REPO" "git checkout HEAD -- GIT_DIR_notes"
 
 # --- step-0 heal (rule 2) ---
 pass "heal: clean linked worktree-agent-x tree, reset --hard <sha>" "$WT_AGENT" "git reset --hard $(git -C "$REPO" rev-parse HEAD)"

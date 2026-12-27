@@ -1108,6 +1108,32 @@ read_case 0 "Read environment.ts" Read /tmp/proj/src/environment.ts
 read_case 0 "Read .envrc" Read /tmp/proj/.envrc
 read_case 0 "Write .env is not a read" Write /tmp/proj/.env
 read_case 0 "Edit .env is not a read" Edit /tmp/proj/.env
+read_case 2 "Read .ENV" Read /tmp/proj/.ENV
+read_case 2 "Read PROD.ENV" Read /srv/app/PROD.ENV
+read_case 0 "Read .ENV.EXAMPLE" Read /tmp/proj/.ENV.EXAMPLE
+
+# A Read of an ordinary file starts no python in the wired event; a Read of a
+# secrets file does (the control: the stub sees a start when there is one).
+mkdir -p "$PROBE_TMP/stub"
+# shellcheck disable=SC2016
+printf '#!/bin/bash\necho start >>"$PY_STARTS"\n' >"$PROBE_TMP/stub/python3"
+chmod +x "$PROBE_TMP/stub/python3"
+py_starts_case() { # py_starts_case <none|some> <label> <file_path>
+  local got=none starts="$PROBE_TMP/py-starts"
+  : >"$starts"
+  jq -nc --arg f "$3" '{tool_name:"Read",cwd:"/tmp",tool_input:{file_path:$f}}' \
+    | env -i PATH="$PROBE_TMP/stub:$PATH" HOME="$HOME" XDG_CACHE_HOME="$PROBE_TMP/cache" SYG_CONFIG=0 PY_STARTS="$starts" \
+      bash "${HOOK%/*}/run.sh" --event PreToolUse >/dev/null 2>&1
+  [ ! -s "$starts" ] || got=some
+  if [ "$got" = "$1" ]; then
+    pass=$((pass + 1))
+  else
+    echo "FAIL [$2]: expected python starts: $1, got $got" >&2
+    fail=$((fail + 1))
+  fi
+}
+py_starts_case none "a Read of an ordinary file starts no python" /tmp/proj/README.md
+py_starts_case some "a Read of .env starts python" /tmp/proj/.env
 
 # --- Equivalence: batch vs single ---
 EQ_KIND=()
@@ -1220,6 +1246,11 @@ queue_equiv "allow" "equiv: admission-miss heredoc-body allow" $'cat > f <<EOF\n
 queue_equiv "deny" "equiv: jq-file deny" "jq . settings.json" "bulk jq filter"
 queue_equiv "deny" "equiv: secrets-file print deny" "head -3 .env.local" "prints a secrets file"
 queue_equiv "allow" "equiv: example-file print allow" "cat .env.example" ""
+queue_equiv "deny" "equiv: uppercase .ENV print deny" "cat .ENV" "prints a secrets file"
+queue_equiv "deny" "equiv: uppercase PROD.ENV print deny" "cat PROD.ENV" "prints a secrets file"
+queue_equiv "deny" "equiv: mixed-case .Env.local print deny" "cat app/.Env.local" "prints a secrets file"
+queue_equiv "allow" "equiv: uppercase example-file print allow" "cat .ENV.EXAMPLE" ""
+queue_equiv "allow" "equiv: uppercase ENV as a bare word allow" "ENV | tail -1" ""
 # shellcheck disable=SC2016
 queue_equiv "deny" "equiv: double-quoted substitution deny" 'echo "$(env)"' "bulk environment dump via"
 queue_equiv "deny" "equiv: multi-line command deny" $'echo start\nenv\necho end' "bulk environment dump via"

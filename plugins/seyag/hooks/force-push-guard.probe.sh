@@ -340,6 +340,33 @@ pass "5ah unrelated -c and config on the way" "$UPREPO" "git config user.name t;
 pass "5ai remote named by a variable set in the command" "$UPREPO" 'R=origin; git push --force "$R" feat/x' "${T[@]}"
 pass "5aj named temp remote beside a far pushDefault" "$TMP/far-default" "git push --force origin feat/x" "${T[@]}"
 pass "5ak empty-source push in a temp repo with a temp remote" "$UPREPO" 'git push origin "$C:refs/heads/b"' "${T[@]}"
+# A push that acts on another repo, or reads another config, than the temp
+# directory it runs in gets no excuse from that directory.
+P='push --force origin main'
+ask "5al --git-dir= on the push asks" "$TMP" "git -C $UPREPO --git-dir=\"\$HOME/proj/.git\" $P" "${T[@]}"
+ask "5am --git-dir as a separate word asks" "$TMP" "git -C $UPREPO --git-dir \"\$HOME/proj/.git\" $P" "${T[@]}"
+ask "5an --work-tree= on the push asks" "$TMP" "git -C $UPREPO --work-tree=\"\$HOME/proj\" $P" "${T[@]}"
+ask "5ao GIT_DIR= in front of the push asks" "$TMP" "GIT_DIR=\"\$HOME/proj/.git\" git -C $UPREPO $P" "${T[@]}"
+ask "5ap GIT_WORK_TREE= in front of the push asks" "$TMP" "GIT_WORK_TREE=\"\$HOME/proj\" git -C $UPREPO $P" "${T[@]}"
+ask "5aq GIT_COMMON_DIR= behind env asks" "$TMP" "env GIT_COMMON_DIR=\"\$HOME/proj/.git\" git -C $UPREPO $P" "${T[@]}"
+ask "5ar GIT_DIR exported earlier asks" "$TMP" "export GIT_DIR=\"\$HOME/proj/.git\"; git -C $UPREPO $P" "${T[@]}"
+ask "5as HOME= in front of the push asks" "$TMP" "HOME=/elsewhere git -C $UPREPO $P" "${T[@]}"
+ask "5at env -i in front of the push asks" "$TMP" "env -i git -C $UPREPO $P" "${T[@]}"
+ask "5au env -u HOME in front of the push asks" "$TMP" "env -u HOME git -C $UPREPO $P" "${T[@]}"
+ask "5av HOME exported earlier asks" "$TMP" "export HOME=/elsewhere && git -C $UPREPO $P" "${T[@]}"
+ask "5aw XDG_CONFIG_HOME exported earlier asks" "$TMP" "export XDG_CONFIG_HOME=/elsewhere; git -C $UPREPO $P" "${T[@]}"
+ask "5ax GIT_CONFIG_GLOBAL exported earlier asks" "$TMP" "export GIT_CONFIG_GLOBAL=/x; git -C $UPREPO $P" "${T[@]}"
+ask "5ay -c include.path on the push asks" "$TMP" "git -C $UPREPO -c include.path=/x $P" "${T[@]}"
+ask "5az -c includeIf on the push asks" "$TMP" "git -C $UPREPO -c includeIf.onbranch:main.path=/x $P" "${T[@]}"
+ask "5ba include.path configured earlier asks" "$TMP" "git -C $UPREPO config include.path /x; git -C $UPREPO $P" "${T[@]}"
+ask "5bb --config-env=remote... on the push asks" "$TMP" "git -C $UPREPO --config-env=remote.origin.url=VAR $P" "${T[@]}"
+ask "5bc --config-env=url... on the push asks" "$TMP" "git -C $UPREPO --config-env=url.x.insteadOf=VAR $P" "${T[@]}"
+ask "5bd --config-env=include... on the push asks" "$TMP" "git -C $UPREPO --config-env=include.path=VAR $P" "${T[@]}"
+deny "5be empty-source push with --git-dir denies" "$TMP" "git -C $UPREPO --git-dir=\"\$HOME/proj/.git\" push origin \"\$C:refs/heads/b\"" "${T[@]}"
+ask "5bf GIT_DIR exported earlier, push in a cap-depth span asks" "$TMP" \
+  "export GIT_DIR=/x/.git; "'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(git -C '"$UPREPO $P"')\\\\\\\"\\\"\""' "${T[@]}"
+pass "5bg unrelated assignment, export and --config-env still pass" "$TMP" "export FOO=1; BAR=2 git -C $UPREPO --config-env=user.name=VAR $P" "${T[@]}"
+pass "5bh env without -i or -u HOME still passes" "$TMP" "env -u FOO BAR=2 git -C $UPREPO $P" "${T[@]}"
 
 # 6. Fail-open and scope.
 run_hook "$(jq -cn --arg d "$REPO" '{tool_name: "Edit", tool_input: {command: "git push --force origin b"}, cwd: $d}')"
