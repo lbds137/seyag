@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# env-print-guard.sh — PreToolUse Bash guard blocking bulk environment and
-# secret file dumps into the session transcript.
+# env-print-guard.sh — PreToolUse guard (Bash, and the Read tool for shape 3)
+# blocking bulk environment and secret file dumps into the session transcript.
 #
-# Blocks two leak shapes:
+# Blocks three leak shapes:
 #   1. A pipeline segment whose command word (by basename) is `env` (with no
 #      target command to execute), argumentless `printenv`, or argumentless
 #      `set`, unless a downstream segment in the same pipeline reduces output
@@ -29,16 +29,45 @@
 #      stage) that is not `.env` and does not stop at `.env` (`.env` and
 #      `.env?` deny; `.env.VAR`, `.model`, `.name` allow), unless its stdout
 #      ends at a file (see file sinks below).
+#   3. `cat`, `tac`, `head`, `tail`, `less`, `more`, `nl` or `grep`/`egrep`/
+#      `fgrep` reading an env file that holds real values: `.env`, `.env.*` or
+#      `*.env` as a file operand or a `< file` redirection (a trailing `*` glob
+#      counts). Example files pass: a name with an `example`, `sample`,
+#      `template`, `tmpl`, `dist`, `defaults` or `schema` part (`.env.example`,
+#      `.env.local.sample`, `template.env`). This shape is a careless read, so
+#      its rule is looser than shapes 1 and 2, and anything that plainly does
+#      not print passes:
+#        - `grep -c`/`-q`/`-l`/`-L`, and a pattern-only grep (`ls -a | grep .env`);
+#        - a names-only selector or a silent grep later in the pipeline
+#          (`cat .env | cut -s -d= -f1`, `| wc -l`, `| grep -q KEY`);
+#        - a later stage outside the pure-transform allowlist (a consumer or a
+#          redaction such as `| xargs`, `| sed 's/=.*//'`, `| while read`): not
+#          judged;
+#        - stdout redirected to a file or /dev/null on the printing stage or a
+#          pure transform after it (`cat .env > copy`, `cat .env | sort > f`),
+#          judged by the redirection's shape alone, without the file-sink rules
+#          below; `>&2`, /dev/stderr, /dev/stdout and /dev/tty still print;
+#        - a pipeline whose every occurrence sits inside a `$(...)` or backtick
+#          span (`TOKEN=$(grep '^TOKEN=' .env | cut -d= -f2)`): the output is
+#          captured.
+#      The same file names are refused to the Read tool (events.json wires this
+#      hook on `Read` too); its message names the shell routes, since a tool
+#      call has no command to prefix.
 #
 # Accepted gaps:
 #   - bare `export`, `export -p`, bare `declare`, `declare -x`, `declare -p`,
 #     `alias`, `typeset -p`, absolute-path `printenv` under a renamed binary,
 #     and selectors expressed in languages other than the allowlist are unseen;
-#   - the guard models the `jq`/`env`/`set`/`printenv` command words only —
-#     `cat .env`, `/proc/self/environ`, `/proc/$$/environ` (and
-#     `/proc/*/environ` siblings), `jq . < settings.json`, and
-#     `cat settings.json | jq .` are unseen (file-argument analysis is
-#     cat/grep-shaped and out of scope here);
+#   - the guard models the `jq`/`env`/`set`/`printenv` command words and the
+#     shape-3 file printers only — `/proc/self/environ`, `/proc/$$/environ`
+#     (and `/proc/*/environ` siblings), `jq . < settings.json`, and
+#     `cat settings.json | jq .` are unseen;
+#   - shape 3 knows env files by name and a fixed set of printers: other
+#     secret files (`.netrc`, key files), other readers (`rg`, `sed -n p`,
+#     `awk`, `diff`, an editor), `grep -r` over a folder that holds the file,
+#     a path held in a variable
+#     (`f=.env; cat "$f"`), a captured value that is then echoed
+#     (`echo "$(cat .env)"`) and other file-reading tools are unseen;
 #   - the jq check is an allowlist of provably-narrow shapes; aggregation
 #     filters (`to_entries`, `{env}`, `..`, `del(...)`, comma lists) deny even
 #     when their intent looks narrow;
@@ -388,7 +417,15 @@ INPUT=$(cat 2>/dev/null) || exit 0
 [ -n "$INPUT" ] || exit 0
 
 COMMAND=$(printf '%s' "$INPUT" | jq -r '.tool_input.command // empty' 2>/dev/null) || exit 0
-[ -n "$COMMAND" ] || exit 0
+if [ -z "$COMMAND" ]; then
+  # No command: the Read tool on a secrets file (shape 3). The name test keeps
+  # python off the path for every other read; the module's check() decides.
+  READ_PATH=$(printf '%s' "$INPUT" | jq -r 'select(.tool_name == "Read") | .tool_input.file_path // empty' 2>/dev/null) || exit 0
+  case "$READ_PATH" in
+    *.env*) exec python3 -I "${SYG_PY_CACHE_ARG:--B}" "$LIB_DIR/cli_runner.py" checks/env-print-guard <<<"$INPUT" ;;
+  esac
+  exit 0
+fi
 CWD=$(printf '%s' "$INPUT" | jq -r '.cwd // empty' 2>/dev/null) || CWD=""
 
 [[ "$COMMAND" =~ $_ADMIT_RE ]] || exit 0
