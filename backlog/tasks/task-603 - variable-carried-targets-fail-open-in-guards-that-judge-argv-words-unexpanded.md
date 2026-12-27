@@ -4,6 +4,7 @@ title: variable-carried targets fail open in guards that judge argv words unexpa
 status: To Do
 assignee: []
 created_date: '2026-12-26T01:57:00Z'
+updated_date: '2026-12-27T22:25:00Z'
 labels: []
 dependencies: []
 priority: medium
@@ -22,3 +23,9 @@ Class: several guards judge argv words as the walk hands them over (unexpanded).
 - [ ] #2 Unresolvable variables keep the documented fail-closed surface (no new false allows)
 - [ ] #3 Probe rows pin each guard's loop form, red-first against the pre-fix tree
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+From TASK-403 (merged here 2026-12-27): discard-guard judges a variable-carried flag or subcommand as written, so it passes (not merely weaker). Whoever expands the judged argv there must expand _scan_reset_hard the same way in the same diff, or the step-0 allowance starts excusing a second reset. Rows: block + git $V asks (red first); block + git log $REF stays silent (TASK-395).
+<!-- SECTION:NOTES:END -->

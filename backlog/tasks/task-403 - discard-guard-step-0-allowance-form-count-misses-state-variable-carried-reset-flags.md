@@ -3,16 +3,17 @@ id: TASK-403
 title: >-
   discard-guard: step-0 allowance form count misses state-variable-carried reset
   flags
-status: To Do
+status: Merged
 assignee: []
 created_date: '2026-12-11T01:36:00Z'
-updated_date: '2026-12-23T09:42:15Z'
+updated_date: '2026-12-27T22:25:00Z'
 labels:
   - guard
 dependencies:
   - TASK-395
 priority: medium
 ordinal: 403000
+merged_into: TASK-603
 ---
 
 ## Description
@@ -28,3 +29,9 @@ Trigger: next discard-guard touch, or any review round raising a variable-carrie
 
 Looked at again with #894 and still deferred: closing it needs the walk state in the scan, and counting every variable-bearing git stage would bring back the false asks TASK-395 removed. Same trigger, or a logged command that carries its reset flag in a variable.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-27: merged into TASK-603. The premise was wrong: the judgment walk does not expand git's arguments (discard.py's judge_git expands only the folder), so there is no walk/scan mismatch. Run against the hook, six variable-carried forms (V=--hard; git reset $V, git $V and others) pass with or without the step-0 block, while a literal second reset asks. That wider gap is TASK-603.
+<!-- SECTION:NOTES:END -->

@@ -6,6 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-12-23T13:18:00Z'
+updated_date: '2026-12-27T22:25:00Z'
 labels:
   - guard
 dependencies: []
@@ -26,3 +27,9 @@ Inferred, not checked in the code: the guard cannot resolve the folder and falls
 - [ ] #1 Both commands above pass from a cwd in the live checkout
 - [ ] #2 A commit whose folder cannot be resolved is still blocked there
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-27: also seen with no variable: one command doing git init on a literal scratch path and then git -C <that path> commit is blocked (likely because the repo does not exist when the hook judges it; not checked in code). Splitting init into its own call passes.
+<!-- SECTION:NOTES:END -->
