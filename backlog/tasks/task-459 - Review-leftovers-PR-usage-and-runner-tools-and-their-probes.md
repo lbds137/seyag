@@ -68,3 +68,11 @@ How to use it: a PR that touches one of these areas can take any of its lines. T
 - [x] L187.4 usage-sweep: Fix the four remaining #529 lows: dedupe or document aliased transcripts, comment or remove the probe_window fallback branch, clarify the ISO-8601 accepted forms in help, and switch to fullmatch. [bin/usage-sweep: the file walk yields every regular .jsonl with only directory-level (st_dev, st_ino) ancestor dedupe (:600-615), probe_window's filter branch (:512-518) has no kept-for-direct-callers comment and ...] (shipped with the usage-sweep leftovers PR)
 - [x] L227.5 usage-sweep: Apply the five #698 lows: once-per-line skip counting, streamed-record dedupe, window gating, math.isfinite on extracted numbers, and the probe timeout plus bool-case rows. [bin/usage-sweep has no math/isfinite guard (grep: none) so NaN token weights still propagate; the once-per-line skip, shared-reply dedupe and in_report_window gating are unchanged per entry; timeout 10 wraps only the ...] (shipped with the usage-sweep leftovers PR)
 <!-- SECTION:DESCRIPTION:END -->
+- [ ] #979-L1 card-fate: share one closing-claim grammar with pr-body-ref-gate (verb sets, TASK-N.M and the up-to-3-words gap still differ).
+- [ ] #979-L2 card-fate: move the store parsing and parse_assignees into a lib module instead of loading the backlog-lint script and seeding its cache.
+- [ ] #979-L3 card-fate: parse only the claimed cards' files, not the whole store twice.
+- [ ] #979-L4 card-fate: every task id in a PR title is a claim, so passing mentions refuse; watch the first PRs for churn.
+- [ ] #979-L5 probes.yml: run the card step when the parity step fails (`!cancelled()`), and say that CI fails closed when the check cannot run.
+- [ ] #979-L6 card-fate probe: rows for a bare and a quoted assignee, and for a claim across one line break and a blank line.
+- [ ] #979-L7 card-fate: `Stays open:` matches inside fences and only in exact case with no indent.
+- [ ] #979-L8 card-fate: `_SYG_ROOT` is a local with a module-constant name.
