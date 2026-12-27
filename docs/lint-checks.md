@@ -10,7 +10,8 @@ Each check reads the whole repo or a whole file set, so it can fail on a change 
 | Python started from a file under `plugins/` | `tests/python-isolation.probe.sh` |
 | an environment setting, or the files that read one | `python3 tests/config-reference.py --check`, `tests/config-env.probe.sh` |
 | a probe that runs a tool from `plugins/seyag/bin/`, or a hook through `run.sh` | `tests/config-hermeticity.probe.sh` |
-| a new or renamed hook or tool | `tests/hook-wiring.probe.sh` |
+| a new or renamed hook or tool | `tests/hook-wiring.probe.sh`, `tests/docs-coverage.probe.sh` |
+| a new or renamed skill or rule file | `tests/docs-coverage.probe.sh` |
 | a skill | `tests/skill-body-cap.probe.sh`, `tests/skill-name-lint.probe.sh` |
 | rules, CLAUDE.md or a skill description | `plugins/seyag/bin/lines-check --check` |
 | a file over 1,500 lines, or a new shared mechanism | `plugins/seyag/bin/homes-check` |
