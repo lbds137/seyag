@@ -4,6 +4,7 @@ title: 'Review leftovers: git, worktree and commit guards'
 status: To Do
 assignee: []
 created_date: '2026-12-17T20:08:00Z'
+updated_date: '2026-12-27T10:49:00Z'
 labels:
   - seyag
   - review-lows
@@ -48,3 +49,9 @@ How to use it: a PR that touches one of these areas can take any of its lines. T
 - [ ] #976-L2 upstream-submission-guard probe: block rows check only the exit code; assert the reason text too.
 - [ ] #976-L3 cards: TASK-531's acceptance wording differs from what shipped, and TASK-596 has duplicated summary paragraphs.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Carried from #980 (TASK-608, claude review PASS 9377a303, all low; area: git-hooks/pre-push, hooks/lib/prepush_backlog.py, tests/git-hooks.probe.sh): (1) two false refusals after a merge of the integration branch: a card main deleted, and a card main condensed that the branch then edits: judge against the tip's version of the card, or document both as limits; (2) rows for a new branch's first push that condenses a main card, an outright card deletion, and the internal-error refusal of --dropped-notes; (3) the refusal line shows the file-name prefix, not the card's id; (4) build _task_files from the _backlog_md_files result to save two ls-tree calls per ref; (5) a '## ' line inside a code fence ends the heading-shaped notes early: handle or note it; (6) --dropped-notes reads stdin with the locale decoding: read bytes and decode as _parse_stdin does.
+<!-- SECTION:NOTES:END -->
