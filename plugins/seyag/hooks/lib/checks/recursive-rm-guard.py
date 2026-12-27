@@ -2,8 +2,10 @@
 
 `check(payload_text)` reproduces, byte for byte, what hooks/recursive-rm-guard.sh
 printed and exited before its inline python body moved here: the jq field reads,
-the bypass and loose prefilters, the delete analysis itself (the inline body,
-verbatim), the exit-code protocol (rc 10 = allow with the safe-worktree-clean
+the loose prefilter, the delete analysis itself (the inline body, plus the
+per-command `SYG_ALLOW_RM=1` approval, lib/approval_token.py: the token
+approves the delete it stands in front of, not every delete in the command),
+the exit-code protocol (rc 10 = allow with the safe-worktree-clean
 nudge on stdout; rc 11/12/13 with hits = the block text, whose job-dir and
 worktree hints the exit code selects; anything else = allow), and the block
 text. The command reaches the body on fd 3 and CWD/SID reach it in the
@@ -90,6 +92,7 @@ def _run_body(cmd, cwd, session_id):
         # imports; the old body's inline `import os, re, sys` would make them
         # function-local and unbind the uses above); hooks/lib is already on
         # sys.path (the one-loader contract) ---
+        from approval_token import unapproved
         from delete_commands import analyze, cache_lines, cache_only, scratch_target, worktree_target
         from scratch_roots import session_roots
         from shell_quotes import command_pipelines, unwrap_runners
@@ -111,6 +114,7 @@ def _run_body(cmd, cwd, session_id):
 
         text = os.fsdecode(open(3, "rb").read()).removesuffix("\n")
         hits, dir_changed, relinked = analyze(text)
+        hits = unapproved(hits, text, "SYG_ALLOW_RM=1")
         try:  # the nudge must never cost the block below
             ALLOW = 10 if any(forced_worktree_remove(unwrap_runners(raw)[0])
                               for pipeline in command_pipelines(text) for raw in pipeline) else 0
@@ -184,8 +188,6 @@ def check(payload_text):
         return allow
     cmd, cwd, session_id = fields
     if not cmd:
-        return allow
-    if "SYG_ALLOW_RM=1" in cmd:
         return allow
     # Cheap prefilter, deliberately loose so the word splitter decides: an r followed anywhere later
     # by an m (rm, r\m, r''m), a -delete, or an ANSI-C / locale string that could spell either.

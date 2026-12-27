@@ -45,8 +45,6 @@ def check(payload_text):
     cmd = _jq_raw_str(payload_text, "tool_input.command")
     if not cmd:
         return allow
-    if "SYG_ALLOW_CACHE_RM=1" in cmd:
-        return allow
     # Cheap prefilter: nothing to do unless a cache name appears at all.
     caches = ("__pycache__", "node_modules", ".pytest_cache", ".ruff_cache",
               ".mypy_cache", ".turbo", "htmlcov", ".coverage")
@@ -55,10 +53,13 @@ def check(payload_text):
 
     try:
         # hooks/lib is already on sys.path (the one-loader contract).
+        from approval_token import unapproved
         from delete_commands import analyze, cache_lines, worktree_target
         # The analysis is shared with recursive-rm-guard, which defers only on
-        # what cache_lines flags.
+        # what cache_lines flags. SYG_ALLOW_CACHE_RM=1 approves the delete it
+        # stands in front of, not every delete in the command.
         hits, _, _ = analyze(cmd)
+        hits = unapproved(hits, cmd, "SYG_ALLOW_CACHE_RM=1")
         joined = "\n".join(cache_lines(hits))
         rc = 11 if worktree_target([h for h in hits if cache_lines([h])]) else 0
     except Exception:
