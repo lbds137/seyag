@@ -30,7 +30,14 @@
 #     any refspec starting with `+`. `--force-if-includes` alone does not force;
 #     a `--no-force-with-lease` after the last lease cancels it.
 #   - Passes: a repo whose git common dir lies under a temp root (realpath of the
-#     temp dir, /tmp, the session scratch roots); every destination branch
+#     temp dir, /tmp, the session scratch roots) AND whose push goes to a
+#     directory under one: the remote is the positional one, else `--repo`, else
+#     the branch's push remote, else origin, and each of its push URLs (config,
+#     plus a `remote add`/`set-url` earlier in the same command) must be a local
+#     path under a temp root. A clone in a temp dir whose remote is another host
+#     is judged like any other repo; so is a push whose target a config override
+#     or an unexpanded word hides. A name that is no remote and no directory
+#     reaches nothing and passes. Also passes: every destination branch
 #     matching a glob in env `SYG_FORCE_PUSH_ALLOW` (whitespace- or comma-
 #     separated) while none is the remote's default branch (`origin/HEAD`, else
 #     `main` and `master`); a destination that cannot be resolved never matches.
