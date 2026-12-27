@@ -425,5 +425,76 @@ block_has "MultiEdit with a non-dict entry: the placeholder edit still blocks" "
 pass_case "MultiEdit whose edits are all non-dict entries passes without a crash" \
   "$NOW_A" "$CFG_GLOB" "$(jq -cn --arg f "$F" --arg c "$TMP" '{tool_name:"MultiEdit",cwd:$c,tool_input:{file_path:$f,edits:["junk",42,null]}}')"
 
+# --- 16. Per-glob section scope (glob-section:) --------------------------------
+mkdir -p "$TMP/proj/roles" "$TMP/proj/tasks"
+RF="$TMP/proj/roles/r.md"
+TF="$TMP/proj/tasks/t.md"
+TU="$TMP/proj/tasks/u-1.md"
+TE="$TMP/proj/tasks/edit.md"
+printf '%s\n' '# Task' '' '## Implementation Notes' '' '- note line' > "$TE"
+CFG_SCOPED="$TMP/cfg/scoped.txt"
+printf '%s\n' "$TMP/proj/roles/*.md" 'section: Handoff' "$TMP/proj/tasks/*.md" '# binds to the glob above' '' 'glob-section: Implementation Notes' > "$CFG_SCOPED"
+under() { # HEADING: a new file body with a future stamp under that heading
+  printf '# T\n\n## %s\n\n- **11-02 23:30:** x\n' "$1"
+}
+block_has "glob-section: future stamp under its section blocks (Write)" "future" \
+  "$NOW_A" "$CFG_SCOPED" "$(jq_write "$TF" "$(under 'Implementation Notes')")"
+pass_case "glob-section: the same stamp under another section passes (Write)" \
+  "$NOW_A" "$CFG_SCOPED" "$(jq_write "$TF" "$(under Description)")"
+pass_case "glob-section: the global section does not reach a scoped glob" \
+  "$NOW_A" "$CFG_SCOPED" "$(jq_write "$TF" "$(under Handoff)")"
+block_has "glob-section: Edit under its heading on disk blocks" "future" \
+  "$NOW_A" "$CFG_SCOPED" "$(jq_edit "$TE" '- note line' $'- note line\n- **11-02 23:30:** x')"
+block_has "glob-section: an unscoped glob keeps the global section" "future" \
+  "$NOW_A" "$CFG_SCOPED" "$(jq_write "$RF" "$(under Handoff)")"
+pass_case "glob-section: an unscoped glob does not take another glob's section" \
+  "$NOW_A" "$CFG_SCOPED" "$(jq_write "$RF" "$(under 'Implementation Notes')")"
+
+CFG_STAR="$TMP/cfg/star.txt"
+printf '%s\n' "$TMP/proj/roles/*.md" 'section: Handoff' "$TMP/proj/tasks/*.md" 'glob-section: *' > "$CFG_STAR"
+block_has "glob-section: * means the whole file for that glob" "future" \
+  "$NOW_A" "$CFG_STAR" "$(jq_write "$TF" "$(under Description)")"
+pass_case "glob-section: * leaves the global section on another glob" \
+  "$NOW_A" "$CFG_STAR" "$(jq_write "$RF" "$(under Next)")"
+
+CFG_UNION="$TMP/cfg/union.txt"
+printf '%s\n' 'section: Handoff' "$TMP/proj/tasks/*.md" 'glob-section: Implementation Notes' \
+  "$TMP/proj/tasks/u-*.md" 'glob-section: Log' > "$CFG_UNION"
+block_has "union: two matching globs, the first one's section is judged" "future" \
+  "$NOW_A" "$CFG_UNION" "$(jq_write "$TU" "$(under 'Implementation Notes')")"
+block_has "union: two matching globs, the second one's section is judged" "future" \
+  "$NOW_A" "$CFG_UNION" "$(jq_write "$TU" "$(under Log)")"
+pass_case "union: a section neither glob names passes" \
+  "$NOW_A" "$CFG_UNION" "$(jq_write "$TU" "$(under Description)")"
+CFG_UNION_ALL="$TMP/cfg/union-all.txt"
+printf '%s\n' "$TMP/proj/tasks/*.md" 'glob-section: Log' "$TMP/proj/tasks/u-*.md" 'glob-section: *' > "$CFG_UNION_ALL"
+block_has "union: one matching glob scoped to the whole file wins" "future" \
+  "$NOW_A" "$CFG_UNION_ALL" "$(jq_write "$TU" "$(under Description)")"
+
+CFG_ORPHAN="$TMP/cfg/orphan.txt"
+printf '%s\n' 'glob-section: Implementation Notes' 'glob-section:' "$TMP/proj/roles/*.md" 'section: Handoff' > "$CFG_ORPHAN"
+block_has "glob-section above every glob is ignored: the global section blocks" "future" \
+  "$NOW_A" "$CFG_ORPHAN" "$(jq_write "$RF" "$(under Handoff)")"
+pass_case "glob-section above every glob is ignored: its name is not judged" \
+  "$NOW_A" "$CFG_ORPHAN" "$(jq_write "$RF" "$(under 'Implementation Notes')")"
+
+CFG_LATE="$TMP/cfg/late.txt"
+printf '%s\n' "$TMP/proj/tasks/*.md" 'section: Handoff' 'glob-section: Implementation Notes' "$TMP/proj/roles/*.md" > "$CFG_LATE"
+block_has "section: after a scoped glob is global: its section blocks on an unscoped glob" "future" \
+  "$NOW_A" "$CFG_LATE" "$(jq_write "$RF" "$(under Handoff)")"
+pass_case "section: after a scoped glob is global: it limits an unscoped glob" \
+  "$NOW_A" "$CFG_LATE" "$(jq_write "$RF" "$(under Next)")"
+pass_case "section: after a scoped glob does not add to that glob" \
+  "$NOW_A" "$CFG_LATE" "$(jq_write "$TF" "$(under Handoff)")"
+
+CFG_DROPPED="$TMP/cfg/dropped.txt"
+printf '%s\n' 'section: Handoff' "$TMP/proj/roles/*.md" \~/notes/'*.md' 'glob-section: Implementation Notes' "$TMP/proj/tasks/*.md" > "$CFG_DROPPED"
+pass_case "a glob dropped for empty HOME does not hand its glob-section to the glob below" \
+  "$NOW_A" "$CFG_DROPPED" "$(jq_write "$TF" "$(under 'Implementation Notes')")" "HOME="
+pass_case "a glob dropped for empty HOME does not hand its glob-section to the glob above" \
+  "$NOW_A" "$CFG_DROPPED" "$(jq_write "$RF" "$(under 'Implementation Notes')")" "HOME="
+block_has "a glob dropped for empty HOME leaves the glob above on the global section" "future" \
+  "$NOW_A" "$CFG_DROPPED" "$(jq_write "$RF" "$(under Handoff)")" "HOME="
+
 [ "$fail" -eq 0 ] || { echo "FAIL: clock-stamp-guard ($fail failed, $pass passed)"; exit 1; }
 echo "PASS: clock-stamp-guard ($pass cases)"

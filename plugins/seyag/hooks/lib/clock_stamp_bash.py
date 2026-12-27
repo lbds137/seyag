@@ -112,7 +112,7 @@ def check(payload):
     regexes, redirect = load_commands(os.environ.get("SYG_CLOCK_STAMP_COMMANDS_FILE", ""))
     if not regexes and not redirect:
         return None
-    globs, _ = cs.load_config(os.environ.get("SYG_CLOCK_STAMP_PATHS_FILE", "")) if redirect else ([], set())
+    globs = cs.load_config(os.environ.get("SYG_CLOCK_STAMP_PATHS_FILE", ""))[0] if redirect else []
     cwd = payload.get("cwd")
     if not isinstance(cwd, str) or not cwd:
         cwd = os.getcwd()

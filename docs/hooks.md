@@ -343,7 +343,7 @@ Opt-in, inert until `SYG_CLASSIFIER_LEDGER` names a file path; on `PostToolUseFa
 
 ### clock-stamp-guard
 
-`lib/clock_stamp.py` judges the clock stamps an `Edit`, `Write` or `MultiEdit` adds for `clock-stamp-guard`, each edit judged against the working text a MultiEdit's earlier edits left.
+`lib/clock_stamp.py` judges the clock stamps an `Edit`, `Write` or `MultiEdit` adds for `clock-stamp-guard`, each edit judged against the working text a MultiEdit's earlier edits left. A `glob-section: NAME` line in the paths file scopes the future rule of the glob above it to that section (`*` = the whole file) instead of the global `section:` names.
 
 ### clock-stamp-bash-guard
 

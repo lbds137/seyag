@@ -13,10 +13,12 @@
 # # comments and blank lines are ignored; surrounding whitespace is trimmed; a
 # leading ~/ (or a bare ~) expands to $HOME, and a ~ glob is dropped when HOME is
 # empty. A line `section: NAME` (NAME case-sensitive, trimmed) adds a section name
-# instead of a glob. A glob matches when fnmatch.fnmatchcase hits the tool's
-# file_path made absolute (a relative path resolves against the event cwd) or its
-# realpath. fnmatch's * also matches / (so ~/notes/*.md matches files in nested
-# folders).
+# instead of a glob, global to every glob. A line `glob-section: NAME` adds one to
+# the nearest glob line above it (blank, comment and section: lines between them
+# do not break that); with no glob above it, or an empty name, it is ignored. A
+# glob matches when fnmatch.fnmatchcase hits the tool's file_path made absolute (a
+# relative path resolves against the event cwd) or its realpath. fnmatch's * also
+# matches / (so ~/notes/*.md matches files in nested folders).
 #
 # Stamp form: a date, MM-DD or YYYY-MM-DD, then one space or T, then HH:MM, an
 # optional :SS with an optional .fraction, and an optional zone. The zone is Z (with
@@ -56,9 +58,13 @@
 # carries it is judged, and any violation blocks; a carried-over copy of the same
 # text is judged too.
 #
-# Section scope (future rule only): with no section: lines the future rule applies
-# anywhere in a matched file. With section: lines, a leading stamp is future-checked
-# only when its section is one of them. The section is the text of the last "## "
+# Section scope (future rule only): a glob with glob-section: lines uses exactly
+# those names, any other glob the global section: names; `glob-section: *`, or no
+# name at all, means the whole file. A file matched by several globs is judged
+# whole if any of their scopes is the whole file, else in the union of the names.
+# With the whole file the future rule applies anywhere in it; with names, a leading
+# stamp is future-checked only when its section is one of them. The Bash hook's
+# redirect-paths reads the globs only. The section is the text of the last "## "
 # heading (up to three leading spaces, exactly two hashes, a closing hash run
 # stripped; ### does not count, nor a heading inside a fenced block) above the
 # stamp's line. A heading names section NAME when its text is NAME or starts with
@@ -136,7 +142,7 @@ set -uo pipefail
 # than the pipe buffer makes the writer fail with SIGPIPE.
 CFG=${SYG_CLOCK_STAMP_PATHS_FILE:-${XDG_CONFIG_HOME:-${HOME:-}/.config}/seyag/clock-stamp-paths}
 [ -r "$CFG" ] || { IFS= read -r -d '' _ || true; exit 0; }
-grep -Evq '^[[:space:]]*(#|section:|$)' -- "$CFG" || { IFS= read -r -d '' _ || true; exit 0; }
+grep -Evq '^[[:space:]]*(#|section:|glob-section:|$)' -- "$CFG" || { IFS= read -r -d '' _ || true; exit 0; }
 
 command -v python3 >/dev/null 2>&1 || { IFS= read -r -d '' _ || true; exit 0; }
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
