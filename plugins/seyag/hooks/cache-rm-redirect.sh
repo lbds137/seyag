@@ -11,8 +11,9 @@
 # When a flagged delete's target is a .claude/worktrees path, the message also names
 # safe-worktree-clean.
 #
-# Bypass: put SYG_ALLOW_CACHE_RM=1 in the command (the owner approved this
-# specific rm).
+# Bypass: put SYG_ALLOW_CACHE_RM=1 in front of the deleting command (the owner
+# approved this specific rm). It approves that command alone, as SYG_ALLOW_RM=1
+# does for recursive-rm-guard (lib/approval_token.py).
 # The analysis (commands, newlines included; runner prefixes; the cache names) is
 # lib/delete_commands.py, shared with recursive-rm-guard, which defers to exactly what it flags.
 # Fail-open: no python3/jq, unparsable input or command, lib import failure → exit 0.
@@ -26,7 +27,6 @@ command -v python3 >/dev/null 2>&1 || exit 0
 INPUT=$(cat)
 CMD=$(jq -r '.tool_input.command // empty' <<<"$INPUT" 2>/dev/null) || exit 0
 [ -n "$CMD" ] || exit 0
-case "$CMD" in *SYG_ALLOW_CACHE_RM=1*) exit 0 ;; esac
 # Cheap prefilter: nothing to do unless a cache name appears at all.
 case "$CMD" in
   *__pycache__* | *node_modules* | *.pytest_cache* | *.ruff_cache* | *.mypy_cache* | *.turbo* | *htmlcov* | *.coverage*) ;;

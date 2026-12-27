@@ -697,7 +697,9 @@ def analyze(text):
     """Return `(hits, dir_changed, relinked)` for a raw Bash command.
 
     Each hit is a dict: `kind` ("rm" or "find"), `line` (the unwrapped argv,
-    for messages), and
+    for messages), `pipeline` (the raw argv lists of the pipeline it is a stage
+    of: what an approval token in front of it is matched on,
+    lib/approval_token.py), and
     - rm: `recursive`, `targets`, `stdin` (targets also come from stdin or an
       arg file: xargs/parallel), `stdin_cache` (that stdin is the output of the
       find DIRECTLY upstream in the same pipeline, which selects only cache
@@ -764,7 +766,7 @@ def analyze(text):
                         "kind": "rm", "line": " ".join(argv), "recursive": recursive,
                         "targets": targets + ([STDIN] if from_stdin else []),
                         "stdin": from_stdin, "stdin_cache": stdin_cache,
-                        "vars": stage_vars,
+                        "vars": stage_vars, "pipeline": pipeline,
                     })
             elif prog == "find":
                 roots, names, deletes = find_args(argv[1:])
@@ -772,7 +774,7 @@ def analyze(text):
                     hits.append({"kind": "find", "line": " ".join(argv),
                                  "names": names, "roots": roots,
                                  "scratch_paths": find_scratch_shape(argv[1:]),
-                                 "vars": stage_vars})
+                                 "vars": stage_vars, "pipeline": pipeline})
             upstream = raw
     return hits, dir_changed, relinked
 
