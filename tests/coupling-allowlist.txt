@@ -5,7 +5,7 @@
 # a new coupling reference either becomes config or gets an entry here
 # deliberately, and an entry must be removed the day the reference dies.
 # gdrive
-gdrive:README.md
+gdrive:docs/tools.md
 gdrive:plugins/seyag/bin/context-audit
 gdrive:tests/context-audit.probe.sh
 # lbds137
@@ -13,6 +13,7 @@ lbds137:.claude-plugin/marketplace.json
 lbds137:plugins/seyag/.claude-plugin/plugin.json
 lbds137:plugins/seyag/hooks/session-start.probe.sh
 lbds137:README.md
+lbds137:docs/install.md
 lbds137:CLAUDE.md
 # Lila
 Lila:CLAUDE.md
