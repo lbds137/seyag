@@ -60,4 +60,9 @@ How to use it: a PR that touches one of these areas can take any of its lines. T
 - [ ] #978-L8 context-block-gate: note or close the one-turn window in which a session writes its own ask marker before the gate arms.
 - [ ] #978-L9 state dir: move the repeated mkdir/owner/chmod hardening into one shared helper.
 - [ ] #978-L10 docs: the SYG_CONTEXT_BLOCK_PATHS knob row (now also read by the question check), the README context-block row (ToolSearch passes) and the context-size-reminder stop banner.
+- [ ] #981-L1 handback-live-task-gate: add the child-agent sentence only when an async Agent is among the live ids (scan_entries must carry the task kind), and say in KNOWN BOUNDS whether a subagent can wait within the refusal cap.
+- [ ] #981-L2 handoff-pick-check: list as a known residual that a persistent Monitor defers prose-pick, next-unit and stale-pick until it is stopped.
+- [ ] #981-L3 handback_tasks.py: comment that the start-of-line branch of MONITOR_OVER can be matched by the watched command's own output.
+- [ ] #981-L4 probes: rows for a "timed out" notice, the start-of-line branch, an async Agent ending "completed", a gate refusal naming an async Agent, TaskStop of a Monitor, an async Agent in the pick check, and taskId without persistent staying unowned.
+- [ ] #981-L5 handback-live-task-gate.sh header: rewrap the long comment line, and drop "killed" from the KNOWN BOUNDS bullet on unobserved statuses (killed notices were seen in session logs).
 <!-- SECTION:DESCRIPTION:END -->
