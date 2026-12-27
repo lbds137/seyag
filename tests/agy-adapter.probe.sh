@@ -5,6 +5,7 @@
 # Usage: tests/agy-adapter.probe.sh   (from anywhere)
 
 set -uo pipefail
+unset SYG_EVENT_CMD # a machine that sets it would get fake events from this probe
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 REAL_HOOKS="$REPO/plugins/seyag/hooks"

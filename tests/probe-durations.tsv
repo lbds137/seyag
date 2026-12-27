@@ -183,3 +183,4 @@ tests/worker-tree-check.probe.sh	6.9
 tests/worktree-gitfile-check.probe.sh	1.6
 tests/worktree-transfer.probe.sh	11.0
 tests/zai-usage.probe.sh	21.9
+tests/session-events.probe.sh	19.0
