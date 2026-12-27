@@ -292,6 +292,17 @@
             "runner": "python"
           }
         ]
+      },
+      {
+        "matcher": "Read",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" env-print-guard",
+            "runner": "python",
+            "onFailure": "block"
+          }
+        ]
       }
     ],
     "PostToolUse": [
