@@ -144,6 +144,8 @@
 #     inside or after the open quote can be flagged although bash would stop at
 #     the syntax error; the lines before the open quote do run, which is why
 #     the guard judges at all.
+#   - A destructive flag or subcommand carried in a variable (`V=--hard; git
+#     reset $V`, `git $V`) is judged as written, so it passes (TASK-603).
 #
 # FAIL-OPEN:
 #   Malformed JSON, a non-Bash tool, no command or missing jq/python3/git ->
