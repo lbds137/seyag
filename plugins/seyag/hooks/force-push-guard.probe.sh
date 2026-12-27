@@ -292,6 +292,54 @@ mkrepo "$TMP/troot/main" main
 git -C "$TMP/troot/main" worktree add -q -b wt-out "$TMP/outwt" >/dev/null 2>&1
 ask "5g worktree under a temp root of a repo outside one asks" "$TMP/troot/wt" "git push --force origin wt-in" SYG_FP_TEMP_ROOTS_OVERRIDE="$TMP/troot"
 pass "5h worktree outside the temp roots of a repo under one passes" "$TMP/outwt" "git push --force origin wt-out" SYG_FP_TEMP_ROOTS_OVERRIDE="$TMP/troot"
+# The repo's place is half of it: a clone made in a temp dir still pushes to
+# wherever its remote points, so the remote's push URLs are judged too.
+T=(SYG_FP_TEMP_ROOTS_OVERRIDE="$TMP")
+FAR=https://git.example.invalid/acme/widget.git
+mkfar() { # <name> <origin url>: a temp repo on feat/x whose origin is <origin url>
+  mkrepo "$TMP/$1" feat/x
+  git -C "$TMP/$1" remote add origin "$2"
+}
+mkfar far-https "$FAR"
+mkfar far-scp git@git.example.invalid:acme/widget.git
+mkfar far-pushurl "$TMP/uprepo.git"
+git -C "$TMP/far-pushurl" remote set-url --push origin "$FAR"
+mkfar far-default "$TMP/uprepo.git"
+git -C "$TMP/far-default" remote add far "$FAR"
+git -C "$TMP/far-default" config remote.pushDefault far
+mkfar near-file "file://$TMP/uprepo.git"
+mkfar near-rel ../uprepo.git
+mkfar troot/out-remote "$TMP/uprepo.git"
+ask "5i temp clone whose origin is another host asks" "$TMP/far-https" "git push --force origin main" "${T[@]}"
+ask "5j same with no remote word" "$TMP/far-https" "git push --force" "${T[@]}"
+ask "5k same with a lease" "$TMP/far-https" "git push --force-with-lease origin feat/x" "${T[@]}"
+ask "5l same through -C" "$TMP" "git -C $TMP/far-https push -f origin main" "${T[@]}"
+deny "5m empty-source push in a temp clone of another host denies" "$TMP/far-https" 'git push origin "$C:refs/heads/b"' "${T[@]}"
+ask "5n scp-like origin asks" "$TMP/far-scp" "git push --force origin main" "${T[@]}"
+ask "5o push URL on another host behind a temp fetch URL asks" "$TMP/far-pushurl" "git push --force origin main" "${T[@]}"
+ask "5p remote.pushDefault names the far remote" "$TMP/far-default" "git push --force" "${T[@]}"
+ask "5q a URL as the remote word asks" "$REPO" "git push --force $FAR main" "${T[@]}"
+ask "5r --repo=<url> asks" "$REPO" "git push --force --repo=$FAR" "${T[@]}"
+ask "5s remote added in the same command asks" "$REPO" "git remote add far $FAR && git push --force far main" "${T[@]}"
+ask "5t remote re-pointed in the same command asks" "$UPREPO" "git remote set-url origin $FAR; git push --force origin feat/x" "${T[@]}"
+ask "5u git config of the remote URL in the same command asks" "$UPREPO" "git config remote.origin.url $FAR && git push --force origin feat/x" "${T[@]}"
+ask "5v -c remote URL on the push asks" "$UPREPO" "git -c remote.origin.url=$FAR push --force origin feat/x" "${T[@]}"
+ask "5w GIT_CONFIG_* in front of the push asks" "$UPREPO" "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.url GIT_CONFIG_VALUE_0=$FAR git push --force origin feat/x" "${T[@]}"
+ask "5x unexpanded remote word asks" "$UPREPO" 'git push --force "$R" feat/x' "${T[@]}"
+ask "5y remote directory outside the temp roots asks" "$TMP/troot/out-remote" "git push --force origin main" SYG_FP_TEMP_ROOTS_OVERRIDE="$TMP/troot"
+# ordinary fixture pushes that must still pass
+pass "5z temp repo pushing to a bare repo under the temp root" "$UPREPO" "git push --force origin feat/x" "${T[@]}"
+pass "5aa same with no remote word" "$UPREPO" "git push --force" "${T[@]}"
+pass "5ab same with a lease, through -C" "$TMP" "git -C $UPREPO push --force-with-lease origin feat/x" "${T[@]}"
+pass "5ac file:// origin under the temp root" "$TMP/near-file" "git push --force origin main" "${T[@]}"
+pass "5ad relative origin under the temp root" "$TMP/near-rel" "git push --force origin main" "${T[@]}"
+pass "5ae a temp path as the remote word" "$REPO" "git push --force $TMP/uprepo.git main" "${T[@]}"
+pass "5af temp remote added in the same command" "$REPO" "git remote add near $TMP/uprepo.git && git push --force near main" "${T[@]}"
+pass "5ag remote listed, config read, then push" "$UPREPO" "git remote -v; git config --get remote.origin.url; git push --force origin feat/x" "${T[@]}"
+pass "5ah unrelated -c and config on the way" "$UPREPO" "git config user.name t; git -c core.hooksPath=/dev/null push --force origin feat/x" "${T[@]}"
+pass "5ai remote named by a variable set in the command" "$UPREPO" 'R=origin; git push --force "$R" feat/x' "${T[@]}"
+pass "5aj named temp remote beside a far pushDefault" "$TMP/far-default" "git push --force origin feat/x" "${T[@]}"
+pass "5ak empty-source push in a temp repo with a temp remote" "$UPREPO" 'git push origin "$C:refs/heads/b"' "${T[@]}"
 
 # 6. Fail-open and scope.
 run_hook "$(jq -cn --arg d "$REPO" '{tool_name: "Edit", tool_input: {command: "git push --force origin b"}, cwd: $d}')"

@@ -7,7 +7,10 @@ walk reaches is judged where it runs. A push forces when it carries `-f`,
 (bare or `=...`, not cancelled by a later `--no-force-with-lease`), or a
 refspec starting with `+`. `-n`/`--dry-run` is never judged.
 
-A forcing push passes when its repo's common git dir lies under a temp root, or
+A forcing push passes when its repo's common git dir lies under a temp root and
+so does every directory its remote's push URLs name (a clone in a temp dir whose
+remote is another host, or a directory outside the temp roots, is judged like
+any other repo: see `remote_in_temp`), or
 when every destination branch matches a glob in env SYG_FORCE_PUSH_ALLOW and
 none is the remote's default branch. The first other forcing push is the hit.
 
@@ -54,6 +57,9 @@ from shell_state import (
 
 REFLESS_FLAGS = frozenset(("--all", "--branches", "--mirror", "--tags", "--delete", "-d"))
 VALUE_OPTS = frozenset(("-o", "--push-option", "--repo", "--receive-pack", "--exec"))
+REMOTE_KEYS = ("remote.", "url.", "branch.")  # config keys that decide where a push goes
+CONFIG_READS = frozenset(("--get", "--get-all", "--get-regexp", "--get-urlmatch", "-l", "--list", "get", "list"))
+REMOTE_VALUE_OPTS = frozenset(("-t", "-m", "--track", "--master"))  # `remote add` options that take a word
 DRY_RUN = frozenset(("-n", "--dry-run"))
 HEAD_ONLY = frozenset(("HEAD", "@"))
 SHA_SHAPED = re.compile(r"^[0-9a-fA-F]{7,40}$")
@@ -73,6 +79,8 @@ class Context:
         self.judged = set()
         self.leftovers = []
         self.leftover_mode = False
+        self.remote_urls = {}  # remote name -> URLs set earlier in the same command
+        self.remote_unknown = False  # an edit of remotes the walk does not follow
 
 
 def parse_push(rest):
@@ -158,19 +166,105 @@ def temp_roots(sid):
     return roots + list(sroots)
 
 
+def _under_temp(path, sid):
+    path = os.path.realpath(path)
+    for root in temp_roots(sid):
+        r = root.rstrip("/")
+        if r and (path == r or path.startswith(r + "/")):
+            return True
+    if os.environ.get("SYG_FP_TEMP_ROOTS_OVERRIDE") is None:
+        return scratch_roots.harness_scratchpad_root_ok(path)
+    return False
+
+
 def in_temp(d, sid):
     """True when the git common dir of `d` lies under a temp root."""
     common = _git(d, "rev-parse", "--path-format=absolute", "--git-common-dir")
     if not common or not common.startswith("/"):
         return False
-    common = os.path.realpath(common)
-    for root in temp_roots(sid):
-        r = root.rstrip("/")
-        if r and (common == r or common.startswith(r + "/")):
+    return _under_temp(common, sid)
+
+
+def note_remote_edit(subcmd, rest, ctx):
+    """Record what a `git remote` or `git config` the walk reached does to push URLs.
+
+    The repo's config is read at hook time, before the command runs, so a remote
+    the same command adds or re-points is not in it yet. `remote add` and
+    `remote set-url` are followed (name -> URL); any other edit of a remote's
+    name or of the remote/url/branch config keys is marked as not followed."""
+    if subcmd == "config":
+        if any(w.lower().startswith(REMOTE_KEYS) for w in rest) and not CONFIG_READS.intersection(rest):
+            ctx.remote_unknown = True
+        return
+    if subcmd != "remote" or not rest:
+        return
+    words = [w for w in rest[1:] if not w.startswith("-")]
+    if rest[0] in ("add", "set-url"):
+        if len(words) < 2 or REMOTE_VALUE_OPTS.intersection(rest):
+            ctx.remote_unknown = True
+        else:
+            ctx.remote_urls.setdefault(words[0], []).append(words[1])
+    elif rest[0] == "rename":
+        ctx.remote_unknown = True
+
+
+def _repo_option(rest):
+    for i, w in enumerate(rest):
+        if w == "--":
+            break
+        if w == "--repo" and i + 1 < len(rest):
+            return rest[i + 1]
+        if w.startswith("--repo="):
+            return w[len("--repo="):]
+    return None
+
+
+def _local_dirs(url, d, top):
+    """The directories a push URL can name on this machine, or None when it names another host."""
+    if url.startswith("file://"):
+        url = url[len("file://"):]
+        if url.startswith("localhost/"):
+            url = url[len("localhost"):]
+        return [url] if url.startswith("/") else None
+    if "://" in url or ":" in url.split("/", 1)[0]:
+        return None  # a transport, a remote helper, or scp-like host:path
+    if url.startswith("/"):
+        return [url]
+    return [posixpath.join(b, url) for b in {d, top} if b]
+
+
+def remote_in_temp(d, global_args, rest, given_remote, state, sid, ctx):
+    """True when every place this push can write is a directory under a temp root.
+
+    A repo under a temp root is no excuse by itself: a clone made there still
+    pushes to wherever its remote points. The remote is the positional one,
+    else `--repo`, else the branch's push remote, else origin; its push URLs
+    come from the repo's config plus any `remote add`/`set-url` earlier in the
+    same command. A word that is no remote is the URL or path git would use; a
+    bare name with no such directory reaches nothing. Anything that can
+    re-point the push out of sight (an unfollowed edit, a config override on
+    the command, an unexpanded word) is not excused."""
+    if ctx.remote_unknown or any(w.lower().startswith(REMOTE_KEYS) for w in global_args):
+        return False
+    word = given_remote if given_remote is not None else _repo_option(rest)
+    if word is None:
+        cur = _git(d, "branch", "--show-current")
+        word = (cur and _git(d, "for-each-ref", "--format=%(push:remotename)", "refs/heads/" + cur)) or "origin"
+    word = expand_home(expand_vars(word, state))
+    if "$" in word or "`" in word:
+        return False
+    urls = [u for u in (_git(d, "remote", "get-url", "--push", "--all", word) or "").split("\n") if u]
+    urls += ctx.remote_urls.get(word, [])
+    if not urls:
+        if "/" not in word and ":" not in word and not posixpath.isdir(posixpath.join(d, word)):
             return True
-    if os.environ.get("SYG_FP_TEMP_ROOTS_OVERRIDE") is None:
-        return scratch_roots.harness_scratchpad_root_ok(common)
-    return False
+        urls = [_git(d, "ls-remote", "--get-url", word) or word]
+    top = _git(d, "rev-parse", "--show-toplevel")
+    for url in urls:
+        dirs = _local_dirs(url, d, top)
+        if not dirs or not all(_under_temp(p, sid) for p in dirs):
+            return False
+    return True
 
 
 def dest_of(spec, current):
@@ -363,10 +457,13 @@ def empty_reason(label, src, dst):
     )
 
 
-def judge_git(unwrapped, state, payload_cwd, sid):
+def judge_git(unwrapped, state, payload_cwd, sid, ctx=None, env_config=False):
+    ctx = ctx or Context()
     base = payload_cwd if state.unknown else state.cwd
-    eff_dir, subcmd, rest = commit_diff.parse_git(strip_redirections(unwrapped[1:]), base)
+    args = strip_redirections(unwrapped[1:])
+    eff_dir, subcmd, rest = commit_diff.parse_git(args, base)
     if subcmd != "push":
+        note_remote_edit(subcmd, rest, ctx)
         return None
     forces, dry, refspecs, given_remote, refless, hard, _ = parse_push(rest)
     remote = given_remote or "origin"
@@ -375,8 +472,9 @@ def judge_git(unwrapped, state, payload_cwd, sid):
     empty = empty_source_hit(rest, state)
     if not empty and (dry or not forces):
         return None
-    if d and in_temp(d, sid):
-        return None
+    if d and in_temp(d, sid) and not env_config:
+        if remote_in_temp(d, args[: len(args) - len(rest) - 1], rest, given_remote, state, sid, ctx):
+            return None
     if empty:
         return ("deny", empty_reason(("git push " + " ".join(rest))[:LABEL_MAX], *empty))
     current = None
@@ -437,7 +535,10 @@ def _main():
                 return
         else:
             ctx.judged.add(wkey)
-        ev = judge_git(unwrapped, state, payload_cwd, sid)
+        env_config = any(w.startswith("GIT_CONFIG") for w in argv) or any(
+            k.startswith("GIT_CONFIG") for k in state.env
+        )
+        ev = judge_git(unwrapped, state, payload_cwd, sid, ctx, env_config)
         if ev is not None:
             ctx.events.append(ev)
 
