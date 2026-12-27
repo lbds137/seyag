@@ -106,7 +106,7 @@
 # call, with no owner turn, compaction or `keep` call between them (a
 # task-notification turn, and a no-origin user entry whose text starts with
 # `<command-name>`, `<local-command` or `<bash-input>`, are skipped over; any other
-# genuine user entry ends the walk as ok); (d) no background shell task the
+# genuine user entry ends the walk as ok); (d) no background task the
 # transcript shows is still running (`handback_tasks.live_task_ids`; any error there
 # counts as none live); (e) the fire-once memory: the state file
 # ${XDG_STATE_HOME:-~/.local/state}/seyag/handoff-pick-check/<transcript
@@ -133,7 +133,7 @@
 # future, conditional, and boundary-forecast markers outside `;`-bounded `because`/
 # `since` rationales) (`SYG_PROSE_PICK_RE` replaces the per-sentence
 # case-insensitive Python regex; an invalid regex falls back to the default).
-# If a background shell task is still live
+# If a background task is still live
 # (`handback_tasks.live_task_ids`), the stop passes and records the turn start's byte
 # offset in `<transcript basename>.prose-owed`; a later no-handoff turn without an
 # emitter call carries the obligation forward and fires `prose:owed` once live work
@@ -141,9 +141,8 @@
 # that offset, or aging out of the 4 MB tail cancels `.prose-owed`. Fire-once memory:
 # `<transcript basename>.prose` holds the turn start's byte offset once `prose:emitter`
 # or `prose:owed` has fired, so the next stop of that turn proceeds. Known residuals,
-# accepted: a forecast without a future marker can fire (block-once bounds it), a
-# pick named only as `keep` is not detected, and the live-task check is blind to
-# Monitor and async-Agent tasks (TASK-254).
+# accepted: a forecast without a future marker can fire (block-once bounds it), and
+# a pick named only as `keep` is not detected.
 #
 # Next-unit trigger (component `next-unit`, on in `full`; `SYG_DISABLE=next-unit`
 # turns it off). Emitter mode only, only when the turn wrote no handoff (the
@@ -167,7 +166,7 @@
 # exists for), and the naming must sit in the CLOSING, so work started after
 # the naming (a later tool call) structurally excludes it; pick-label closings
 # ("Next-session pick: /clear") stay prose-pick's — the pick-token veto keeps
-# this trigger out of their way. If a background shell task is still live
+# this trigger out of their way. If a background task is still live
 # (`handback_tasks.live_task_ids`), the stop passes and records the turn
 # start's byte offset in `<transcript basename>.next-owed` (same cancel rules
 # as `.prose-owed`: an emitter call, a genuine owner turn, a `compact_boundary`

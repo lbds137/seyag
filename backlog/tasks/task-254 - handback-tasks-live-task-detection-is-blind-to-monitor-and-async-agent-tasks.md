@@ -1,9 +1,10 @@
 ---
 id: TASK-254
 title: 'handback_tasks: live-task detection is blind to Monitor and async Agent tasks'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-26T16:08:00Z'
+updated_date: '2026-12-27T11:18:00Z'
 labels:
   - hooks
   - lane-a
@@ -31,3 +32,9 @@ Why it is not a one-line fix:
 
 Fix shape: identify the Monitor and async-Agent terminal records (capture them live); have `scan_entries` track those ids and end them only on their own terminal record (a status-less Monitor event keeps the task live); add probe cases to both the `handoff-pick-check` and `handback-live-task-gate` probes; replay both hooks.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-27: shipped in 0.12.14. Live captures: a Monitor's stream end sends status completed; expiry sends no status, only an event '[Monitor expired after ...]'; TaskStop is already covered by its result text. Lifecycle regex copied from the 2.1.358 binary. Replay: handoff-pick-check 12/276 turn ends tripped both before and after; handback gate 22 recorded hand-backs judged the same.
+<!-- SECTION:NOTES:END -->

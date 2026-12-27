@@ -148,6 +148,7 @@ def check(payload_text):
             lines.append("    " + task_id + "  " + label)
     lines.append("Your report would reach the caller while they run, and a second hand-back after they finish is refused by the harness, so your final result would be lost.")
     lines.append("Stop each one now: load TaskStop (ToolSearch \"select:TaskStop\"), then TaskStop with task_id <id>. If you need its output, read its output file first, then stop it. Then hand back.")
+    lines.append("A child agent whose result you still need is the exception: wait for its completion notice instead of stopping it.")
     lines.append("Refusal " + str(new_count) + " of " + str(max_denies)
                  + "; after that the hand-back passes. Off switch: SYG_DISABLE=handback-tasks.")
     return (2, "", "\n".join(lines) + "\n")

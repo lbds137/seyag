@@ -862,6 +862,30 @@ tx_notif "$f" b1; tx_text "$f" "b1 finished."
 XDG_STATE_HOME="$TMP/state18-13b" check 2 "stale-pick: b9 ended by a queued mid-turn notification, blocks" "$f" "" \
   'the pick went stale on a notification turn'
 
+# Case 13c/13d: a Monitor launched this session. Its own status-less event starts the turn
+# (still live, silent); its expiry notice ends it (blocks, as case 13).
+tx_mon_notif() { # $1=out $2=event text: a Monitor m9 notification turn start, no status
+  local body
+  body=$(printf '<task-notification>\n<task-id>m9</task-id>\n<summary>Monitor event: "w"</summary>\n<event>%s</event>\n</task-notification>' "$2")
+  printf '{"type":"user","isMeta":null,"origin":{"kind":"task-notification"},"message":{"content":%s}}\n' \
+    "$(jsonstr "$body")" >> "$1"
+}
+tx_mon_base() { # $1=out: a clear pick, then a Monitor m9 launch
+  : > "$1"; tx_human "$1"
+  tx_bash "$1" t1 "pick-note clear"; tx_result "$1" t1
+  tx_text "$1" "Done."
+  printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t9","name":"Monitor","input":{"command":"tail -f build.log","description":"w"}}]}}' >> "$1"
+  printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t9","content":"Monitor started"}]},"toolUseResult":{"taskId":"m9","timeoutMs":5000,"persistent":false}}' >> "$1"
+}
+f="$TMP/s18-13c.jsonl"; tx_mon_base "$f"
+tx_mon_notif "$f" "probe-event"; tx_text "$f" "Saw an event."
+XDG_STATE_HOME="$TMP/state18-13c" check 0 "stale-pick: live Monitor m9, its status-less event turn passes" "$f"
+
+f="$TMP/s18-13d.jsonl"; tx_mon_base "$f"
+tx_mon_notif "$f" "[Monitor expired after 5s with 1 event delivered. Re-arm it if you still need the watch.]"; tx_text "$f" "Saw an event."
+XDG_STATE_HOME="$TMP/state18-13d" check 2 "stale-pick: Monitor m9 expiry notice ends it, blocks" "$f" "" \
+  'the pick went stale on a notification turn'
+
 # Case 14: the component switched off by SYG_DISABLE passes the base fixture.
 XDG_STATE_HOME="$TMP/state18-14" SYG_DISABLE=stale-pick check 0 "stale-pick: SYG_DISABLE=stale-pick passes base" "$S18"
 unset SYG_DISABLE

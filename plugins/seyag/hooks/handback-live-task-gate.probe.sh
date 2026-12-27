@@ -326,6 +326,33 @@ count=$((count + 1))
 got=$(printf '%s\n%s\n' "$LT_LAUNCH" "$LT_QUEUED_HUMAN" | env -u HT_TRANSCRIPT python3 -I -B -c "$LT_PY" "$LT_LIB" 2>&1)
 if [ "$got" = '["b1"]' ]; then echo "PASS [live_task_ids: queued attachment with human origin leaves b1 live]: $got"; else echo "FAIL [live_task_ids: queued attachment with human origin] want [\"b1\"] got: $got"; fail=1; fi
 
+# Monitor and async Agent ownership, and each of their end records.
+LT_MON='{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tum","content":"Monitor started"}]},"toolUseResult":{"taskId":"m1","timeoutMs":5000,"persistent":false}}'
+LT_AGENT='{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tua","content":"Async agent launched"}]},"toolUseResult":{"isAsync":true,"status":"async_launched","agentId":"a1"}}'
+lt_note() { # <notification body, JSON-escaped>
+  printf '{"type":"user","origin":{"kind":"task-notification"},"message":{"content":"<task-notification>\\n%s\\n</task-notification>"}}' "$1"
+}
+lt_row() { # <label> <want> <entry lines...>
+  local label=$1 want=$2 got
+  shift 2
+  count=$((count + 1))
+  got=$(printf '%s\n' "$@" | env -u HT_TRANSCRIPT python3 -I -B -c "$LT_PY" "$LT_LIB" 2>&1)
+  if [ "$got" = "$want" ]; then echo "PASS [live_task_ids: $label]: $got"; else echo "FAIL [live_task_ids: $label] want $want got: $got"; fail=1; fi
+}
+MON_HEAD='<task-id>m1</task-id>\n<summary>Monitor event: \"w\"</summary>\n'
+lt_row "Monitor launch alone leaves m1 live" '["m1"]' "$LT_MON"
+lt_row "Monitor event leaves m1 live" '["m1"]' "$LT_MON" "$(lt_note "$MON_HEAD<event>probe-event</event>")"
+lt_row "Monitor expiry ends m1" '[]' "$LT_MON" "$(lt_note "$MON_HEAD<event>[Monitor expired after 5s with 1 event delivered. Re-arm it if you still need the watch.]</event>")"
+lt_row "Monitor auto-stop ends m1" '[]' "$LT_MON" "$(lt_note "$MON_HEAD<event>[Monitor stopped — too much output]</event>")"
+lt_row "Monitor stream end ends m1" '[]' "$LT_MON" "$(lt_note '<task-id>m1</task-id>\n<status>completed</status>\n<summary>Monitor \"w\" stream ended</summary>')"
+lt_row "async Agent launch alone leaves a1 live" '["a1"]' "$LT_AGENT"
+lt_row "killed notice ends async Agent a1" '[]' "$LT_AGENT" "$(lt_note '<task-id>a1</task-id>\n<status>killed</status>')"
+
+# The gate itself refuses on a live Monitor, with the child-agent sentence.
+agent_t s17 a1 '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"tu17","name":"Monitor","input":{"command":"tail -f build.log","description":"Watch build events","persistent":false}}]}}' '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu17","content":"Monitor started"}]},"toolUseResult":{"taskId":"mfake1701","timeoutMs":5000,"persistent":false}}'
+hook s17 a1
+expect "17 live Monitor blocks, with the child-agent sentence" 2 "mfake1701  Watch build events" "A child agent whose result you still need is the exception: wait for its completion notice instead of stopping it."
+
 echo "---"
 echo "$count cases"
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }
