@@ -88,7 +88,9 @@
 # `env SYG_ALLOW_RM=1 rm -r x`, `SYG_ALLOW_RM=1 find ... | xargs rm`) or the wrapper it
 # prefixes (`SYG_ALLOW_RM=1 bash -c '...'`). Another delete in the same command still
 # blocks, and the token in a comment, a quoted string or an `export` approves nothing.
-# Fail-open: no python3/jq, unparsable input or command, lib import failure → exit 0.
+# Fail-open: no python3/jq, unparsable input or command → exit 0. An error while judging a
+# command is not one of these: under run.sh this hook fails closed (events.json "onFailure":
+# "block"), so the call is blocked and the message names the error.
 
 set -uo pipefail
 command -v jq >/dev/null 2>&1 || exit 0

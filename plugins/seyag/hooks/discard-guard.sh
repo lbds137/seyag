@@ -146,8 +146,11 @@
 #     the guard judges at all.
 #
 # FAIL-OPEN:
-#   Malformed JSON, a non-Bash tool, no command, missing jq/python3/git, or any
-#   internal error -> exit 0 with nothing on stdout or stderr.
+#   Malformed JSON, a non-Bash tool, no command or missing jq/python3/git ->
+#   exit 0 with nothing on stdout or stderr.
+#   An error while judging a command is not one of these: under run.sh this hook
+#   fails closed (events.json "onFailure": "block"), so the call is blocked and
+#   the message names the error. Run directly, the wrapper still exits 0.
 #
 # Fixture check: run hooks/discard-guard.probe.sh after ANY edit.
 

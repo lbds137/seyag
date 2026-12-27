@@ -1,5 +1,5 @@
 {
-  "description": "Seyag portable guard and reminder hooks (from Tzurot). Each hook yields to a project-local .claude/hooks/<name>.sh when one exists.",
+  "description": "Seyag portable guard and reminder hooks (from Tzurot). Each hook yields to a project-local .claude/hooks/<name>.sh that the project's settings wire.",
   "hooks": {
     "SessionStart": [
       {
@@ -150,7 +150,8 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" discard-guard",
-            "runner": "python"
+            "runner": "python",
+            "onFailure": "block"
           },
           {
             "type": "command",
@@ -166,7 +167,8 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" force-push-guard",
-            "runner": "python"
+            "runner": "python",
+            "onFailure": "block"
           },
           {
             "type": "command",
