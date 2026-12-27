@@ -28,5 +28,6 @@ Relayed from a read-only audit by another session, 2026-12-27; the audit claims 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+README, docs/install.md, docs/hooks.md and the clean-home install run are done in the TASK-616 PR; left: the repo settings (description, topics, homepage) after merge.
 Merged in #985 (dbdab275). The repository description, topics and homepage were set on 2026-12-27 after the owner approved.
 <!-- SECTION:NOTES:END -->
