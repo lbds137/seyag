@@ -57,7 +57,10 @@ check() { # $1=expected_exit $2=label $3=transcript $4=stop_active $5+=stderr re
 # Hermetic: ambient lane vars must not flip the legacy cases' advice, and the
 # ambient quiet-hours knobs must not arm the window cases below.
 unset SYG_BQ_NO_RC_LANES ANTHROPIC_BASE_URL SYG_BQ_PENDING_MARKERS \
-  SYG_ASK_QUIET_WINDOW SYG_ASK_QUIET_NOW SYG_ASK_QUIET_OWNER_ACTIVE_MIN
+  SYG_ASK_QUIET_WINDOW SYG_ASK_QUIET_NOW SYG_ASK_QUIET_OWNER_ACTIVE_MIN \
+  SYG_CONTEXT_BLOCK_PATHS SYG_CONTEXT_BLOCK_CMDS SYG_PICK_CMD
+# A block with a session id writes an ask marker: never into the real state dir.
+export SYG_STATE_DIR="$TMP/state-default"
 
 # --- 1. the core fire case ---------------------------------------------------
 mktx "$TMP/a.jsonl" "Both approaches work here. Should I use X or Y?"
@@ -776,5 +779,120 @@ check 2 "let-me-know closing keeps the formal-channel advice" "$TMP/t589-let-me-
     "$(jsonstr "Ready?")"
 } > "$TMP/t589-push-short.jsonl"
 check 2 "short closing is not credited by a containing push" "$TMP/t589-push-short.jsonl"
+
+# --- 16. record-keeping after a delivered SendMessage (TASK-606) ---------------
+# rk_tx OUT CALL...: a turn of tool calls closed by a reworded question. Each
+# CALL is "<tool>|<input JSON>|<result>": ok, err, deny (a deny-marked result
+# that is not errored) or none (no result row).
+RK_ASK='SendMessage|{"message":"Option A or option B for the cache layer? I recommend A."}|ok'
+RK_PUSH="PushNotification|${RK_ASK#*|}"
+RK_NOTE='Bash|{"command":"claude-role --need \"cache layer; A or B\" 2>&1"}|ok'
+RK_EDIT='Edit|{"file_path":"/srv/demo/handoffs/worker.md"}|ok'
+RK_READ='Read|{"file_path":"/srv/demo/src/app.py"}|ok'
+rk_tx() {
+  local out=$1 call name rest input res n=0
+  shift
+  {
+    echo '{"type":"user","isMeta":null,"message":{"content":"go"}}'
+    for call in "$@"; do
+      n=$((n + 1))
+      name=${call%%|*} rest=${call#*|}
+      input=${rest%|*} res=${rest##*|}
+      jq -nc --arg id "k$n" --arg n "$name" --argjson in "$input" \
+        '{type: "assistant", message: {content: [{type: "tool_use", id: $id, name: $n, input: $in}]}}'
+      [ "$res" = none ] || jq -nc --arg id "k$n" --arg r "$res" \
+        '{type: "user", isMeta: null, message: {content: [{type: "tool_result", tool_use_id: $id, is_error: ($r == "err"),
+          content: (if $r == "deny" then "QUIET HOURS (ask-quiet-hours): waits" else "ok" end)}]}}'
+    done
+    echo '{"type":"assistant","message":{"content":[{"type":"text","text":"The rest is done. Which of the two caching designs do you want?"}]}}'
+  } > "$out"
+}
+rk() { # $1=expected_exit $2=label $3+=calls
+  local want=$1 label=$2
+  shift 2
+  rk_tx "$TMP/rk.jsonl" "$@"
+  check "$want" "$label" "$TMP/rk.jsonl"
+}
+bash_call() { jq -nr --arg c "$1" '"Bash|" + ({command: $c} | tojson) + "|ok"'; }
+
+export SYG_BQ_NO_RC_LANES='no-rc\.example' ANTHROPIC_BASE_URL='https://no-rc.example/v1'
+export SYG_CONTEXT_BLOCK_PATHS=':*/handoffs/*:/srv/notes/*.md' SYG_CONTEXT_BLOCK_CMDS=':handoff-write --note' SYG_PICK_CMD='session-pick'
+rk 0 "NO_RC record-keeping: send, claude-role note, handoff Edit, reworded question credits" "$RK_ASK" "$RK_NOTE" "$RK_EDIT"
+rk 0 "NO_RC record-keeping: send, Read, claude-role note, reworded question credits" "$RK_ASK" "$RK_READ" "$RK_NOTE"
+rk 2 "NO_RC record-keeping: an ordinary Bash command after the note fires" "$RK_ASK" "$RK_NOTE" "$(bash_call 'make build')"
+rk 2 "NO_RC record-keeping: an Edit of a source file after the note fires" "$RK_ASK" "$RK_NOTE" 'Edit|{"file_path":"/srv/demo/src/app.py"}|ok'
+rk 2 "NO_RC record-keeping: another tool (Agent) after the note fires" "$RK_ASK" "$RK_NOTE" 'Agent|{"prompt":"x"}|ok'
+rk 0 "NO_RC record-keeping: send, note, then a refused second SendMessage credits" "$RK_ASK" "$RK_NOTE" "${RK_ASK%|ok}|err"
+rk 0 "NO_RC record-keeping: errored and deny-marked work is neutral" "$RK_ASK" "$RK_NOTE" 'Bash|{"command":"make build"}|err' 'Agent|{"prompt":"x"}|deny'
+rk 2 "NO_RC record-keeping: an errored note is no record write" "$RK_ASK" "${RK_NOTE%|ok}|err" "$RK_READ"
+rk 2 "NO_RC record-keeping: an errored send never credits" "${RK_ASK%|ok}|err" "$RK_NOTE"
+rk 2 "NO_RC record-keeping: a note BEFORE the send does not count as one after it" "$RK_NOTE" "$RK_ASK" "$RK_READ"
+rk 0 "NO_RC record-keeping: Grep, Glob, ToolSearch, TaskStop are neutral" "$RK_ASK" 'Grep|{"pattern":"x"}|ok' 'Glob|{"pattern":"x"}|ok' 'ToolSearch|{"query":"x"}|ok' 'TaskStop|{"task_id":"b1"}|ok' "$RK_NOTE"
+# Record-write paths, one tool each.
+rk 0 "NO_RC record-keeping: Write to a later PATHS glob credits" "$RK_ASK" 'Write|{"file_path":"/srv/notes/a.md"}|ok'
+rk 0 "NO_RC record-keeping: MultiEdit of a handoff path credits" "$RK_ASK" 'MultiEdit|{"file_path":"/srv/demo/handoffs/a.md"}|ok'
+rk 0 "NO_RC record-keeping: NotebookEdit notebook_path credits" "$RK_ASK" 'NotebookEdit|{"notebook_path":"/srv/demo/handoffs/a.ipynb"}|ok'
+rk 0 "NO_RC record-keeping: a /backlog/ path credits" "$RK_ASK" 'Edit|{"file_path":"/srv/demo/backlog/tasks/t-1.md"}|ok'
+rk 2 "NO_RC record-keeping: a /../ path never matches" "$RK_ASK" 'Edit|{"file_path":"/srv/demo/handoffs/../src/app.py"}|ok'
+rk 2 "NO_RC record-keeping: a /../ walk out of backlog never matches" "$RK_ASK" 'Edit|{"file_path":"/srv/demo/backlog/../src/app.py"}|ok'
+# Record-write commands.
+rk 2 "NO_RC record-keeping: a chained claude-role command fires" "$RK_ASK" "$(bash_call 'claude-role --stamp ; make build')"
+# shellcheck disable=SC2016 # command text under test, never expanded here
+for cmd in 'claude-role --stamp && make' 'claude-role --stamp | sh' 'claude-role --stamp > f' 'claude-role --stamp & make' \
+  'claude-role --need $(make)' 'claude-role --need `make`' $'claude-role --stamp\nmake' 'claude-role --need "a" ; make "b"' \
+  'claude-role --need \"a ; make' 'claude-role --need "a ; make' 'claude-roles --stamp' 'xclaude-role --stamp' 'session-pick clear; make' 'session-pick now' \
+  'echo handoff-write --note'; do
+  rk 2 "NO_RC record-keeping: not a record write: $(printf '%q' "$cmd")" "$RK_ASK" "$(bash_call "$cmd")"
+done
+for cmd in "claude-role --need 'a; b | c'" 'claude-role --need "a (b) & c > d"' 'claude-role --need a\;b' 'claude-role --stamp 2>&1' \
+  'handoff-write --note done; ls' 'session-pick clear' 'session-pick compact' 'session-pick keep'; do
+  rk 0 "NO_RC record-keeping: a record write: $(printf '%q' "$cmd")" "$RK_ASK" "$(bash_call "$cmd")"
+done
+SYG_PICK_CMD='' rk 2 "NO_RC record-keeping: no SYG_PICK_CMD, no pick credit" "$RK_ASK" "$(bash_call ' keep')"
+rk 2 "NO_RC record-keeping: PushNotification gets no record-keeping credit" "$RK_PUSH" "$RK_NOTE" "$RK_EDIT"
+unset SYG_BQ_NO_RC_LANES ANTHROPIC_BASE_URL
+rk 2 "RC lane: push, note, handoff Edit, reworded question still fires" "$RK_PUSH" "$RK_NOTE" "$RK_EDIT"
+rk 2 "RC lane: a SendMessage with record-keeping after it still fires" "$RK_ASK" "$RK_NOTE" "$RK_EDIT"
+unset SYG_CONTEXT_BLOCK_PATHS SYG_CONTEXT_BLOCK_CMDS SYG_PICK_CMD
+
+# --- 17. the banner's already-sent line and the ask marker (TASK-606) ----------
+check 2 "RC banner: an already-sent ask is one line and a second stop" "$TMP/a.jsonl" "" \
+  'If you already sent the ask' 'say so in one line'
+SYG_BQ_NO_RC_LANES='no-rc\.example' ANTHROPIC_BASE_URL='https://no-rc.example/v1' \
+  check 2 "NO_RC banner: an already-sent ask is one line and a second stop" "$TMP/a.jsonl" "" \
+  'If you already sent the ask' 'say so in one line'
+SD="$TMP/state"
+mark() { # $1=label $2=want_exit $3=transcript $4=session_id ("" omits it) $5=marker file $6=want content ("" = absent)
+  local got body
+  jq -nc --arg t "$3" --arg s "$4" --argjson a "${MARK_ACTIVE:-false}" '{stop_hook_active: $a, transcript_path: $t} + (if $s == "" then {} else {session_id: $s} end)' \
+    | SYG_STATE_DIR="${MARK_DIR:-$SD}" "$HOOK" >/dev/null 2>"$TMP/stderr.out"
+  got=$?
+  body=$(tr '\n' ' ' 2>/dev/null <"$5")
+  if [ "$got" = "$2" ] && [ "${body% }" = "$6" ] && { [ "$2" = 0 ] || grep -q 'BLOCKING QUESTION' "$TMP/stderr.out"; }; then
+    echo "ok   [$got]: $1"
+  else
+    echo "FAIL [exit=$got want=$2 marker=[$body] want=[$6]]: $1"; fail=1
+  fi
+}
+mark "a passing stop writes no ask marker" 0 "$TMP/d.jsonl" s0 "$SD/context-block-ask-s0" ""
+mark "RC lane block writes the ask marker with both tools" 2 "$TMP/a.jsonl" s1 "$SD/context-block-ask-s1" "AskUserQuestion PushNotification"
+SYG_BQ_NO_RC_LANES='no-rc\.example' ANTHROPIC_BASE_URL='https://no-rc.example/v1' \
+  mark "NO_RC block writes the ask marker with SendMessage, session id folded" 2 "$TMP/a.jsonl" 'a/../b c' "$SD/context-block-ask-a_.._b_c" "SendMessage"
+[ "$(stat -c %a "$SD")" = 700 ] && echo "ok: the state dir is created 0700" || { echo "FAIL: state dir mode $(stat -c %a "$SD")"; fail=1; }
+MARK_DIR="$TMP/state-nosid" mark "no session id: still blocks" 2 "$TMP/a.jsonl" "" "$TMP/state-nosid/context-block-ask-" ""
+[ ! -e "$TMP/state-nosid" ] && echo "ok: no session id writes nothing" || { echo "FAIL: no session id wrote state"; fail=1; }
+: >"$TMP/victim"
+ln -s "$TMP/victim" "$SD/context-block-ask-s2"
+mark "a symlinked marker is not written through" 2 "$TMP/a.jsonl" s2 "$TMP/victim" ""
+ln -s "$SD" "$TMP/state-link"
+MARK_DIR="$TMP/state-link" mark "a symlinked state dir gets no marker" 2 "$TMP/a.jsonl" s3 "$SD/context-block-ask-s3" ""
+# An unused marker must not outlive the turn: every stop removes it first.
+for s in s5 s6 s7 s8 other; do echo SendMessage >"$SD/context-block-ask-$s"; done
+mark "a passing stop removes a stale ask marker" 0 "$TMP/d.jsonl" s5 "$SD/context-block-ask-s5" ""
+MARK_ACTIVE=true mark "a stop_hook_active stop removes a stale ask marker" 0 "$TMP/a.jsonl" s6 "$SD/context-block-ask-s6" ""
+mark "a stop with no transcript removes a stale ask marker" 0 "$TMP/absent.jsonl" s7 "$SD/context-block-ask-s7" ""
+MARK_DIR="$TMP/state-link" mark "a stale ask marker behind a symlinked state dir is left alone" 0 "$TMP/d.jsonl" s8 "$SD/context-block-ask-s8" "SendMessage"
+mark "another session's ask marker is left alone" 0 "$TMP/d.jsonl" s5 "$SD/context-block-ask-other" "SendMessage"
+MARK_DIR="$TMP/victim/state" mark "an uncreatable state dir fails open to the block text" 2 "$TMP/a.jsonl" s4 "$TMP/victim/state/x" ""
 
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

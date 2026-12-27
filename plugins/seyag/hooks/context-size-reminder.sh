@@ -40,8 +40,9 @@
 # marker's stored TOTAL.
 #
 # Opt-in stop state (SYG_CONTEXT_BLOCK_STOP=1): once the handoff is written the
-# gate keeps the session stopped for a fresh start (only readers, a further
-# handoff write and "<SYG_PICK_CMD> clear" pass). This hook then tells the
+# gate keeps the session stopped for a fresh start (only readers, record calls,
+# a demanded ask, a further handoff write and "<SYG_PICK_CMD> clear" pass).
+# This hook then tells the
 # session so on every prompt, ahead of the soft cooldown, instead of falling
 # through to the soft tier — unless a compact_boundary newer than the done
 # marker's epoch released the stop (the gate removes the markers then). A

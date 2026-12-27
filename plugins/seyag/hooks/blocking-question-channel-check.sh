@@ -76,6 +76,22 @@
 # On no-RC lanes the same credit shape covers SendMessage (the lane's formal
 # channel); answered AskUserQuestions set no answered-ask bar there, since the
 # owner never saw one.
+# Record-keeping after the send (TASK-606, no-RC lanes and SendMessage only):
+# a delivered SendMessage also credits, whatever the closing's words, when at
+# least one record write follows it and every later tool_use is a record write
+# or neutral. Record writes: a Write/Edit/MultiEdit/NotebookEdit of a
+# SYG_CONTEXT_BLOCK_PATHS or /backlog/ path (never one holding /../), a single
+# claude-role command, a command with a SYG_CONTEXT_BLOCK_CMDS prefix (a literal
+# prefix, so a chained one counts whole, as in context-block-gate.sh), and
+# "$SYG_PICK_CMD clear|compact|keep". Neutral: Read, Grep, Glob, ToolSearch,
+# TaskStop, and any call whose result is errored or deny-marked. Neutral calls
+# alone grant nothing: a send, then a Read, then a different question fires.
+# Ask marker (TASK-606): every block writes the tools it asked for (SendMessage
+# on a no-RC lane, else AskUserQuestion and PushNotification) to
+# context-block-ask-<session> in SYG_STATE_DIR, and context-block-gate.sh lets
+# one such call through a full context. Every stop, passing or not, first
+# removes this session's marker, so an unused one ends with its turn. No session
+# id or an unusable state dir writes nothing; the block itself is unaffected.
 # Bounds: a push as the turn's last tool_use credits a
 # closing question even when its text differs (the owner ruling's literal
 # timing rule), and an answered ask followed only by the closing still credits
@@ -113,8 +129,21 @@ set -uo pipefail
 
 INPUT=$(cat)
 
+# One jq for both fields; the session id is folded as context-block-gate.sh
+# folds it. A failed jq leaves both empty.
+{ IFS= read -r ACTIVE; IFS= read -r SID; } < <(jq -r '(.stop_hook_active // false),
+  (.session_id // "" | gsub("[^A-Za-z0-9._-]"; "_"))' <<<"$INPUT" 2>/dev/null)
+
+# Every stop, passing ones included, first removes this session's ask marker:
+# one left unused would let a call through a context block armed much later.
+STATE_DIR="${SYG_STATE_DIR:-/tmp/claude-$UID}"
+ASK_MARKER="$STATE_DIR/context-block-ask-$SID"
+if [ -n "$SID" ] && [ ! -L "$STATE_DIR" ] && [ -O "$STATE_DIR" ] \
+  && { [ -e "$ASK_MARKER" ] || [ -L "$ASK_MARKER" ]; }; then
+  rm -f -- "$ASK_MARKER" 2>/dev/null || true
+fi
+
 # Already blocked once this turn-end → allow the stop (no infinite loop).
-ACTIVE=$(jq -r '.stop_hook_active // false' <<<"$INPUT" 2>/dev/null || echo "false")
 [ "$ACTIVE" = "true" ] && exit 0
 
 TRANSCRIPT=$(jq -r '.transcript_path // empty' <<<"$INPUT" 2>/dev/null || echo "")
@@ -135,7 +164,7 @@ if [ -n "${SYG_BQ_NO_RC_LANES:-}" ] && [ -n "${ANTHROPIC_BASE_URL:-}" ]; then
 fi
 
 VERDICT=$(TRANSCRIPT="$TRANSCRIPT" LAM="$LAM" NO_RC="$LANE_NO_RC" python3 -I "${SYG_PY_CACHE_ARG:--B}" << 'PYEOF'
-import json, os, re, sys
+import fnmatch, json, os, re, sys
 from datetime import datetime
 
 path = os.environ["TRANSCRIPT"]
@@ -268,7 +297,7 @@ def _has_deny_marker(rc):
     return False
 
 
-tool_uses = []     # (idx, name, id, msg)
+tool_uses = []     # (idx, name, id, msg, input)
 tool_results = {}  # tool_use_id -> (idx, is_error, deny_marked)
 seq = 0
 for entry in turn:
@@ -292,11 +321,13 @@ for entry in turn:
             tid = tid if isinstance(tid, str) and tid else None
             name = block.get("name")
             msg = None
+            inp = block.get("input")
+            if not isinstance(inp, dict):
+                inp = {}
             if name in ("PushNotification", "SendMessage"):
-                inp = block.get("input")
-                if isinstance(inp, dict) and isinstance(inp.get("message"), str) and inp["message"]:
+                if isinstance(inp.get("message"), str) and inp["message"]:
                     msg = inp["message"]
-            tool_uses.append((seq, name, tid, msg))
+            tool_uses.append((seq, name, tid, msg, inp))
             seq += 1
         elif etype == "user" and btype == "tool_result":
             tid = block.get("tool_use_id")
@@ -311,7 +342,7 @@ for entry in turn:
 answered_ask_result_idx = max(
     (
         tool_results[tid][0]
-        for _, name, tid, _ in tool_uses
+        for _, name, tid, _, _ in tool_uses
         if name == "AskUserQuestion"
         and "AskUserQuestion" in FORMAL_TOOLS  # no-RC lanes: never saw the ask
         and tid is not None
@@ -352,10 +383,81 @@ def _lag_credit(u_idx, tid):
     return tid not in tool_results and u_idx == last_tool_idx
 
 
+# Record-keeping after a delivered SendMessage (TASK-606; no-RC lanes only).
+NEUTRAL_TOOLS = {"Read", "Grep", "Glob", "ToolSearch", "TaskStop"}
+WRITE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
+
+
+def _env_list(name):
+    return [e for e in os.environ.get(name, "").split(":") if e]
+
+
+def _record_path(path):
+    """A handoff file (SYG_CONTEXT_BLOCK_PATHS) or a backlog/ file."""
+    if not isinstance(path, str) or "/../" in path:
+        return False
+    return "/backlog/" in path or any(
+        fnmatch.fnmatchcase(path, pat) for pat in _env_list("SYG_CONTEXT_BLOCK_PATHS")
+    )
+
+
+def _single_claude_role(cmd):
+    """One claude-role command: no newline and, outside quotes, no shell
+    operator or command substitution; a trailing 2>&1 is allowed."""
+    cmd = re.sub(r"\s2>&1\Z", "", cmd)
+    if "\n" in cmd or not re.match(r"claude-role(\s|\Z)", cmd):
+        return False
+    quote, i = "", 0
+    while i < len(cmd):
+        ch = cmd[i]
+        if ch == "\\" and quote != "'":
+            i += 1
+        elif quote:
+            if ch == quote:
+                quote = ""
+        elif ch in "'\"":
+            quote = ch
+        elif ch in "|&;<>()`":
+            return False
+        i += 1
+    return not quote
+
+
+def _record_command(cmd):
+    if not isinstance(cmd, str):
+        return False
+    if any(cmd.startswith(p) for p in _env_list("SYG_CONTEXT_BLOCK_CMDS")):
+        return True
+    cmd = cmd.strip()
+    pick = os.environ.get("SYG_PICK_CMD", "")
+    if pick and "\n" not in pick and cmd in {pick + " " + w for w in ("clear", "compact", "keep")}:
+        return True
+    return _single_claude_role(cmd)
+
+
+def _neutral(use):
+    """A call that changed nothing: it neither grants nor spoils the credit."""
+    _, name, tid, _, _ = use
+    return name in NEUTRAL_TOOLS or (tid in tool_results and not _ok_result(tid))
+
+
+def _record_write(use):
+    _, name, _, _, inp = use
+    if name in WRITE_TOOLS:
+        return _record_path(inp.get("file_path") or inp.get("notebook_path"))
+    return name == "Bash" and _record_command(inp.get("command"))
+
+
+def _only_record_keeping_after(u_idx):
+    """At least one record write after u_idx, and nothing but those and neutral calls."""
+    later = [u for u in tool_uses if u[0] > u_idx and not _neutral(u)]
+    return bool(later) and all(_record_write(u) for u in later)
+
+
 def used_formal_channel(closing_q):
     if "AskUserQuestion" in FORMAL_TOOLS and any(
         (_ok_result(tid) and last_tool_idx < tool_results[tid][0]) or _lag_credit(u_idx, tid)
-        for u_idx, name, tid, _ in tool_uses
+        for u_idx, name, tid, _, _ in tool_uses
         if name == "AskUserQuestion"
     ):
         return True
@@ -365,11 +467,15 @@ def used_formal_channel(closing_q):
         and (
             (
                 _ok_result(tid)
-                and (u_idx == last_tool_idx or _same_question(msg, closing_q))
+                and (
+                    u_idx == last_tool_idx
+                    or _same_question(msg, closing_q)
+                    or (name == "SendMessage" and _only_record_keeping_after(u_idx))
+                )
             )
             or _lag_credit(u_idx, tid)
         )
-        for u_idx, name, tid, msg in tool_uses
+        for u_idx, name, tid, msg, _ in tool_uses
         if name in ("PushNotification", "SendMessage")
     ):
         return True
@@ -568,6 +674,25 @@ if [ "$WD_CLAIMED" = 0 ] && [ -n "$TRIPPED" ] \
   START_IT=1
 fi
 
+# write_ask_marker TOOL...: name the tools this block asks for in the ask
+# marker, one per line, so context-block-gate.sh lets one such call through.
+# The state dir is hardened as that gate does it.
+# Every failure returns quietly: the block text below prints whatever happens.
+write_ask_marker() {
+  [ -n "$SID" ] || return 0
+  # shellcheck disable=SC2174 # only the leaf holds state; parents take the default mode
+  mkdir -p -m 700 "$STATE_DIR" 2>/dev/null || return 0
+  [ ! -L "$STATE_DIR" ] && [ -O "$STATE_DIR" ] || return 0
+  chmod 700 "$STATE_DIR" 2>/dev/null || true
+  [ ! -L "$ASK_MARKER" ] || return 0
+  printf '%s\n' "$@" 2>/dev/null >"$ASK_MARKER" || true
+}
+if [ "$LANE_NO_RC" = 1 ]; then
+  write_ask_marker SendMessage
+else
+  write_ask_marker AskUserQuestion PushNotification
+fi
+
 if [ "$LANE_NO_RC" = 1 ]; then
 cat >&2 << 'MSG'
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -641,9 +766,9 @@ Re-surface the pending ask now, then end the turn normally:
     question, your recommendation, the exact command if there
     is one) so it can reach the owner.
 
-If the question was rhetorical, already answered, or not actually
-blocking, say so in one line and stop again (this gate fires only
-once per turn — the next stop proceeds).
+If you already sent the ask, or the question was rhetorical, already
+answered, or not actually blocking, say so in one line and stop again
+(this gate fires only once per turn — the next stop proceeds).
 MSG
 else
 cat >&2 << 'MSG'
@@ -656,9 +781,9 @@ Re-surface the pending ask now, then end the turn normally:
     owner away from the terminal; substitutes only where the toolset
     lacks AskUserQuestion
 
-If the question was rhetorical, already answered, or not actually
-blocking, say so in one line and stop again (this gate fires only
-once per turn — the next stop proceeds).
+If you already sent the ask, or the question was rhetorical, already
+answered, or not actually blocking, say so in one line and stop again
+(this gate fires only once per turn — the next stop proceeds).
 MSG
 fi
 # Quiet hours (TASK-583): the write-down guidance is lane-independent, so the
