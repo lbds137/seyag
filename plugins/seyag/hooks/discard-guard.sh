@@ -31,6 +31,10 @@
 #     or a single positional naming an existing path that is not a commit),
 #     `-f`/`--force`, or `-p`/`--patch`;
 #   - `switch` with `--discard-changes` or `-f`/`--force`.
+#   Under `xargs` or `parallel` more words reach git than the text shows (stdin,
+#   an arg file, `:::` inputs) and they can be paths: every `checkout` there is
+#   the path form, and no checkout or restore passes on its written paths being
+#   clean (a dirty written path still denies).
 #   `stash drop` and `stash clear` are settings ask rules, not judged here.
 #   Passes silently:
 #   - the effective dir's git common dir lies under a temp root (realpath of the
