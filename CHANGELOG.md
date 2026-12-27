@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.12.18 - 2026-12-27
+
+### Bug Fixes
+- **hooks:** `pr-merge-review-check` now arms on a merge with no PR number, or one that names a branch, when a comment holds an apostrophe or a quote is left open elsewhere in the command; an apostrophe in a comment also no longer makes it read a number out of heredoc prose (TASK-154) (#986)
+
 ## 0.12.17 - 2026-12-27
 
 ### Improvements

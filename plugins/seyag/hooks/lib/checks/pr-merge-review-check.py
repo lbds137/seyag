@@ -69,6 +69,7 @@ try:
         QUOTED_SPAN,
         _backtick_unescape,
         _command_pipelines,
+        _comment_ranges,
         _lexer_regions,
         _pipelines_context,
         _reads_script_from_stdin,
@@ -1244,6 +1245,20 @@ def heredoc_bodies_inert(text):
         return False
 
 
+def open_quote_left(text):
+    """True when a quote in `text` never closes, comments aside: an apostrophe
+    in `# it's` opens nothing. Comments are located with the heredoc bodies
+    blanked and only those are removed, so a quote in a body still counts."""
+    bodies = tuple(_strip_heredoc(text)[1])
+    kept = []
+    last = 0
+    for start, end in _comment_ranges(text, bodies).items():
+        kept.append(text[last:start])
+        last = end
+    kept.append(text[last:])
+    return strip_quoted("".join(kept)) is None
+
+
 def extract(text):
     """(number, delete_flag, all_numbers, numberless, repo, selector,
     invoke_count, selector_repo, numberless_count, chdir, fanout,
@@ -1251,9 +1266,11 @@ def extract(text):
 
     Resolution order, each step only when the previous found nothing:
     1. the precise invocation scan;
-    2. the permissive raw scan, when a quote left open anywhere in the
-       command makes the splitter drop everything after it (over-arm, never
-       arm-nothing). A quote inside a heredoc BODY is ignored only when no
+    2. the permissive raw scan, when the invocation scan saw no merge at all
+       and a quote is left open outside a comment (over-arm, never
+       arm-nothing). A merge the scan did see keeps its numberless or selector
+       reading: the raw scan reports neither, so it would arm nothing. A quote
+       inside a heredoc BODY is ignored only when no
        body can execute (no interpreter word, no substitution in an
        unquoted-delimiter body) — otherwise the raw check runs as before —
        so an apostrophe in a `--body-file - <<'EOF'` PR body no longer sends
@@ -1298,7 +1315,7 @@ def extract(text):
     quote_target = (
         strip_heredoc_bodies(text) if heredoc_bodies_inert(text) else text
     )
-    if strip_quoted(quote_target) is None:
+    if not invoke_count and open_quote_left(quote_target):
         return legacy_scan(text) + (
             False, "", "", 0, "", 0, False, False, False, False
         )

@@ -1138,6 +1138,26 @@ assert_exit "an apostrophe in a quoted-delimiter heredoc body exits 0" 0
 new_case; invoke "$(printf 'gh pr create --title t --body-file - <<EOF\n#406%ss lows: run gh pr merge <N> --disable-auto\ncapped at the 600 s per-probe limit\nEOF' "'")"
 assert_no_fetch "an apostrophe in an unquoted-delimiter heredoc body does not arm the gate"
 
+# TASK-154: an apostrophe in a comment opens no quote, and a merge the
+# invocation scan saw keeps its numberless or selector reading beside a quote
+# that really is open; the raw scan reports neither and armed nothing.
+new_case; SHIM_NUMBER_EXIT=0; SHIM_PR_NUMBER=4242
+invoke "$(printf '# it%ss ready\ngh pr merge --rebase' "'")"
+assert_pr "a numberless merge under a comment apostrophe arms the gate" 4242
+
+new_case; invoke "$(printf '# it%ss ready\ngh pr merge feature-x' "'")"
+assert_view_has "a selector merge under a comment apostrophe resolves the selector" 'feature-x'
+
+new_case; SHIM_NUMBER_EXIT=0; SHIM_PR_NUMBER=4242
+invoke "$(printf 'gh pr merge --rebase\necho %soops' "'")"
+assert_pr "a numberless merge before a really open quote arms the gate" 4242
+
+new_case; invoke "$(printf 'gh pr merge feature-x\necho %soops' "'")"
+assert_view_has "a selector merge before a really open quote resolves the selector" 'feature-x'
+
+new_case; invoke "$(printf '# #406%ss PR\ngh pr create --title t --body-file - <<%sEOF%s\nrun gh pr merge 600 later\nEOF' "'" "'" "'")"
+assert_no_fetch "a comment apostrophe does not send heredoc prose to the raw scan"
+
 new_case; invoke 'git commit -m "don'\''t gh pr merge 600 yet"'
 assert_no_fetch "an apostrophe inside a double-quoted argument does not arm the gate"
 
