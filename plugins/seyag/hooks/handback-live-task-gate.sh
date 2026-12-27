@@ -5,9 +5,9 @@
 # refusals per agent (default 3), then the hand-back passes.
 #
 # WHY:
-#   A subagent that starts a background shell task (Bash run_in_background) and
-#   hands back while it runs gets parked by the harness. When the task finishes
-#   the agent resumes, and its second SubagentHandback is refused ("one report
+#   A subagent that starts a background task (Bash run_in_background, Monitor or
+#   async Agent) and hands back while it runs gets parked by the harness. When
+#   the task finishes the agent resumes, and its second SubagentHandback is refused ("one report
 #   per result"), so the final report is lost. SubagentStop is too late: the
 #   report is already delivered through the SubagentHandback call by then. A
 #   PreToolUse deny on SubagentHandback holds the report (live captures on
@@ -16,8 +16,11 @@
 # THE RULE (judged by `hooks/lib/handback_tasks.py` on the agent's own
 # transcript, `<dir of transcript_path>/<session_id>/subagents/agent-<agent_id>.jsonl`):
 #   - A task is owned when a user entry's toolUseResult carries a
-#     backgroundTaskId. It is ended when a task-notification names it (unless
-#     that text's status is running or pending), or when a TaskStop or KillShell
+#     backgroundTaskId (Bash), a taskId with a persistent key (Monitor), or
+#     isAsync true with an agentId (async Agent). It is ended when a
+#     task-notification names it (unless that text's status is running or
+#     pending, or it is a status-less Monitor event with no harness
+#     stopped/timed out/expired notice), or when a TaskStop or KillShell
 #     call on it has a result whose text says "Successfully stopped task" or
 #     "is not running". Any other result leaves it live. Owned and not ended = live.
 #   - Any live task refuses the hand-back (exit 2, the ids and labels on stderr),
@@ -28,8 +31,9 @@
 #   - Other agents' tasks never block: only the agent's own transcript is read.
 #
 # KNOWN BOUNDS:
-#   - Only Bash run_in_background ownership is recognised. Nested Agent or Monitor
-#     launches were not observed in captures.
+#   - Bash run_in_background, Monitor and async Agent launches are recognised.
+#     An agent resumed by SendMessage after its completion notice is not counted
+#     again.
 #   - Notification statuses other than completed (failed, killed) are unobserved;
 #     any status except running or pending is taken as terminal.
 #   - The cap is per (session, agent) and counted in a state file at
@@ -38,7 +42,8 @@
 #     removed on a clean pass, so it stays only for an agent that hit the cap or
 #     never re-sent; nothing prunes it otherwise.
 #   - The hook reads transcripts, not live process state, so a task that died
-#     without a notification or a TaskStop stays live until the cap.
+#     without a notification or a TaskStop, or a Monitor or agent whose end
+#     notice never reaches the transcript, stays live until the cap.
 #
 # FAIL-OPEN:
 #   Not SubagentHandback, a missing or invalid session or agent id, a missing or

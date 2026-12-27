@@ -2,6 +2,11 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.12.14 - 2026-12-27
+
+### Bug Fixes
+- **hooks:** the handback gate and the handoff-pick exemption now count running Monitors and async Agents (TASK-254) (#981)
+
 ## 0.12.13 - 2026-12-27
 
 ### Features

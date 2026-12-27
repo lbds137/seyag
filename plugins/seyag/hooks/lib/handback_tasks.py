@@ -4,12 +4,19 @@ handback-live-task-gate.sh.
 Reads one agent transcript (env `HT_TRANSCRIPT`, a JSONL file) and prints one
 line per live task, `<id>\t<label>`, in launch order. Nothing when none is live.
 
-A task is OWNED by the agent when a user entry carries `toolUseResult` with a
-non-empty string `backgroundTaskId` (a Bash call with run_in_background). It is
-ENDED when either:
+A task is OWNED by the agent when a user entry carries `toolUseResult` with
+one of:
+  - a non-empty string `backgroundTaskId` (a Bash call with run_in_background);
+  - a non-empty string `taskId` and the key `persistent` (a Monitor);
+  - `isAsync` true and a non-empty string `agentId` (an async Agent).
+It is ENDED when either:
   (a) a `task-notification` entry (origin.kind) names it in a `<task-id>` tag,
-      unless that text's `<status>` is `running` or `pending` (a text with no
-      status tag ends it; the status is compared stripped and lowercased), or
+      unless that text's `<status>` is `running` or `pending` (the status is
+      compared stripped and lowercased). A text with no status tag ends it,
+      except a Monitor event (`<summary>Monitor event:`), which ends nothing
+      unless it carries a harness lifecycle notice (`[Monitor stopped`,
+      `[Monitor timed out` or `[Monitor expired` opening the `<event>` or a
+      line), or
   (b) a `TaskStop` or `KillShell` call on it has a tool_result whose text
       contains "Successfully stopped task" or "is not running". Any other
       result (another error, say) leaves the task live.
@@ -40,6 +47,10 @@ MAX_BYTES = 32 * 1024 * 1024
 TASK_ID = re.compile(r"<task-id>([^<]+)</task-id>")
 STATUS = re.compile(r"<status>([^<]*)</status>")
 NON_TERMINAL = frozenset(("running", "pending"))
+# A Monitor's status-less event notification, and the harness's own notices that
+# the Monitor is over (its lifecycle regex, read from Claude Code 2.1.358).
+MONITOR_EVENT = "<summary>Monitor event:"
+MONITOR_OVER = re.compile(r"(?:<event>|^)\s*\[Monitor (?:stopped|timed out|expired)", re.MULTILINE)
 ENDING_TOOLS = frozenset(("TaskStop", "KillShell"))
 # The harness's TaskStop result wording as captured on Claude Code 2.1.330.
 # Re-check these phrases when the harness changes.
@@ -74,11 +85,29 @@ def _result_text(block):
 
 def _notified_ids(text):
     """The task ids one task-notification text ends: none when its status is
-    running or pending, else every `<task-id>` it names."""
+    running or pending, or when it has no status and is a Monitor event without
+    a lifecycle notice; else every `<task-id>` it names."""
     status = STATUS.search(text)
-    if status and status.group(1).strip().lower() in NON_TERMINAL:
+    if status:
+        if status.group(1).strip().lower() in NON_TERMINAL:
+            return []
+    elif MONITOR_EVENT in text and not MONITOR_OVER.search(text):
         return []
     return [m.strip() for m in TASK_ID.findall(text)]
+
+
+def _owned_id(result):
+    """The background task id a toolUseResult launches (Bash, Monitor or async
+    Agent), else None."""
+    tid = _key(result.get("backgroundTaskId"))
+    if tid:
+        return tid
+    tid = _key(result.get("taskId"))
+    if tid and "persistent" in result:
+        return tid
+    if result.get("isAsync") is True:
+        return _key(result.get("agentId")) or None
+    return None
 
 
 def _clean(text):
@@ -154,7 +183,7 @@ def scan_entries(entries):
 
         result = entry.get("toolUseResult")
         if isinstance(result, dict):
-            tid = _key(result.get("backgroundTaskId"))
+            tid = _owned_id(result)
             if tid and tid not in seen_owned:
                 seen_owned.add(tid)
                 owned.append((tid, _clean(_launch_label(blocks, tool_uses))))
