@@ -29,4 +29,5 @@ Relayed from a read-only audit by another session, 2026-12-27; the audit claims 
 
 <!-- SECTION:NOTES:BEGIN -->
 README, docs/install.md, docs/hooks.md and the clean-home install run are done in the TASK-616 PR; left: the repo settings (description, topics, homepage) after merge.
+Stays open: the repository description, topics and homepage are set after merge.
 <!-- SECTION:NOTES:END -->
