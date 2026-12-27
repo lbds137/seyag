@@ -2,6 +2,14 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.12.13 - 2026-12-27
+
+### Features
+- **git-hooks:** `pre-push` refuses a push that leaves a backlog task card with less than half of its recorded notes, as `backlog task edit --notes` does when it replaces them; a move, a split into another card or a demote that keeps the text passes, and `SYG_PRE_PUSH_NOTES_CHECK=0` turns it off (TASK-608) (#980)
+
+### Improvements
+- **skills:** backlog-md says which `task edit` flags replace what is there, and to add notes with `--append-notes` (TASK-608) (#980)
+
 ## 0.12.12 - 2026-12-27
 
 ### Features

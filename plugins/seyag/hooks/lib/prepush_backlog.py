@@ -8,7 +8,7 @@ config text mentions `merged` (any case; a superset of "declares Merged", so
 every store the lint checks for Merged is covered), and runs
 `plugins/seyag/bin/backlog-lint --store <tmpdir>`.
 
-Two entrypoints (importable or runnable via CLI):
+Entrypoints (importable or runnable via CLI):
   - `touched_commits(stdin_bytes, remote)` / `--touched <buf> <remote>`:
     returns/prints `(local_ref, commit)` pairs whose pushed range touches
     `backlog` and whose commit tree holds `backlog/config.yml`.
@@ -19,9 +19,18 @@ Two entrypoints (importable or runnable via CLI):
     `--touched` lines): refuses a push that adds a task id the remote's
     integration tip already uses under another file name (TASK-570). The tip
     is refreshed by a fetch only when the commit adds an id.
+  - `check_dropped_notes(commit, remote, remote_sha)` / `--dropped-notes
+    <remote> <buf>` (stdin: the `--touched` lines): refuses a push that leaves
+    a task card with most of its recorded notes gone (TASK-608). Judged against
+    one merge base: the pushed ref's old remote sha when it is present locally,
+    else the integration tip's. The pool is every new or changed `.md` under
+    `backlog/`; a base file the commit holds with the blob the integration tip
+    holds at the same path is not judged; no fetch is made.
 
-Pure Python 3 stdlib, no top-level side effects, prepush_env.git_env() on every
-git call (replace refs and grafts ignored). Never invokes `backlog doctor --fix`.
+Pure Python 3 stdlib; the module's one top-level side effect is adding its own
+folder to `sys.path` (below) so `prepush_env` imports under `python3 -I`.
+prepush_env.git_env() on every git call (replace refs and grafts ignored). Never
+invokes `backlog doctor --fix`.
 """
 
 import os
@@ -37,9 +46,22 @@ import prepush_env  # noqa: E402
 
 ZERO = re.compile(r"^0+$")
 REGULAR_MODES = ("100644", "100755")
-# Where task files live: what the lint is handed, and what the id check reads
-# (`.md` names directly in these directories).
-TASK_DIRS = ("backlog/tasks", "backlog/completed", "backlog/archive/tasks")
+# The finished folders: read only when the commit's config mentions merged.
+FINISHED_DIRS = ("backlog/completed", "backlog/archive/tasks")
+# Where task files live: what the lint is handed, and what the id and notes
+# checks read (`.md` names directly in these directories); the finished folders
+# are part of the task tree, so TASK_DIRS is derived from FINISHED_DIRS.
+TASK_DIRS = ("backlog/tasks", *FINISHED_DIRS)
+# The notes check (TASK-608): a card's notes are the text between the section
+# markers, or under a `## Implementation Notes`/`## Notes` heading; notes under
+# NOTES_MIN_WORDS words are not judged, and the push is refused when the commit
+# keeps less than NOTES_KEEP_MIN of the notes' shingles in the changed text.
+NOTES_BEGIN = "<!-- SECTION:NOTES:BEGIN -->"
+NOTES_END = "<!-- SECTION:NOTES:END -->"
+NOTES_HEADINGS = ("implementation notes", "notes")
+NOTES_MIN_WORDS = 30
+NOTES_SHINGLE = 4
+NOTES_KEEP_MIN = 0.5
 
 
 class BacklogCheckError(Exception):
@@ -187,10 +209,6 @@ def _read_blobs(shas):
     return blobs
 
 
-# The finished folders: read only when the commit's config mentions merged.
-FINISHED_DIRS = ("backlog/completed", "backlog/archive/tasks")
-
-
 def _extract_backlog_tree(commit, dest_dir):
     """Extract `<commit>:backlog/config.yml` and the regular files under
     `backlog/tasks/` of `<commit>` into `dest_dir`; the regular files under the
@@ -270,15 +288,14 @@ FETCH_SECONDS = 20
 _FETCH_OUTCOME = {}
 
 
-def _task_records(rev):
-    """Task files of `rev` as `(key, id, name, path)`, read by
-    `ls-tree -z`. The id is read from the file name (the name up to the first
-    " - "), so the tree listing is enough and no file is opened; the key is the id
-    without case. A file whose `id:` line differs from its name is judged by its
-    name here and by its `id:` line in `backlog-lint`. Non-UTF-8 names are decoded
-    with surrogateescape."""
-    raw = _git_run(["ls-tree", "-r", "-z", "--full-tree", rev, "--", *TASK_DIRS])
-    recs = []
+def _md_files(rev, directories):
+    """`{path: blob sha}` of the regular `.md` files anywhere under
+    `directories` at `rev`, read by one `ls-tree -z` call. `_task_files` narrows
+    this to the files directly in `TASK_DIRS`; the notes check's pool reads
+    every `.md` under `backlog/`. Non-UTF-8 names are decoded with
+    surrogateescape."""
+    raw = _git_run(["ls-tree", "-r", "-z", "--full-tree", rev, "--", *directories])
+    files = {}
     for rec in raw.split(b"\x00"):
         if not rec:
             continue
@@ -288,13 +305,42 @@ def _task_records(rev):
         meta_parts = meta.decode("ascii", "replace").split()
         if len(meta_parts) != 3:
             raise BacklogCheckError(f"git ls-tree: malformed header for {rev[:12]}")
-        mode, obj_type, _sha = meta_parts
+        mode, obj_type, sha = meta_parts
         if mode not in REGULAR_MODES or obj_type != "blob":
             continue
         path = path_bytes.decode("utf-8", "surrogateescape")
-        directory, _, name = path.rpartition("/")
-        if directory not in TASK_DIRS or not name.endswith(".md"):
-            continue
+        if path.endswith(".md") and any(path.startswith(f"{d}/") for d in directories):
+            files[path] = sha
+    return files
+
+
+def _task_files(rev):
+    """`{path: blob sha}` of the regular `.md` files directly in `TASK_DIRS` at
+    `rev`: the judged set of both checks. A file needs no id in its name here;
+    only the id check requires one."""
+    return {
+        p: s for p, s in _md_files(rev, TASK_DIRS).items()
+        if p.rpartition("/")[0] in TASK_DIRS
+    }
+
+
+def _backlog_md_files(rev):
+    """`{path: blob sha}` of the regular `.md` files anywhere under `backlog/`
+    at `rev`: the notes check's pool reads them all, so text that moved out of
+    the task folders (a demote to `backlog/drafts/`) still rescues a card's
+    notes."""
+    return _md_files(rev, ("backlog",))
+
+
+def _task_records(rev):
+    """Task files of `rev` as `(key, id, name, path)`, from `_task_files`. The
+    id is read from the file name (the name up to the first " - "), so the tree
+    listing is enough and no file is opened; the key is the id without case. A
+    file whose `id:` line differs from its name is judged by its name here and
+    by its `id:` line in `backlog-lint`."""
+    recs = []
+    for path, _sha in _task_files(rev).items():
+        _directory, _, name = path.rpartition("/")
         tid, sep, _rest = name.partition(" - ")
         if not sep or not tid:
             continue
@@ -453,6 +499,131 @@ def check_reused_ids(commit, remote):
 def reused_ids(commit, remote):
     """`(id, mine, theirs)` file paths for each reused task id; [] when none."""
     return check_reused_ids(commit, remote)[1]
+
+
+def _notes_text(text):
+    """The notes text of a card file: between `<!-- SECTION:NOTES:BEGIN -->` and
+    `<!-- SECTION:NOTES:END -->` when both markers are present in that order,
+    else the lines under the first `## Implementation Notes` or `## Notes`
+    heading up to the next `## ` heading or the end; "" when neither shape is
+    there."""
+    begin = text.find(NOTES_BEGIN)
+    end = text.find(NOTES_END)
+    if begin != -1 and end != -1 and begin < end:
+        return text[begin + len(NOTES_BEGIN):end]
+    under = []
+    in_notes = False
+    for line in text.splitlines():
+        if in_notes:
+            if line.startswith("## "):
+                break
+            under.append(line)
+        elif line.startswith("## ") and line[3:].strip().casefold() in NOTES_HEADINGS:
+            in_notes = True
+    return "\n".join(under)
+
+
+def _words(text):
+    """The lowercased `\\w+` words of `text`."""
+    return re.findall(r"\w+", text.lower())
+
+
+def _shingles(words):
+    """The set of runs of `NOTES_SHINGLE` consecutive words."""
+    return {
+        " ".join(words[i:i + NOTES_SHINGLE])
+        for i in range(len(words) - NOTES_SHINGLE + 1)
+    }
+
+
+def _dropped_cards(commit, base, tip_files):
+    """`[(id, base_path, kept)]`: the cards of `base` whose notes the commit
+    drops. A base file is judged only when its blob sha is not among the
+    commit's task-file blob shas — an unchanged file, a move and a retitle all
+    keep their blob, so the notes survive — and only when the commit does not
+    hold the same path with the blob the integration tip holds there
+    (`tip_files` is `_task_files` of the tip, passed in from
+    `check_dropped_notes`; None, no tip, skips nothing). Every task file is
+    judged, with or without an id in its name. Notes under `NOTES_MIN_WORDS`
+    words are not judged. `kept` is the share of the notes' shingles found in
+    the whole text of every `.md` under `backlog/` new or changed against the
+    base (each file shingled on its own, then unioned), so text that moved out
+    of the task folders rescues the card too."""
+    base_files = _task_files(base)
+    commit_files = _task_files(commit)
+    base_md = _backlog_md_files(base)
+    commit_md = _backlog_md_files(commit)
+    pool = set()
+    changed = {p: sha for p, sha in commit_md.items() if base_md.get(p) != sha}
+    for blob in _read_blobs(changed.values()).values():
+        pool |= _shingles(_words(blob.decode("utf-8", "replace")))
+    commit_blobs = set(commit_files.values())
+    judged = {}
+    for path, sha in base_files.items():
+        if sha in commit_blobs:
+            continue  # the same blob under any path: unchanged, a move or a retitle, not a drop
+        commit_sha = commit_files.get(path)
+        if tip_files is not None and commit_sha is not None \
+                and commit_sha == tip_files.get(path):
+            continue  # the integration tip already holds exactly what the commit holds here
+        judged[path] = sha
+    dropped = []
+    base_blobs = _read_blobs(judged.values())
+    for path, sha in judged.items():
+        notes = _words(_notes_text(base_blobs[sha].decode("utf-8", "replace")))
+        if len(notes) < NOTES_MIN_WORDS:
+            continue
+        sh = _shingles(notes)
+        kept = len(sh & pool) / len(sh)
+        if kept < NOTES_KEEP_MIN:
+            tid, _, _rest = path.rpartition("/")[2].partition(" - ")
+            dropped.append((tid, path, kept))
+    return dropped
+
+
+def check_dropped_notes(commit, remote, remote_sha):
+    """`[(id, base_path, kept, base)]`: cards whose recorded notes the pushed
+    commit drops, judged against one base — the merge base with `remote_sha`
+    (the old sha of the pushed ref on the remote) when it is non-zero and
+    present locally, else the merge base with the integration tip of `remote`
+    (a ref new to the remote, or an old sha that is not present locally): the
+    branch's own old tip sees what its earlier pushes were already allowed to
+    do, a bypass included. A base file the commit holds with the blob the
+    integration tip holds at the same path is not judged (that state is
+    already on the integration branch). No fetch is made; no base at all,
+    nothing to judge."""
+    tip = _integration_tip(remote) if remote else None
+    old = None
+    if remote_sha and not ZERO.match(remote_sha):
+        old = _git_verify_commit(remote_sha)
+    if old is not None:
+        base = _merge_base(commit, old)
+    elif tip is not None:
+        base = _merge_base(commit, tip[2])
+    else:
+        base = None
+    if base is None:
+        return []
+    tip_files = _task_files(tip[2]) if tip is not None else None
+    return [
+        (tid, path, kept, base)
+        for tid, path, kept in _dropped_cards(commit, base, tip_files)
+    ]
+
+
+def _remote_shas(buf_path):
+    """`{local_ref: remote_sha}`: for each line of the pushed-refs buffer (the
+    pre-push stdin `_parse_stdin` reads), the first non-zero remote sha of the
+    local ref — the tip the remote held for it before the push. A ref pushed to
+    several remote refs at once contributes the first non-zero one."""
+    with open(buf_path, "rb") as fh:
+        data = fh.read()
+    out = {}
+    for local_ref, _local_sha, _remote_ref, remote_sha in _parse_stdin(data):
+        if ZERO.match(remote_sha):
+            continue
+        out.setdefault(local_ref, remote_sha)
+    return out
 
 
 def lint_commits(commits, backlog_lint_bin, project_dir):
@@ -614,9 +785,69 @@ def _main(argv):
             return 1
         return 0
 
+    if len(argv) >= 3 and argv[0] == "--dropped-notes":
+        remote = argv[1]
+        commits = []
+        for raw in sys.stdin.read().split("\n"):
+            if raw.endswith("\r"):
+                raw = raw[:-1]
+            if not raw:
+                continue
+            parts = raw.split(" ")
+            if len(parts) != 2 or not all(parts):
+                print(
+                    f"seyag pre-push: internal error (unexpected touched line: {raw[:80]!r}); "
+                    "refusing the push (set SYG_PRE_PUSH_NOTES_CHECK=0 to bypass this check).",
+                    file=sys.stderr,
+                )
+                return 1
+            commits.append((parts[0], parts[1]))
+        try:
+            remote_by_ref = _remote_shas(argv[2])
+        except (OSError, BacklogCheckError) as e:
+            print(
+                f"seyag pre-push: internal error ({e}); refusing the push "
+                "(set SYG_PRE_PUSH_NOTES_CHECK=0 to bypass this check).",
+                file=sys.stderr,
+            )
+            return 1
+        refused = False
+        for local_ref, commit in commits:
+            try:
+                cards = check_dropped_notes(commit, remote, remote_by_ref.get(local_ref, ""))
+            except (OSError, BacklogCheckError) as e:
+                print(
+                    f"seyag pre-push: internal error ({e}); refusing the push "
+                    "(set SYG_PRE_PUSH_NOTES_CHECK=0 to bypass this check).",
+                    file=sys.stderr,
+                )
+                return 1
+            if cards:
+                refused = True
+                print(
+                    f"seyag pre-push: blocked: {local_ref} drops most of a task card's notes:",
+                    file=sys.stderr,
+                )
+                for tid, path, kept, base in cards:
+                    print(
+                        f"  {tid}: {path} keeps {round(kept * 100)}% of its notes "
+                        f"(base {base[:12]})",
+                        file=sys.stderr,
+                    )
+        if refused:
+            print(
+                "`backlog task edit <ID> --notes` replaces a card's notes and `--append-notes` adds "
+                "to them; read the old text with `git show <base>:<path>`, restore it in a new "
+                "commit, and push again. For a deliberate condense or removal, push again with "
+                "SYG_PRE_PUSH_NOTES_CHECK=0.",
+                file=sys.stderr,
+            )
+            return 1
+        return 0
+
     print(
         "usage: prepush_backlog.py --touched <buf> [remote] | --lint <backlog-lint> [project_dir] "
-        "| --reused-ids <remote>",
+        "| --reused-ids <remote> | --dropped-notes <remote> <buf>",
         file=sys.stderr,
     )
     return 2

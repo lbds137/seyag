@@ -32,7 +32,15 @@
 #      last fetch is used). A task the tip's history merged and renamed is not
 #      a clash.
 #      SYG_PRE_PUSH_TASK_ID_CHECK (default 1; 0 disables, from the same sources
-#      as the lint's switch) controls it. Both run even when the first refuses.
+#      as the lint's switch) controls it. The notes check (TASK-608) runs beside
+#      them on the same pushed ranges, under its own switch: it refuses a push
+#      that leaves a task card with most of its recorded notes gone, judged
+#      against the merge base with the pushed ref's old tip on the remote (the
+#      integration tip's merge base only for a ref new there; a move, a split
+#      into a new card, a renumber, and notes under 30 words, all keep the text
+#      and pass).
+#      SYG_PRE_PUSH_NOTES_CHECK (default 1; 0 disables, from the same sources)
+#      controls it. All three run even when an earlier one refuses.
 #   4. PR-state warning (TASK-84): a push that continues a pull request already
 #      MERGED or CLOSED prints one warning on stderr, naming the PR and its state.
 #      It never blocks. It asks gh for the pushed branch's pull requests (one call
@@ -254,13 +262,15 @@ fi
 
 # Fast path: private repo with the secret scan off AND backlog-lint disabled in
 # env (or no python3 on PATH) AND the task-id check disabled in env (or no python3
-# on PATH, TASK-570) AND the direct-push check off (SYG_DIRECT_PUSH=0) AND the
+# on PATH, TASK-570) AND the notes check disabled in env (or no python3 on PATH,
+# TASK-608) AND the direct-push check off (SYG_DIRECT_PUSH=0) AND the
 # PR-state check off (SYG_PRE_PUSH_PR_STATE=0, TASK-84)
 # chains straight to the repo's own pre-push without buffering stdin or loading
 # config. The direct-push check (TASK-292) is on by default, so this path is rare.
 if [ "$PUBLIC" != "true" ]; then
   if [ -z "$_syg_secret" ] && { [ "${SYG_PRE_PUSH_BACKLOG_LINT:-1}" = "0" ] || ! command -v python3 >/dev/null 2>&1; } \
     && { [ "${SYG_PRE_PUSH_TASK_ID_CHECK:-1}" = "0" ] || ! command -v python3 >/dev/null 2>&1; } \
+    && { [ "${SYG_PRE_PUSH_NOTES_CHECK:-1}" = "0" ] || ! command -v python3 >/dev/null 2>&1; } \
     && [ "${SYG_DIRECT_PUSH:-1}" = "0" ] && [ "${SYG_PRE_PUSH_PR_STATE:-1}" = "0" ]; then
     own=$(own_hook) || exit 0
     exec "$own" "$@"
@@ -344,12 +354,14 @@ if [ -n "$_syg_secret" ]; then
   python3 -I -B "$LIB/prepush_secrets.py" "$BUF" "${1:-}" "$_syg_secret" || exit 1
 fi
 
-# Backlog-lint and task-id check (public or private): probe for pushed ranges
-# touching backlog/** BEFORE loading config.toml so non-backlog pushes on private
-# repos never invoke syg_config_env. The probe runs when either switch is on in
-# env; each switch is read again after the config loads. Both checks run in one
-# subshell, and both run even when the first refuses (TASK-570).
-if { [ "${SYG_PRE_PUSH_BACKLOG_LINT:-1}" != "0" ] || [ "${SYG_PRE_PUSH_TASK_ID_CHECK:-1}" != "0" ]; } \
+# Backlog-lint, task-id check and notes check (public or private): probe for
+# pushed ranges touching backlog/** BEFORE loading config.toml so non-backlog
+# pushes on private repos never invoke syg_config_env. The probe runs when any
+# of the three switches is on in env; each switch is read again after the config
+# loads. All three checks run in one subshell, and all run even when an earlier
+# one refuses (TASK-570).
+if { [ "${SYG_PRE_PUSH_BACKLOG_LINT:-1}" != "0" ] || [ "${SYG_PRE_PUSH_TASK_ID_CHECK:-1}" != "0" ] \
+  || [ "${SYG_PRE_PUSH_NOTES_CHECK:-1}" != "0" ]; } \
   && command -v python3 >/dev/null 2>&1; then
   TOUCHED=$(python3 -I -B "$LIB/prepush_backlog.py" --touched "$BUF" "${1:-}")
   rc=$?
@@ -363,6 +375,9 @@ if { [ "${SYG_PRE_PUSH_BACKLOG_LINT:-1}" != "0" ] || [ "${SYG_PRE_PUSH_TASK_ID_C
       fi
       if [ "${SYG_PRE_PUSH_TASK_ID_CHECK:-1}" != "0" ]; then
         printf '%s\n' "$TOUCHED" | python3 -I -B "$LIB/prepush_backlog.py" --reused-ids "${1:-}" || _syg_rc=1
+      fi
+      if [ "${SYG_PRE_PUSH_NOTES_CHECK:-1}" != "0" ]; then
+        printf '%s\n' "$TOUCHED" | python3 -I -B "$LIB/prepush_backlog.py" --dropped-notes "${1:-}" "$BUF" || _syg_rc=1
       fi
       exit "$_syg_rc"
     )
