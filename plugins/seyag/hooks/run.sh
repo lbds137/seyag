@@ -10,15 +10,16 @@
 #                               --harness agy callers should pass --event <EventName>
 #                               so pre-translation failure paths know whether to emit
 #                               {"decision":"allow"} for PreToolUse or {} for other
-#                               events; see the README)
+#                               events; see docs/install.md)
 #
 # run.sh pins LC_ALL to C.UTF-8 (else C) for itself and every hook it starts (syg_c_locale, TASK-374).
 #
 # If the project ships its own copy (.claude/hooks/<name>.sh under
-# CLAUDE_PROJECT_DIR, else the cwd), the hook is skipped silently: the project's
-# copy wins and is wired by the project's own settings, so running both would
-# double-fire. Otherwise, in single-hook mode with SYG_FAIL_CLOSED_HOOKS unset,
-# exec the plugin's copy with stdin passed through; its exit code, stdout and
+# CLAUDE_PROJECT_DIR, else the cwd) and the project's settings wire it
+# (syg_project_wires), the hook is skipped silently: the project's copy wins,
+# and running both would double-fire. A copy no settings file names does not
+# switch the plugin's hook off. Otherwise, in single-hook mode with
+# SYG_FAIL_CLOSED_HOOKS unset, exec the plugin's copy with stdin passed through; its exit code, stdout and
 # stderr reach Claude Code unchanged (which enforces hooks.json "onFailure":
 # "block"). When SYG_FAIL_CLOSED_HOOKS is set, non-0/non-2 exits block with
 # exit 2 for listed hooks and fail open with exit 0 for unlisted hooks (empty
@@ -71,6 +72,22 @@ syg_py_cache_setup() {
   fi
 }
 
+# syg_project_wires PROJECT NAME: 0 when the project's own settings run its copy
+# of the hook, i.e. .claude/settings.json or .claude/settings.local.json names
+# `hooks/NAME.sh`. Only a wired copy makes the plugin's hook stand down: a file
+# that merely carries a guard's name would otherwise switch the guard off with
+# nothing running in its place. A copy wired some other way (through a script of
+# the project's own) is not seen here, and then both run. Builtins only.
+syg_project_wires() {
+  local f text
+  for f in "$1/.claude/settings.json" "$1/.claude/settings.local.json"; do
+    [ -r "$f" ] || continue
+    text=$(<"$f") 2>/dev/null || continue
+    [[ $text == *"hooks/$2.sh"* ]] && return 0
+  done
+  return 1
+}
+
 # syg_hook_ready NAME: the per-hook checks both modes share, in this order: name,
 # project copy, existence, components, syntax; then the exports every hook gets.
 # Returns 0 with SYG_HOOK set when the hook should run, 1 when it is skipped.
@@ -79,7 +96,10 @@ syg_hook_ready() {
   case "$name" in
     '' | */* | .*) echo "run.sh: invalid hook name '$name'" >&2; return 1 ;;
   esac
-  [ -f "${CLAUDE_PROJECT_DIR:-$PWD}/.claude/hooks/$name.sh" ] && return 1
+  if [ -f "${CLAUDE_PROJECT_DIR:-$PWD}/.claude/hooks/$name.sh" ] \
+    && syg_project_wires "${CLAUDE_PROJECT_DIR:-$PWD}" "$name"; then
+    return 1
+  fi
   [ -n "$DIR" ] || syg_dir
   SYG_HOOK="$DIR/$name.sh"
   [ -f "$SYG_HOOK" ] || { echo "run.sh: no such seyag hook '$name'" >&2; return 1; }
@@ -254,11 +274,16 @@ case "${1:-}" in
     # (e.g. a broken SYG_PY_CACHE_ARG makes python exit 2 and a PreToolUse
     # caller sees a block); production risk is small, since
     # syg_py_cache_setup always rewrites that flag.
+    # The same jq read fetches the hook's "onFailure": "block" flag, so the
+    # check runner learns in SYG_HOOK_FAIL_CLOSED whether a crash inside
+    # check() must report a failure (rc 1 plus the cause, lib/fail_closed.py)
+    # instead of allowing. The variable is always set here, so an inherited
+    # value never reaches the hook.
     runner_on=1
     case "${SYG_PY_RUNNER:-1}" in
       0 | false) runner_on=0 ;;
     esac
-    SYG_RUNNER_FLAG=""
+    SYG_RUNNER_FLAG="" fc_flag=0
     if [ "$runner_on" = 1 ] \
       && [ -f "$DIR/lib/checks/${1:-}.py" ] \
       && command -v jq >/dev/null 2>&1 \
@@ -268,14 +293,19 @@ case "${1:-}" in
                ([$ej[0].hooks[][].hooks[]?
                    | (((.command // "") | tostring | capture("hooks/run\\.sh\" *(?<n>[A-Za-z0-9._-]+)") | .n) // "") as $cn
                    | select($cn == $n)
-                   | (if .runner == "python" then 1 else 0 end)]
-                 | if any(. == 1) then "python" else "" end)
-             else "" end
-             | @sh "SYG_RUNNER_FLAG=\(.)"' 2>/dev/null) \
+                   | {py: (.runner == "python"), fc: (.onFailure == "block")}]
+                 | [(if any(.py) then "python" else "" end), (if any(.fc) then "1" else "0" end)])
+             else ["", "0"] end
+             | @sh "SYG_RUNNER_FLAG=\(.[0]) fc_flag=\(.[1])"' 2>/dev/null) \
       && eval "$SYG_RSEL"; then
       :
     else
-      SYG_RUNNER_FLAG=""
+      SYG_RUNNER_FLAG="" fc_flag=0
+    fi
+    if syg_is_fail_closed "${1:-}" "$fc_flag"; then
+      export SYG_HOOK_FAIL_CLOSED="${1:-}"
+    else
+      export SYG_HOOK_FAIL_CLOSED=""
     fi
     if [ "$SYG_RUNNER_FLAG" = python ] \
       && command -v python3 >/dev/null 2>&1 \
@@ -513,7 +543,7 @@ syg_manifest_fail() {
 # syg_jq_cause: the selection jq's stderr, bounded to its first 5 lines, so a
 # manifest jq cannot open or parse reads as more than a bare "unparsable".
 syg_jq_cause() {
-  [ -s "$WORK/jq.err" ] || return 0
+  [ -n "$WORK" ] && [ -s "$WORK/jq.err" ] || return 0
   local n=0 line
   while IFS= read -r line && [ "$n" -lt 5 ]; do
     printf '%s\n' "$line" >&2
@@ -590,21 +620,88 @@ if [ "$HARNESS" = agy ]; then
   fi
 fi
 
+# syg_work_dir: sets WORK to a private scratch folder that took the payload
+# (WORK/payload, what the hooks read on stdin). The temp dir comes first; when
+# it gives no folder or the folder takes no file (missing, read-only, full),
+# the next per-user folder takes over: the runtime dir, the cache dir, /dev/shm,
+# /var/tmp. So a broken temp dir neither switches the hooks off nor refuses the
+# commands that would clean it up. A fallback folder also becomes TMPDIR for
+# this process and the hooks, whose here-strings and temp files need a writable
+# one too. Returns 1 with WORK empty and WORK_TRIED naming what was tried.
+syg_work_dir() {
+  local cache=${XDG_CACHE_HOME:-} base d n=0
+  [[ $cache == /* ]] || cache=${HOME:+$HOME/.cache}
+  WORK="" WORK_TRIED=""
+  for base in "${TMPDIR:-/tmp}" "${XDG_RUNTIME_DIR:-}" "${cache:+$cache/seyag}" /dev/shm /var/tmp; do
+    n=$((n + 1))
+    if [ "$n" = 1 ]; then
+      d=$(mktemp -d 2>/dev/null) || d=""
+    else
+      [[ $base == /* ]] || continue
+      [ "$n" != 3 ] || mkdir -p "$base" 2>/dev/null
+      d=$(mktemp -d "$base/syg-run.XXXXXX" 2>/dev/null) || d=""
+    fi
+    WORK_TRIED+="${WORK_TRIED:+, }$base"
+    [ -n "$d" ] || continue
+    if { printf '%s' "$PAYLOAD" >"$d/payload"; } 2>/dev/null; then
+      WORK=$d
+      if [ "$n" != 1 ] && mkdir "$d/tmp" 2>/dev/null; then
+        export TMPDIR="$d/tmp"
+      fi
+      return 0
+    fi
+    rm -rf "$d"
+  done
+  return 1
+}
+
+# syg_no_work: there is no scratch folder (or it stopped taking writes), so no
+# hook can run. A call that a fail-closed hook would have checked is refused,
+# naming the cause and the way out; any other call passes as it did before,
+# now with a note. Called once the selection is known.
+syg_no_work() {
+  local i name fc="" msg
+  syg_cfg_load
+  for i in "${!SELECTED[@]}"; do
+    name=${SELECTED[i]}
+    syg_is_fail_closed "$name" "${SELECTED_FC[i]}" || continue
+    syg_hook_ready "$name" 2>/dev/null || continue
+    fc+="${fc:+, }'$name'"
+  done
+  msg="run.sh: no scratch folder could be made or written (tried: $WORK_TRIED); no seyag hook ran"
+  if [ -z "$fc" ]; then
+    printf '%s\n' "$msg" >&2
+    [ "$HARNESS" = agy ] && syg_agy_allow
+    exit 0
+  fi
+  msg+=$'\n'"Blocked: fail-closed hook $fc could not check this call. Free space in one of those folders or point TMPDIR at a writable one, then retry."
+  printf '%s\n' "$msg" >&2
+  if [ "$HARNESS" = agy ]; then
+    if [ "$EVENT" = PreToolUse ]; then
+      printf '{"decision":"deny","reason":%s}\n' "$(jq -n --arg m "$msg" '$m' 2>/dev/null || echo '"run.sh: no scratch folder; blocked"')"
+    else
+      syg_agy_allow
+    fi
+    exit 0
+  fi
+  exit 2
+}
+
 # The scratch dir starts before the selection jq (its stderr lands here), so an
-# early exit past this point also cleans it up.
-if ! WORK=$(mktemp -d); then
-  [ "$HARNESS" = agy ] && syg_agy_allow
-  exit 0
-fi
-RUN=() RUN_FC=() PIDS=() BUNDLE_AT=() BUNDLE_NAMES=() BUNDLE_TOS=() BUNDLE_SLOTS=() BUNDLE_PID=""
+# early exit past this point also cleans it up. With no folder at all the
+# selection still runs, and syg_no_work decides once it is known.
+syg_work_dir
+RUN=() RUN_FC=() PIDS=() BUNDLE_AT=() BUNDLE_NAMES=() BUNDLE_TOS=() BUNDLE_SLOTS=() BUNDLE_PID="" BUNDLE_FC=""
 # No hook outlives the dispatcher: on any exit the still-running ones are killed.
-trap 'kill "${PIDS[@]}" 2>/dev/null; rm -rf "$WORK"' EXIT
+trap 'kill "${PIDS[@]}" 2>/dev/null; [ -z "$WORK" ] || rm -rf "$WORK"' EXIT
 trap 'exit 143' TERM INT HUP
 
 # The payload goes to jq on stdin from the printf builtin (a Write payload can
 # exceed the per-argument limit). The hook name is the word after `hooks/run.sh"`,
 # the parse tests/hook-wiring.probe.sh uses; that probe pins that they agree.
 HAVE_TOOL=0 TOOL="" HAS_SELF_EVENT=0 MATCHERS=() NAMES=() ONFAIL=() TOS=() RUNNERS=()
+jq_err=/dev/null
+[ -z "$WORK" ] || jq_err=$WORK/jq.err
 if ! SEL=$(jq -rRs --arg ev "$EVENT" --slurpfile hj "$MANIFEST" '
   ((try fromjson catch null) as $p
    | if ($p | type) == "object" and ($p.tool_name | type) == "string"
@@ -620,7 +717,7 @@ if ! SEL=$(jq -rRs --arg ev "$EVENT" --slurpfile hj "$MANIFEST" '
    | (if .onFailure == "block" then "1" else "0" end) as $fc
    | (if (.timeout | type) == "number" and .timeout > 0 and .timeout <= 86400 and (.timeout | floor) == .timeout then (.timeout | floor | tostring) else "0" end) as $to
    | (if .runner == "python" then "python" else "" end) as $rn
-   | @sh "MATCHERS+=(\($m)) NAMES+=(\($n)) ONFAIL+=(\($fc)) TOS+=(\($to)) RUNNERS+=(\($rn))")' <<<"$PAYLOAD" 2>"$WORK/jq.err"); then
+   | @sh "MATCHERS+=(\($m)) NAMES+=(\($n)) ONFAIL+=(\($fc)) TOS+=(\($to)) RUNNERS+=(\($rn))")' <<<"$PAYLOAD" 2>"$jq_err"); then
   if [ "$MANIFEST" = "$DIR/events.json" ]; then
     syg_jq_cause
     syg_manifest_fail "run.sh: events.json unparsable; event mode ran nothing"
@@ -689,6 +786,7 @@ if [ "${#SELECTED[@]}" -eq 0 ]; then
   [ "$HARNESS" = agy ] && syg_agy_allow
   exit 0
 fi
+[ -n "$WORK" ] || syg_no_work
 
 : >"$WORK/notes"
 # Config files load before the first knob read of event mode (the per-hook
@@ -713,7 +811,12 @@ if [ "$HARNESS" = agy ] && [ -n "$EVENT" ]; then
     fi
   fi
 fi
-printf '%s' "$PAYLOAD" >"$WORK/payload"
+# Written again: the agy conversion above may have replaced the payload. A
+# folder that stopped taking writes is no folder.
+if ! { printf '%s' "$PAYLOAD" >"$WORK/payload"; } 2>/dev/null; then
+  WORK_TRIED=$WORK
+  syg_no_work
+fi
 # One hung hook must not stall the event and lose the other hooks' blocks.
 T=${SYG_EVENT_HOOK_TIMEOUT:-45}
 case "$T" in '' | *[!0-9]*) T=45 ;; esac
@@ -764,13 +867,18 @@ for i in "${!SELECTED[@]}"; do
       fi
       ;;
   esac
+  # fc_name reaches the hook as SYG_HOOK_FAIL_CLOSED: a fail-closed hook's own
+  # name, else empty. With it the check runner reports a crash inside check()
+  # as a failure (rc 1 plus the cause, lib/fail_closed.py) instead of allowing.
+  # Always set on the launch, so an inherited value never reaches a hook.
+  RUN[n]=$name
+  if syg_is_fail_closed "$name" "${SELECTED_FC[i]}"; then
+    RUN_FC[n]=1 fc_name=$name
+  else
+    RUN_FC[n]=0 fc_name=""
+  fi
   if [ "$bund_ok" = 1 ]; then
-    RUN[n]=$name
-    if syg_is_fail_closed "$name" "${SELECTED_FC[i]}"; then
-      RUN_FC[n]=1
-    else
-      RUN_FC[n]=0
-    fi
+    BUNDLE_FC+="${fc_name:+$fc_name }"
     BUNDLE_AT[n]=1
     BUNDLE_NAMES+=("$name")
     BUNDLE_TOS+=("$eff_to")
@@ -780,17 +888,11 @@ for i in "${!SELECTED[@]}"; do
     continue
   fi
   if [ "$HAVE_TIMEOUT" = 1 ]; then
-    SYG_HOOK_TIMEOUT_SECONDS="$eff_to" timeout -k 2 "$eff_to" bash "$SYG_HOOK" <"$WORK/payload" >"$WORK/$n.out" 2>"$WORK/$n.err" &
+    SYG_HOOK_FAIL_CLOSED="$fc_name" SYG_HOOK_TIMEOUT_SECONDS="$eff_to" timeout -k 2 "$eff_to" bash "$SYG_HOOK" <"$WORK/payload" >"$WORK/$n.out" 2>"$WORK/$n.err" &
   else
-    bash "$SYG_HOOK" <"$WORK/payload" >"$WORK/$n.out" 2>"$WORK/$n.err" &
+    SYG_HOOK_FAIL_CLOSED="$fc_name" bash "$SYG_HOOK" <"$WORK/payload" >"$WORK/$n.out" 2>"$WORK/$n.err" &
   fi
   PIDS[n]=$!
-  RUN[n]=$name
-  if syg_is_fail_closed "$name" "${SELECTED_FC[i]}"; then
-    RUN_FC[n]=1
-  else
-    RUN_FC[n]=0
-  fi
 done
 if [ "${#RUN[@]}" -eq 0 ]; then
   cat "$WORK/notes" >&2
@@ -806,9 +908,11 @@ fi
 # mode, SYG_HOOK_TIMEOUT_SECONDS is exported only when a timeout binary runs
 # the bundle. Member stderr (tracebacks) is discarded: per-member stderr
 # travels inside the records. The failure split is fork mode's: a member that
-# is missing, fails to import or raises is fail-open (rc 0, like cli_runner),
-# while a member with no valid record (the bundle died or was killed before
-# writing it, or its line is unparsable) stays fail-closed for fail-closed
+# is missing or fails to import is fail-open (rc 0, like cli_runner), and so is
+# one whose check() raises, unless SYG_HOOK_FAIL_CLOSED names it: then the
+# record carries rc 1 and the cause, and the merge blocks. A member with no
+# valid record (the bundle died or was killed before writing it, or its line
+# is unparsable) stays fail-closed for fail-closed
 # members — infra failure, not a verdict. Members that finished keep theirs.
 if [ "${#BUNDLE_NAMES[@]}" -gt 0 ]; then
   BUDGET=0
@@ -818,11 +922,11 @@ if [ "${#BUNDLE_NAMES[@]}" -gt 0 ]; then
   BARGS=()
   for j in "${!BUNDLE_NAMES[@]}"; do BARGS+=("${BUNDLE_NAMES[j]}=${BUNDLE_TOS[j]}"); done
   if [ "$HAVE_TIMEOUT" = 1 ]; then
-    SYG_HOOK_TIMEOUT_SECONDS="$BUDGET" timeout -k 2 "$BUDGET" python3 -I "${SYG_PY_CACHE_ARG:--B}" \
+    SYG_HOOK_FAIL_CLOSED="$BUNDLE_FC" SYG_HOOK_TIMEOUT_SECONDS="$BUDGET" timeout -k 2 "$BUDGET" python3 -I "${SYG_PY_CACHE_ARG:--B}" \
       "$DIR/lib/event_bundle.py" "${BARGS[@]+"${BARGS[@]}"}" \
       <"$WORK/payload" >"$WORK/bundle.json" 2>/dev/null &
   else
-    python3 -I "${SYG_PY_CACHE_ARG:--B}" \
+    SYG_HOOK_FAIL_CLOSED="$BUNDLE_FC" python3 -I "${SYG_PY_CACHE_ARG:--B}" \
       "$DIR/lib/event_bundle.py" "${BARGS[@]+"${BARGS[@]}"}" \
       <"$WORK/payload" >"$WORK/bundle.json" 2>/dev/null &
   fi

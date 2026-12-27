@@ -8,8 +8,10 @@ id is invalid), the state-file path (the key already validated), the judge call
 and CWD/PT_STATE in the environment, its contract), the first-line tab split
 with the three non-empty field checks, the branch reads, and the block text.
 Fail-open like the old wrapper: no session id (or an invalid one), an invalid
-agent id, unreadable or unwritable state, malformed JSON, missing
-jq/python3/git, or any internal error -> (0, "", "").
+agent id, unreadable or unwritable state, malformed JSON or missing
+jq/python3/git -> (0, "", ""). An error while judging a command that passed
+the prefilter is not swallowed here: it leaves check(), and the runner blocks
+when run.sh runs this hook fail-closed and allows otherwise.
 """
 
 import io
@@ -37,9 +39,11 @@ def _run_judge(cmd, cwd, state_file):
     The temp file is unlinked as soon as fd 3 is dup2'd, so a SIGKILL
     mid-judge leaves no path in $TMPDIR; the open fd keeps the inode alive
     for the judge's read. mkstemp and the write sit inside the restoring try,
-    so an early error closes the fd, unlinks the temp file, restores the
-    saved fd 3, and returns None — the old failure value (the caller
-    allows)."""
+    so an early error closes the fd, unlinks the temp file and restores the
+    saved fd 3 before it leaves this function. That error, and any error out
+    of the judge, propagates: the command was not judged, and the runner
+    decides what an unjudged command gets (lib/fail_closed.py). None is the
+    judge's own nonzero exit (the caller allows)."""
     try:
         saved_fd3 = os.dup(3)
     except OSError:
@@ -77,8 +81,6 @@ def _run_judge(cmd, cwd, state_file):
                 # the judge printed before exiting.
                 ok = False
             # code 0 (or None) is the judge's fail-open exit.
-    except Exception:
-        ok = False
     finally:
         # Leave the environment and fd 3 as found (the bundle runs other
         # members after this), on EVERY path — early errors included.

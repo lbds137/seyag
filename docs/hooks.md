@@ -195,7 +195,7 @@ Blocks find/du/grep -r/rg/fd walks of `/`, `/home`, `~`, and of the network moun
 
 ### recursive-rm-guard
 
-Blocks recursive `rm` (`-r`, `-R`, any `--r…` prefix of `--recursive`), `find -delete`, `find -exec rm` and `xargs`/`parallel rm` with any flags, without the owner's approval; a single `rm file` stays allowed; it defers to `cache-rm-redirect` when every delete is a cache delete and exempting deletes strictly inside the job scratch dir `$CLAUDE_JOB_DIR/tmp` and the session scratch dir `scratch-dir` makes (`SYG_SCRATCH_ROOT`; globs only in the last path component, no symlink-following or operand-bearing `find`); a blocked delete whose target is under `.claude/worktrees/` also names `safe-worktree-clean`, and a hand-typed `git worktree remove --force` gets a non-blocking nudge toward it; bypass `SYG_ALLOW_RM=1` in front of the deleting command, only for a deletion the owner approved: the token approves the pipeline it prefixes a stage of (`SYG_ALLOW_RM=1 rm -r x`, `SYG_ALLOW_RM=1 find ... | xargs rm`) or the wrapper it prefixes (`SYG_ALLOW_RM=1 bash -c '...'`), so another delete in the same command line still blocks, and the token in a comment, a quoted string or an `export` approves nothing.
+Blocks recursive `rm` (`-r`, `-R`, any `--r…` prefix of `--recursive`), `find -delete`, `find -exec rm` and `xargs`/`parallel rm` with any flags, without the owner's approval; a single `rm file` stays allowed; it defers to `cache-rm-redirect` when every delete is a cache delete and exempting deletes strictly inside the job scratch dir `$CLAUDE_JOB_DIR/tmp` and the session scratch dir `scratch-dir` makes (`SYG_SCRATCH_ROOT`; globs only in the last path component, no symlink-following or operand-bearing `find`); a blocked delete whose target is under `.claude/worktrees/` also names `safe-worktree-clean`, and a hand-typed `git worktree remove --force` gets a non-blocking nudge toward it; bypass `SYG_ALLOW_RM=1` in front of the deleting command, only for a deletion the owner approved: the token approves the pipeline it prefixes a stage of (`SYG_ALLOW_RM=1 rm -r x`, `SYG_ALLOW_RM=1 find ... | xargs rm`) or the wrapper it prefixes (`SYG_ALLOW_RM=1 bash -c '...'`), so another delete in the same command line still blocks, and the token in a comment, a quoted string or an `export` approves nothing; an error while judging blocks the call under the dispatcher.
 
 ### lossy-pipe-guard
 
@@ -223,7 +223,7 @@ PreToolUse on `Bash` and `Edit|Write|MultiEdit|NotebookEdit`: when a live checko
 
 ### discard-guard
 
-PreToolUse on `Bash`: asks the owner with a permission prompt (and hard-denies the dirty-path `checkout`/`restore` forms) before `git reset --hard`/`--merge`, a worktree-touching `restore`, `clean` without `-n`, `checkout` of paths, `-f` or `-p`, or `switch --discard-changes`/`-f`, passing unstage-only and soft/mixed resets, temp-dir fixture repos and the delegation step-0 heal; under `xargs` or `parallel`, where paths can come from stdin, every `checkout` and every worktree-touching `restore` asks; `SYG_DISABLE=discard` turns it off.
+PreToolUse on `Bash`: asks the owner with a permission prompt (and hard-denies the dirty-path `checkout`/`restore` forms) before `git reset --hard`/`--merge`, a worktree-touching `restore`, `clean` without `-n`, `checkout` of paths, `-f` or `-p`, or `switch --discard-changes`/`-f`, passing unstage-only and soft/mixed resets, temp-dir fixture repos and the delegation step-0 heal; under `xargs` or `parallel`, where paths can come from stdin, every `checkout` and every worktree-touching `restore` asks; fail-closed under the dispatcher (a timeout or an error while judging blocks the call); `SYG_DISABLE=discard` turns it off.
 
 ### worktree-branch-guard
 
@@ -231,7 +231,7 @@ PreToolUse on `Bash`: denies `git worktree add` under `.claude/worktrees/<x>` wh
 
 ### push-tree-guard
 
-PreToolUse on `Bash`: blocks once a `git push` that publishes HEAD, or a `gh pr create` without `--head`, runs in a different worktree of the same repo than the session's last `git commit`; `SYG_DISABLE=push-tree` turns it off.
+PreToolUse on `Bash`: blocks once a `git push` that publishes HEAD, or a `gh pr create` without `--head`, runs in a different worktree of the same repo than the session's last `git commit`; an error while judging blocks the call under the dispatcher; `SYG_DISABLE=push-tree` turns it off.
 
 ### command-rules-guard
 
@@ -239,7 +239,7 @@ PreToolUse on `Bash`: asks or denies a command that matches a pattern in the use
 
 ### force-push-guard
 
-PreToolUse on `Bash`: asks the owner before a hand-typed force push (`-f`, `--force`, `--force-with-lease`, `+refspec`); `fixup-push`, temp-dir repos that push to a directory under a temp root (a temp-dir clone of a remote on another host is judged like any other repo) and branches matching `SYG_FORCE_PUSH_ALLOW` (never the default branch) pass; also denies a push whose refspec source can expand to nothing, which git reads as a branch delete; `SYG_DISABLE=force-push` turns both off.
+PreToolUse on `Bash`: asks the owner before a hand-typed force push (`-f`, `--force`, `--force-with-lease`, `+refspec`); `fixup-push`, temp-dir repos that push to a directory under a temp root (a temp-dir clone of a remote on another host is judged like any other repo) and branches matching `SYG_FORCE_PUSH_ALLOW` (never the default branch) pass; also denies a push whose refspec source can expand to nothing, which git reads as a branch delete; fail-closed under the dispatcher (a timeout or an error while judging blocks the call); `SYG_DISABLE=force-push` turns both off.
 
 ### handback-live-task-gate
 

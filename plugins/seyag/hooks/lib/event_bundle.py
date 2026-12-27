@@ -15,7 +15,9 @@ Member-level failure is fork mode's fail-open: a member whose module file is
 missing, fails to import, or raises out of check() reports `(0, "", "")` —
 byte for byte what lib/cli_runner.py (the fork path) returns, which writes
 nothing and exits 0, dropping whatever the member printed before raising.
-Only two member results block, both matching what fork mode's
+The exception, in both runners: a check() that raises in a hook run.sh named
+in SYG_HOOK_FAIL_CLOSED reports rc 1 and the cause (lib/fail_closed.py).
+Only two other member results block, both matching what fork mode's
 process death produces: a deadline hit `(124, buffered stdout, buffered
 stderr)` — no synthetic stderr text, because run.sh's merge synthesizes the
 fail-closed timeout message from rc 124 and fork mode's `timeout(1)` kills
@@ -91,13 +93,15 @@ def _buffered(buf):
         return ""
 
 
-def _run_member(name, deadline, payload, timeout_env=False):
+def _run_member(name, deadline, payload, timeout_env=False, on_crash=None):
     """(rc, stdout, stderr) for one member, run in this process.
 
     Member-level failure (missing module, import error, a raised check()) is
     fork mode's fail-open: (0, "", ""), matching lib/cli_runner.py byte for
     byte (it writes nothing when check() raises). Only _Deadline (124) and a
     non-deadline BaseException (1) block, as fork mode's process death would.
+    `on_crash(name, exc)`, when given, decides the triple for an Exception
+    out of a loaded module's check() (main passes lib/fail_closed.py's rule).
 
     SYG_HOOK_TIMEOUT_SECONDS is set to the member's deadline only when
     `timeout_env` is true (fork mode exports it only under timeout(1)).
@@ -150,6 +154,7 @@ def _run_member(name, deadline, payload, timeout_env=False):
     old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, ())
     result = None  # check()'s converted triple, once it returned
     missing = False
+    loaded = False  # the module loaded, so a failure came out of check()
     failure = None  # the BaseException that stopped the member, if any
 
     def _cleanup():
@@ -184,6 +189,7 @@ def _run_member(name, deadline, payload, timeout_env=False):
             if module is None:
                 missing = True
             else:
+                loaded = True
                 got = module.check(payload)
                 result = (int(got[0]), got[1], got[2])
         except BaseException as exc:
@@ -205,7 +211,10 @@ def _run_member(name, deadline, payload, timeout_env=False):
     if isinstance(failure, Exception):
         # Fork mode's cli_runner catches everything from check() and exits 0
         # writing nothing; so does a member here: buffered output is dropped,
-        # exactly as fork mode drops it.
+        # exactly as fork mode drops it. Both runners ask the same rule about
+        # a check() that raised in a fail-closed hook.
+        if loaded and on_crash is not None:
+            return on_crash(name, failure)
         return (0, "", "")
     return (1, _buffered(out),
             "run.sh: bundle member %s raised: %s" % (name, _exc_line(failure)))
@@ -228,8 +237,24 @@ def main(argv):
     sys.stdout.flush()
     sys.stderr.flush()
     timeout_env = "SYG_HOOK_TIMEOUT_SECONDS" in os.environ
+    lib_dir = os.path.dirname(os.path.abspath(__file__))
+
+    def on_crash(name, exc):
+        # hooks/lib is on sys.path only while a member runs (and never under
+        # -I), so the shared rule is loaded the same way, and only when a
+        # check() raised. A rule that does not load keeps fork mode's answer
+        # for that case: allow.
+        sys.path.insert(0, lib_dir)
+        try:
+            import fail_closed
+            return fail_closed.crash_result(name, exc, fail_closed.names())
+        except Exception:
+            return (0, "", "")
+        finally:
+            sys.path.remove(lib_dir)
+
     for i, (name, deadline) in enumerate(members):
-        rc, out, err = _run_member(name, deadline, payload, timeout_env)
+        rc, out, err = _run_member(name, deadline, payload, timeout_env, on_crash)
         # One record per finished member, flushed at once: a later bundle
         # death cannot take back a verdict already on stdout.
         sys.stdout.write(json.dumps({"i": i, "name": name, "rc": rc, "out": out, "err": err}) + "\n")

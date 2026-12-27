@@ -20,7 +20,7 @@ Not for -n/--dry-run, --delete/-d, or a temp-root repo; SYG_FORCE_PUSH_ALLOW doe
 not excuse it. A deny wins over an ask anywhere in the command.
 
 Imported (not piped) by `force-push-guard.sh` so CPython caches its bytecode.
-Runs on import; any exception prints nothing and exits 0.
+Runs on import; an exception propagates to the importing check module.
 
 Contract:
   - input: command text on fd 3; env `CWD` (the payload cwd), `FP_SESSION` (the
@@ -576,7 +576,7 @@ def _main():
         }))
 
 
-try:
-    _main()
-except Exception:
-    sys.exit(0)
+# No catch-all around the walk: an error here means the command was not
+# judged, and the importing check module lets it reach the runner, which
+# blocks for a fail-closed hook and allows otherwise (lib/fail_closed.py).
+_main()

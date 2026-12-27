@@ -52,11 +52,18 @@ def main(argv):
         if module is None:
             return 0
         payload = os.fsdecode(sys.stdin.buffer.read())
-        rc, out, err = module.check(payload)
+        try:
+            rc, out, err = module.check(payload)
+        except Exception as exc:
+            # A check() that raised: fail open (nothing written, rc 0), unless
+            # run.sh named this hook fail-closed; then rc 1 and the cause.
+            # Imported only here: the usual call pays nothing for the rule.
+            import fail_closed
+            rc, out, err = fail_closed.crash_result(name, exc, fail_closed.names())
     except Exception:
-        # Fail open: the old inline-python wrappers let every internal failure
-        # of a hook without its own fail-closed mapping allow the tool call.
-        # A check module maps its own conventions inside check().
+        # Fail open: a module that is missing or does not load allows the
+        # tool call, for every hook. A check module maps its own conventions
+        # inside check().
         return 0
     finally:
         try:

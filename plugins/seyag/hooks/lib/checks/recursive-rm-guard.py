@@ -10,8 +10,10 @@ nudge on stdout; rc 11/12/13 with hits = the block text, whose job-dir and
 worktree hints the exit code selects; anything else = allow), and the block
 text. The command reaches the body on fd 3 and CWD/SID reach it in the
 environment, exactly as the old invocation fed them. Fail-open like the old
-wrapper: no jq/python3, unparsable input or command, lib import failure ->
-(0, "", "").
+wrapper: no jq/python3, unparsable input or command -> (0, "", ""). An error
+while judging a command that passed the prefilter is not swallowed here: it
+leaves check(), and the runner blocks when run.sh runs this hook fail-closed
+and allows otherwise.
 """
 
 import io
@@ -59,9 +61,10 @@ def _run_body(cmd, cwd, session_id):
     past 64 KiB. The temp file is unlinked as soon as fd 3 is dup2'd, so a
     SIGKILL mid-judge leaves no path in $TMPDIR; the open fd keeps the inode
     alive for the judge's read. mkstemp and the write sit inside the
-    restoring try, so an early error closes the fd, unlinks the temp file,
-    restores the saved fd 3, and returns (None, "") — the old failure value
-    (the caller allows)."""
+    restoring try, so an early error closes the fd, unlinks the temp file and
+    restores the saved fd 3 before it leaves this function. That error, and
+    any error out of the body, propagates: the command was not judged, and
+    the runner decides what an unjudged command gets (lib/fail_closed.py)."""
     try:
         saved_fd3 = os.dup(3)
     except OSError:
@@ -142,13 +145,11 @@ def _run_body(cmd, cwd, session_id):
         sys.exit((13 if wt else 12) if not job_dir else (11 if wt else 0))
     except SystemExit as exc:
         rc = exc.code
-    except Exception:
-        rc = None  # the old traceback exit: the caller allows
     finally:
         # Leave sys.path, the environment and fd 3 as found (the bundle runs
         # other members after this), on EVERY path — an early fd-3 setup error
-        # closes the fd, unlinks the temp file, restores the saved fd 3 and
-        # returns the failure value below.
+        # closes the fd, unlinks the temp file and restores the saved fd 3
+        # before the error leaves this function.
         if fd is not None:
             try:
                 os.close(fd)

@@ -1132,14 +1132,16 @@ else
 fi
 
 # --- fd-3 early-error row: a judge helper whose temp-file write fails (os.write
-# patched to raise) must leave no fd behind, keep fd 3 usable, and return its
-# failure value (None) — the pre-TASK-438 structure leaked the mkstemp fd and
-# the saved fd-3 dup on this path. Pinned on ALL SIX judge helpers (push-tree,
-# broad-walk, recursive-rm, discard, force-push, worktree-branch), each with
-# its real signature and its own failure value.
+# patched to raise) must leave no fd behind and keep fd 3 usable — the
+# pre-TASK-438 structure leaked the mkstemp fd and the saved fd-3 dup on this
+# path. Pinned on ALL SIX judge helpers, each with its real signature. The two
+# fail-open guards (broad-walk, worktree-branch) return their failure value
+# (None: the caller allows); the four fail-closed ones (push-tree,
+# recursive-rm, discard, force-push) let the error out after the cleanup, so
+# the runner can block: a guard that could not read its command has not judged.
 FD3="$TMP/fd3"; make_tree "$FD3"
 python3 -I -B - "$FD3/hooks/lib" <<'PYEOF' 2>"$FD3/err"
-import importlib.util, os, sys
+import importlib.util, os, sys, tempfile
 sys.path.insert(0, sys.argv[1])
 checks = sys.argv[1] + "/checks"
 def load(name):
@@ -1148,15 +1150,15 @@ def load(name):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
-# (module, helper, args, want): each helper's real signature; want names the
-# failure value its caller treats as allow — none (None), empty ("") or
-# none-tuple ((None, "")).
+# (module, helper, args, want): each helper's real signature; want is "raises"
+# (the injected OSError comes out) or "none" (the failure value None, which
+# the caller treats as allow).
 TABLE = [
-    ("push-tree-guard", "_run_judge", ("git push", "/", "/nonexistent-t438p3/state"), "none"),
+    ("push-tree-guard", "_run_judge", ("git push", "/", "/nonexistent-t438p3/state"), "raises"),
     ("broad-walk-guard", "_run_scan", ("find / -name no-such-fixture", "/"), "none"),
-    ("recursive-rm-guard", "_run_body", ("rm -rf build-output", "/", "fd3-fixture"), "none-tuple"),
-    ("discard-guard", "_run_judge", ("git reset --hard HEAD~1", "/", "fd3-fixture"), "empty"),
-    ("force-push-guard", "_run_judge", ("git push -f origin no-such-fixture", "/", "fd3-fixture"), "empty"),
+    ("recursive-rm-guard", "_run_body", ("rm -rf build-output", "/", "fd3-fixture"), "raises"),
+    ("discard-guard", "_run_judge", ("git reset --hard HEAD~1", "/", "fd3-fixture"), "raises"),
+    ("force-push-guard", "_run_judge", ("git push -f origin no-such-fixture", "/", "fd3-fixture"), "raises"),
     ("worktree-branch-guard", "_run_judge",
      ("git worktree add -b main .claude/worktrees/fd3-fixture", "/"), "none"),
 ]
@@ -1168,6 +1170,9 @@ devnull = os.open(os.devnull, os.O_RDONLY)
 if devnull != 3:
     os.dup2(devnull, 3)
     os.close(devnull)
+# The temp dir is chosen (and cached) before the write is broken: choosing it
+# writes a test file too, and the row is about the judge's own write.
+tempfile.gettempdir()
 before = len(os.listdir("/proc/self/fd"))
 real_write = os.write
 def _boom(_fd, _data):
@@ -1176,7 +1181,10 @@ os.write = _boom
 got = {}
 try:
     for name, fname, args, _want in TABLE:
-        got[name] = getattr(mods[name], fname)(*args)
+        try:
+            got[name] = getattr(mods[name], fname)(*args)
+        except OSError as exc:
+            got[name] = exc
 finally:
     os.write = real_write
 after = len(os.listdir("/proc/self/fd"))
@@ -1184,9 +1192,7 @@ os.read(3, 1)  # fd 3 still open and usable
 def _wrong(value, want):
     if want == "none":
         return value is not None
-    if want == "empty":
-        return value != ""
-    return not (isinstance(value, tuple) and len(value) == 2 and value[0] is None)
+    return not (isinstance(value, OSError) and "injected write failure" in str(value))
 bad = [name for name, _f, _a, want in TABLE if _wrong(got[name], want)]
 if after != before:
     bad.append("fd-count %d -> %d" % (before, after))
@@ -1369,11 +1375,11 @@ else
   bad "component-disabled hook skipped in bundle: bundle marker $([ -s "$CP/markers.pids" ] && echo present || echo absent), fork marker $([ -s "$CP/markers.fork" ] && echo present || echo absent)"
 fi
 
-# --- member-failure row: a raising check module fails open like fork mode ---
-# Fork mode: cli_runner catches everything from check() -> rc 0 -> allow. The
-# bundle must match byte for byte (a broken check never blocks a Bash call),
-# here for a FAIL-CLOSED member, where the old rc-1 member result would have
-# blocked. Run through the temp tree in BOTH modes and require identical allow.
+# --- member-failure row: a raising check module of a FAIL-OPEN hook fails
+# open like fork mode. Fork mode: cli_runner catches everything from check()
+# -> rc 0 -> allow. The bundle must match byte for byte (a broken fail-open
+# check never blocks a Bash call). Run through the temp tree in BOTH modes
+# and require identical allow. The fail-closed case is the next row.
 RF="$TMP/raise"; make_tree "$RF"
 cat > "$RF/hooks/lib/checks/zraise.py" <<'PYEOF'
 def check(t):
@@ -1384,7 +1390,7 @@ jq -n --argjson hs '[]' '{
   description: "event-bundle probe",
   hooks: {PreToolUse: [{matcher: "Bash", hooks: [{type: "command",
     command: "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" zraise",
-    runner: "python", onFailure: "block"}]}]}
+    runner: "python"}]}]}
 }' > "$RF/hooks/events.json"
 rf_ok=1
 payload Bash 'git status --short' | CLAUDE_PROJECT_DIR="$PROJ" \
@@ -1414,6 +1420,99 @@ if [ "$rf_ok" = 1 ]; then
   ok "bundle member failure matches fork fail-open"
 else
   bad "bundle member failure matches fork fail-open: bundle rc/out/err ($(head -c 120 "$RF/out.b"))/($(head -c 120 "$RF/err.b")), fork ($(head -c 120 "$RF/out.f"))/($(head -c 120 "$RF/err.f")), cli rc $RF_CLI_RC, bundle rc $RF_EB_RC, json $(head -c 120 "$RF/eb.json")"
+fi
+
+# --- fail-closed crash rows: a check() that raises is a failed guard, not a
+# verdict. For a hook marked onFailure: block (or named in
+# SYG_FAIL_CLOSED_HOOKS) both modes block, naming the check and the exception;
+# SYG_FAIL_CLOSED_HOOKS=none turns that off. This replaces the earlier rule
+# that a raising fail-closed member allows: a guard that cannot judge must not
+# wave the call through. Kept fail-open: a SyntaxError (a half-saved lib file,
+# like run.sh's own skip of a hook with a syntax error) and a runner called
+# outside run.sh. run.sh tells the runners which hooks fail closed in
+# SYG_HOOK_FAIL_CLOSED and never passes an inherited value on.
+FC="$TMP/raisefc"; make_tree "$FC"
+cp "$RF/hooks/lib/checks/zraise.py" "$FC/hooks/lib/checks/zraise.py"
+cat > "$FC/hooks/lib/checks/zsyntax.py" <<'PYEOF'
+def check(t):
+    compile("def broken(:", "half-saved.py", "exec")
+PYEOF
+for h in zraise zsyntax; do
+  printf '#!/bin/bash\nDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\nexec python3 -I -B "$DIR/lib/cli_runner.py" checks/%s\n' "$h" > "$FC/hooks/$h.sh"
+done
+fc_manifest() { # NAME [onFailure]
+  jq -n --arg n "$1" --arg f "${2:-}" '{description: "event-bundle probe",
+    hooks: {PreToolUse: [{matcher: "Bash", hooks: [({type: "command",
+      command: ("bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" " + $n), runner: "python"}
+      + (if $f == "" then {} else {onFailure: $f} end))]}]}}' > "$FC/hooks/events.json"
+}
+fc_leg() { # TAG [NAME=value...] [-- run.sh args]: one dispatch; rc in FC_RC, files $FC/out.TAG and err.TAG
+  local tag=$1; shift
+  local -a envs=() args=(--event PreToolUse)
+  while [ $# -gt 0 ] && [ "$1" != -- ]; do envs+=("$1"); shift; done
+  [ $# -eq 0 ] || { shift; args=("$@"); }
+  FC_RC=0
+  payload Bash 'git status --short' | env -u SYG_FAIL_CLOSED_HOOKS -u SYG_HOOK_FAIL_CLOSED CLAUDE_PROJECT_DIR="$PROJ" \
+    "${envs[@]+"${envs[@]}"}" bash "$FC/hooks/run.sh" "${args[@]}" >"$FC/out.$tag" 2>"$FC/err.$tag" || FC_RC=$?
+}
+fc_row() { # LABEL WANT_RC TAG [needle...]: FC_RC and the needles in err.TAG ("!x" = absent)
+  local label=$1 want=$2 tag=$3 s good=1
+  shift 3
+  [ "$FC_RC" = "$want" ] || good=0
+  for s in "$@"; do
+    case "$s" in
+      '!'*) ! grep -qF -- "${s#!}" "$FC/err.$tag" || good=0 ;;
+      *) grep -qF -- "$s" "$FC/err.$tag" || good=0 ;;
+    esac
+  done
+  if [ "$good" = 1 ]; then ok "$label"; else bad "$label: rc $FC_RC want $want, stderr $(head -c 300 "$FC/err.$tag")"; fi
+}
+FC_HDR="run.sh: fail-closed hook 'zraise' failed (exit 1); blocked"
+FC_WHY="run.sh: check 'zraise' raised: RuntimeError: fixture: injected check failure"
+fc_manifest zraise block
+fc_leg b
+fc_row "fail-closed check that raises blocks (bundle), naming the check and the exception" 2 b "$FC_HDR" "$FC_WHY"
+fc_leg f SYG_EVENT_BUNDLE=0
+fc_row "fail-closed check that raises blocks (fork), naming the check and the exception" 2 f "$FC_HDR" "$FC_WHY"
+if cmp -s "$FC/err.b" "$FC/err.f" && [ ! -s "$FC/out.b" ] && [ ! -s "$FC/out.f" ]; then
+  ok "fail-closed crash block is identical in bundle and fork mode"
+else
+  bad "fail-closed crash block differs: bundle ($(head -c 200 "$FC/err.b")) fork ($(head -c 200 "$FC/err.f"))"
+fi
+fc_leg n SYG_FAIL_CLOSED_HOOKS=none
+fc_row "fail-closed crash: SYG_FAIL_CLOSED_HOOKS=none allows (bundle)" 0 n "!blocked" "!raised"
+fc_leg nf SYG_FAIL_CLOSED_HOOKS=none SYG_EVENT_BUNDLE=0
+fc_row "fail-closed crash: SYG_FAIL_CLOSED_HOOKS=none allows (fork)" 0 nf "!blocked" "!raised"
+fc_leg s -- zraise
+fc_row "fail-closed crash, single-hook mode: rc 1 and the cause pass through to the caller's own onFailure" 1 s "$FC_WHY"
+fc_leg s2 SYG_FAIL_CLOSED_HOOKS=zraise -- zraise
+fc_row "fail-closed crash, single-hook mode with SYG_FAIL_CLOSED_HOOKS: blocked" 2 s2 "$FC_HDR" "$FC_WHY"
+fc_manifest zraise
+fc_leg o SYG_HOOK_FAIL_CLOSED=zraise
+fc_row "fail-open check that raises still allows, and an inherited SYG_HOOK_FAIL_CLOSED is not passed on (bundle)" 0 o "!blocked" "!raised"
+fc_leg of SYG_HOOK_FAIL_CLOSED=zraise SYG_EVENT_BUNDLE=0
+fc_row "fail-open check that raises still allows, and an inherited SYG_HOOK_FAIL_CLOSED is not passed on (fork)" 0 of "!blocked" "!raised"
+fc_leg p SYG_FAIL_CLOSED_HOOKS=zraise
+fc_row "SYG_FAIL_CLOSED_HOOKS promotes an unmarked hook: its crash blocks" 2 p "$FC_HDR" "$FC_WHY"
+fc_manifest zsyntax block
+fc_leg y
+fc_row "fail-closed check that hits a SyntaxError stays fail-open (bundle)" 0 y "!blocked" "!raised"
+fc_leg yf SYG_EVENT_BUNDLE=0
+fc_row "fail-closed check that hits a SyntaxError stays fail-open (fork)" 0 yf "!blocked" "!raised"
+# The runners themselves: the variable names the hooks whose crash reports rc 1.
+printf '%s' 'irrelevant payload text' | SYG_HOOK_FAIL_CLOSED="other zraise" python3 -I -B "$FC/hooks/lib/cli_runner.py" checks/zraise \
+  >"$FC/cli.out" 2>"$FC/cli.err"; FC_CLI_RC=$?
+printf '%s' 'irrelevant payload text' | SYG_HOOK_FAIL_CLOSED="other zraise" python3 -I -B "$FC/hooks/lib/event_bundle.py" zraise=45 \
+  >"$FC/eb.json" 2>"$FC/eb.err"; FC_EB_RC=$?
+if [ "$FC_CLI_RC" = 1 ] && [ ! -s "$FC/cli.out" ] && [ "$(cat "$FC/cli.err")" = "$FC_WHY" ] \
+  && [ "$FC_EB_RC" = 0 ] && [ ! -s "$FC/eb.err" ] \
+  && python3 -c 'import json, sys
+m = [json.loads(ln) for ln in open(sys.argv[1]) if ln.strip()]
+sys.exit(0 if (len(m) == 1 and m[0]["name"] == "zraise" and m[0]["rc"] == 1
+               and m[0]["out"] == "" and m[0]["err"] == sys.argv[2] + "\n") else 1)' "$FC/eb.json" "$FC_WHY"; then
+  ok "runners report a listed hook's crash as rc 1 with the cause on stderr"
+else
+  bad "runners report a listed hook's crash: cli rc $FC_CLI_RC err ($(head -c 200 "$FC/cli.err")), bundle rc $FC_EB_RC json $(head -c 200 "$FC/eb.json")"
 fi
 
 # --- slot-mapping row: two members with distinct verdicts each land in their own slot ---

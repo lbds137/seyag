@@ -86,7 +86,7 @@ check_root() {
   fi
 
   # Fail-closed parity: every onFailure field in events.json must be "block",
-  # and the exact set of hooks carrying it must match the 9 ruled PreToolUse guards.
+  # and the exact set of hooks carrying it must match the 11 ruled PreToolUse guards.
   # A guard wired under more than one matcher counts once and carries it in each.
   local bad_onfail fc_got fc_want fc_mixed
   bad_onfail=$(jq -r '.hooks[][]?.hooks[]? | select(has("onFailure") and .onFailure != "block") | "\(.command // ""):\(.onFailure)"' "$manifest")
@@ -96,7 +96,9 @@ check_root() {
     | LC_ALL=C comm -12 - <(printf '%s\n' "$fc_got"))
   [ -z "$fc_mixed" ] || report "events.json wires a fail-closed hook without onFailure:block under another matcher: $(tr '\n' ' ' <<<"$fc_mixed")"
   fc_want=$(printf '%s\n' \
+    discard-guard \
     env-print-guard \
+    force-push-guard \
     pr-body-ref-gate \
     pr-merge-review-check \
     private-term-guard \
