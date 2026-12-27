@@ -9,6 +9,7 @@ Usage:
 Claimed ids are every TASK-N (or TASK-N.M, any case) in the title, plus, in the body, the ids
 that follow a closing verb (close, fix, resolve, implement, ship, complete, finish, deliver
 and their -s/-d forms), optionally after a colon, alone or as a list joined by "," or "and".
+There an id may be wrapped in backticks, * or _ emphasis, brackets or a markdown link.
 Any other mention is a reference and is ignored.
 
 A claimed card is looked up by its frontmatter id under backlog/tasks, backlog/completed and
@@ -46,12 +47,22 @@ VERBS = (r"(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?|implement(?:s|ed)?|ship(?:s|
 # Whitespace with at most one line break, so a wrapped sentence still reads and a
 # blank line ends the claim.
 GAP = r"[ \t]*(?:\r?\n[ \t]*)?"
+# After a closing verb an id may be wrapped in markdown (the wrapper classes
+# pr-body-ref-gate accepts around an id), a link target included. `_` is a wrapper
+# here, so it ends an id unless more word follows it.
+BODY_ID = (r"(?<![A-Za-z0-9-])TASK-[0-9]+(?:\.[0-9]+)*"
+           r"(?![A-Za-z0-9-]|_+[A-Za-z0-9-]|\.[0-9])")
+OPEN = r"[`*_(\[]*"
+CLOSE = r"[`*_)\]]*"
+LINK_TARGET = r"\([^()\s]*\)"
+WRAPPED_ID = rf"{OPEN}{BODY_ID}{CLOSE}(?:(?<=\]){LINK_TARGET}{CLOSE})?"
 CLAIM = re.compile(
-    rf"\b{VERBS}(?:{GAP}:|(?=\s)){GAP}{TASK_ID}"
-    rf"(?:{GAP}(?:,(?:{GAP}and\b)?|\band\b){GAP}{TASK_ID})*",
+    rf"\b{VERBS}(?:{GAP}:|(?=\s)){GAP}{WRAPPED_ID}"
+    rf"(?:{GAP}(?:,(?:{GAP}and\b)?|\band\b){GAP}{WRAPPED_ID})*",
     re.IGNORECASE,
 )
 ID_RE = re.compile(TASK_ID, re.IGNORECASE)
+BODY_ID_RE = re.compile(BODY_ID, re.IGNORECASE)
 STORE_DIRS = ("backlog/tasks", "backlog/completed", "backlog/archive")
 STAYS = "Stays open: "
 ACTION = ('set it Done with every box ticked, or keep it In Progress and assigned with a '
@@ -99,7 +110,8 @@ def claimed_ids(title, body):
     """The claimed ids, upper-cased, in first-seen order."""
     found = ID_RE.findall(title)
     for m in CLAIM.finditer(body):
-        found += ID_RE.findall(m.group(0))
+        # An id inside a link's target names a file, not a claim.
+        found += BODY_ID_RE.findall(re.sub(rf"(?<=\]){LINK_TARGET}", " ", m.group(0)))
     return list(dict.fromkeys(i.upper() for i in found))
 
 
@@ -170,8 +182,9 @@ def check(args, lint):
         if res.returncode != 0:
             raise CannotRun("not inside a git work tree")
         root = os.fsdecode(res.stdout.rstrip(b"\n"))
-    # SYG_CARD_FATE may come from a config file.
-    os.environ.setdefault("CLAUDE_PROJECT_DIR", os.path.abspath(root))
+    # SYG_CARD_FATE may come from a config file: the judged repository's, whatever
+    # project the caller was started in.
+    os.environ["CLAUDE_PROJECT_DIR"] = os.path.abspath(root)
     _SYG_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
     sys.path.insert(0, os.path.join(_SYG_ROOT, "lib"))
     import config_env

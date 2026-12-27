@@ -160,6 +160,8 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
+          # No config files: a PR's own .claude/seyag.toml cannot switch this step off.
+          SYG_CONFIG: "0"
         run: |
           BODY_FILE="${RUNNER_TEMP:-/tmp}/pr-body.txt"
           if [ -z "$PR_NUMBER" ] || ! TITLE=$(gh pr view "$PR_NUMBER" --json title --jq '.title'); then
