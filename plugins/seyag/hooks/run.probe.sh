@@ -1,6 +1,7 @@
 #!/bin/bash
 # Fixture check for run.sh (the seyag hook dispatcher).
-#   1. a project-local .claude/hooks/<name>.sh exists → silent exit 0 (yield)
+#   1. a project-local .claude/hooks/<name>.sh that the project's settings wire →
+#      silent exit 0 (yield); a copy no settings file names leaves the plugin hook on
 #   2. no project copy → the plugin hook runs; exit 2 + stderr pass through
 #   3. stdin reaches the hook; stdout passes through
 #   4. PYTHONPYCACHEPREFIX points hooks at a per-user bytecode cache (a caller's
@@ -58,6 +59,24 @@ echo "BLOCKED by fake-guard" >&2
 exit 2
 EOF
 echo '#!/bin/bash' > "$TMP/proj-with/.claude/hooks/fake-guard.sh"
+# The project's settings wire its copy: that is what makes the copy win.
+proj_wires() { # $1 settings file, $2.. hook names
+  local f=$1; shift
+  printf '%s\n' "$@" | jq -R . | jq -s '{hooks: {PreToolUse: [{matcher: "Bash", hooks: [.[]
+    | {type: "command", command: ("bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/" + . + ".sh\"")}]}]}}' > "$f"
+}
+proj_wires "$TMP/proj-with/.claude/settings.json" fake-guard
+# Copies no settings file wires: a stray file, a settings file naming another
+# hook, and a name that only contains the hook's name.
+for p in proj-stray proj-other proj-longer; do
+  mkdir -p "$TMP/$p/.claude/hooks"
+  echo '#!/bin/bash' > "$TMP/$p/.claude/hooks/fake-guard.sh"
+done
+proj_wires "$TMP/proj-other/.claude/settings.json" other-guard
+proj_wires "$TMP/proj-longer/.claude/settings.json" not-fake-guard
+mkdir -p "$TMP/proj-local/.claude/hooks"
+echo '#!/bin/bash' > "$TMP/proj-local/.claude/hooks/fake-guard.sh"
+proj_wires "$TMP/proj-local/.claude/settings.local.json" fake-guard
 
 fail=0
 check() { # $1 label, $2 want-rc, $3 got-rc, $4 want-stdout, $5 got-stdout, $6 want-stderr, $7 got-stderr
@@ -78,6 +97,20 @@ check "project copy present → silent exit 0" 0 "$RC" "" "$OUT" "" "$(cat "$TMP
 OUT=$(cd "$TMP/proj-with" && printf 'payload' | (unset CLAUDE_PROJECT_DIR; runsh fake-guard) 2>"$TMP/err")
 RC=$?
 check "no CLAUDE_PROJECT_DIR, project copy in PWD → yield" 0 "$RC" "" "$OUT" "" "$(cat "$TMP/err")"
+
+# --- 1c. a copy only settings.local.json wires → yield -------------------------
+OUT=$(printf 'payload' | CLAUDE_PROJECT_DIR="$TMP/proj-local" runsh fake-guard 2>"$TMP/err")
+RC=$?
+check "project copy wired by settings.local.json → silent exit 0" 0 "$RC" "" "$OUT" "" "$(cat "$TMP/err")"
+
+# --- 1d. a copy the project's settings do not wire → the plugin's hook runs ----
+# A file with a guard's name that nothing runs must not switch the guard off.
+for p in proj-stray proj-other proj-longer; do
+  OUT=$(printf 'payload' | CLAUDE_PROJECT_DIR="$TMP/$p" runsh fake-guard 2>"$TMP/err")
+  RC=$?
+  check "project copy not wired in the project's settings ($p) → the plugin's hook runs" \
+    2 "$RC" "stdout:payload:$TMP/home/.cache/seyag/pycache:unset" "$OUT" "BLOCKED by fake-guard" "$(cat "$TMP/err")"
+done
 
 # --- 2. no project copy → passthrough of rc 2, stdout, stderr ------------------
 OUT=$(printf 'payload' | CLAUDE_PROJECT_DIR="$TMP/proj-without" runsh HOME="$TMP/home" fake-guard 2>"$TMP/err")
@@ -418,6 +451,7 @@ evstub echo-to-a    'echo "TOA:${SYG_HOOK_TIMEOUT_SECONDS-unset}" >&2; exit 0'
 evstub echo-to-b    'echo "TOB:${SYG_HOOK_TIMEOUT_SECONDS-unset}" >&2; exit 0'
 evstub echo-to-c    'echo "TOC:${SYG_HOOK_TIMEOUT_SECONDS-unset}" >&2; exit 0'
 evstub echo-to-d    'echo "TOD:${SYG_HOOK_TIMEOUT_SECONDS-unset}" >&2; exit 0'
+evstub tmp-echo     'echo "TMP:${TMPDIR-unset}" >&2; exit 0'
 evstub cfg-echo     'printf "%s|%s|%s|%s|%s|%s|%s" "${_SYG_CFG_PROJECT_SELECT-UNSET}" "${_SYG_CFG_PROJECT_SELECT_NAMES-UNSET}" "${_SYG_CFG_USER_SYG_ENABLE-UNSET}" "${_SYG_CFG_USER_SYG_DISABLE-UNSET}" "${_SYG_CFG_USER_SYG_PROFILE-UNSET}" "${_SYG_CFG_USER_SYG_SECURITY_SWEEP-UNSET}" "${_SYG_CFG_USER_SYG_SECURITY_SWEEP_REPOS-UNSET}"'
 mkdir -p "$TMP/ev-rdv"
 evstub sleeper-one  ": > \"$TMP/ev-rdv/one\"; for ((i=0; i<100; i++)); do [ -f \"$TMP/ev-rdv/two\" ] && { echo SLEPT-ONE; exit 0; }; sleep 0.1; done; echo NO-PEER-ONE; exit 0"
@@ -428,6 +462,7 @@ printf '#!/bin/bash\nIN=$(cat)\nprintf "PROMPT:%%s\\n" "$(jq -r .prompt <<<"$IN"
   printf '@profile\tfull\tsession stubs\n@profile\tnone\tsession\n'
 } > "$TMP/ev-components.tsv"
 echo '#!/bin/bash' > "$TMP/ev-proj-ovr/.claude/hooks/block-a.sh"
+proj_wires "$TMP/ev-proj-ovr/.claude/settings.json" block-a
 
 # evplug NAME SPEC...: $TMP/NAME/hooks holds the real run.sh and resolver, the stub
 # registry, every stub, and a hooks.json built from SPECs "Event;matcher;hook ..."
@@ -682,6 +717,10 @@ check "event: SYG_PROFILE=none runs nothing on PreToolUse" 0 "$EVRC" "" "$EVOUT"
 evplug ev-ovr "PreToolUse;Bash;block-a block-b"
 EV_PROJ="$TMP/ev-proj-ovr" ev ev-ovr PreToolUse "$(pl Bash)"
 check "event: a project copy of a hook skips that hook" 2 "$EVRC" "" "$EVOUT" "BLOCK-B" "$EVERR"
+mkdir -p "$TMP/ev-proj-stray/.claude/hooks"
+echo '#!/bin/bash' > "$TMP/ev-proj-stray/.claude/hooks/block-a.sh"
+EV_PROJ="$TMP/ev-proj-stray" ev ev-ovr PreToolUse "$(pl Bash)"
+check "event: a project copy the project's settings do not wire leaves the hook on" 2 "$EVRC" "" "$EVOUT" $'BLOCK-A\n\nBLOCK-B' "$EVERR"
 
 evplug ev-exit1 "PreToolUse;Bash;exit-one warn-json"
 ev ev-exit1 PreToolUse "$(pl Bash)"
@@ -838,6 +877,7 @@ check "single-hook fail-closed: SYG_FAIL_CLOSED_HOOKS unset passes rc 1 through 
 ev ev-fc-crash PreToolUse "$(pl Bash)" SYG_DISABLE=exit-one
 check "event fail-closed: SYG_DISABLE=exit-one skips fail-closed hook (rc 0)" 0 "$EVRC" "" "$EVOUT" "" "$EVERR"
 echo '#!/bin/bash' > "$TMP/ev-proj-ovr/.claude/hooks/exit-one.sh"
+proj_wires "$TMP/ev-proj-ovr/.claude/settings.json" block-a exit-one
 EV_PROJ="$TMP/ev-proj-ovr" ev ev-fc-crash PreToolUse "$(pl Bash)"
 check "event fail-closed: project-overridden fail-closed hook stays skipped (rc 0)" 0 "$EVRC" "" "$EVOUT" "" "$EVERR"
 
@@ -1248,6 +1288,119 @@ agy_row pass empty "(h) turn-end-shape-gate: tool step then thinking-only final 
   ag_plan 3 "All finished."; } >"$AG/te-content.jsonl"
 agy_stop turn-end-shape-gate "$AG/te-content.jsonl" .
 agy_row pass empty "(i) turn-end-shape-gate: final planner with content after tool steps passes"
+
+# --- 8e. the scratch folder: fallback, refusal, and the way out ----------------
+# run.sh keeps a call's files in a private folder under the temp dir. A temp dir
+# that is missing, full or read-only must neither switch the hooks off nor
+# refuse the commands that would clean it up: the next private folder takes
+# over (and becomes the hooks' TMPDIR). Only when no folder works does a call
+# with a fail-closed hook get refused, with the cause named.
+wk_row() { # $1 label, $2 want-rc, $3.. substrings EVERR must hold ("!x" = must not hold)
+  local label=$1 want=$2 s ok=1
+  shift 2
+  [ "$EVRC" = "$want" ] || ok=0
+  for s in "$@"; do
+    case "$s" in
+      '!'*) [[ $EVERR != *"${s#!}"* ]] || ok=0 ;;
+      *) [[ $EVERR == *"$s"* ]] || ok=0 ;;
+    esac
+  done
+  if [ "$ok" = 1 ]; then
+    echo "ok   [$EVRC]: $label"
+  else
+    echo "FAIL [rc $EVRC want $want | stderr '$EVERR' | wants: $*]: $label"
+    fail=1
+  fi
+}
+WK_RT="$TMP/wk-runtime"; mkdir -p "$WK_RT" "$TMP/wk-oktmp" "$TMP/wk-bin-ro" "$TMP/wk-bin-none"
+WK_REAL_MKTEMP=$(command -v mktemp)
+# A temp dir that takes a new folder but no file in it (what a full one does).
+cat > "$TMP/wk-bin-ro/mktemp" <<EOF
+#!/bin/bash
+if [ "\$#" = 1 ] && [ "\$1" = -d ]; then
+  d=\$("$WK_REAL_MKTEMP" -d "$TMP/wk-full.XXXXXX") && chmod 500 "\$d" && printf '%s\n' "\$d"
+  exit
+fi
+exec "$WK_REAL_MKTEMP" "\$@"
+EOF
+printf '#!/bin/bash\nexit 1\n' > "$TMP/wk-bin-none/mktemp"
+chmod +x "$TMP/wk-bin-ro/mktemp" "$TMP/wk-bin-none/mktemp"
+
+evplug ev-wk "PreToolUse;Bash;tmp-echo block-b" "PreToolUse;Edit;tmp-echo quiet-one"
+ev ev-wk PreToolUse "$(pl Bash)" TMPDIR="$TMP/wk-oktmp"
+wk_row "scratch: a working temp dir is used and TMPDIR is left alone" 2 "BLOCK-B" "TMP:$TMP/wk-oktmp"
+ev ev-wk PreToolUse "$(pl Bash)" TMPDIR="$TMP/wk-gone" XDG_RUNTIME_DIR="$WK_RT"
+wk_row "scratch: temp dir missing -> the next folder takes over, the block holds, hooks get a TMPDIR in it" \
+  2 "BLOCK-B" "TMP:$WK_RT/syg-run."
+ev ev-wk PreToolUse "$(pl Edit)" TMPDIR="$TMP/wk-gone" XDG_RUNTIME_DIR="$WK_RT"
+wk_row "scratch: temp dir missing -> a call no hook blocks still passes" 0 "TMP:$WK_RT/syg-run." "!blocked"
+[ -z "$(ls -A "$WK_RT")" ] && echo "ok   : scratch: the fallback folder is removed afterwards" \
+  || { echo "FAIL: scratch: the fallback folder is left behind: $(ls -A "$WK_RT")"; fail=1; }
+ev ev-wk PreToolUse "$(pl Bash)" TMPDIR="$TMP/wk-gone" XDG_RUNTIME_DIR="$TMP/wk-gone-too" XDG_CACHE_HOME="$TMP/wk-cache"
+wk_row "scratch: temp dir and runtime dir missing -> the cache dir takes over" 2 "BLOCK-B" "TMP:$TMP/wk-cache/seyag/syg-run."
+if [ "$(id -u)" != 0 ]; then
+  ev ev-wk PreToolUse "$(pl Bash)" PATH="$TMP/wk-bin-ro:$PATH" XDG_RUNTIME_DIR="$WK_RT"
+  wk_row "scratch: temp dir takes a folder but no file (full) -> the next folder takes over, the block holds" \
+    2 "BLOCK-B" "TMP:$WK_RT/syg-run."
+  ev ev-wk PreToolUse "$(pl Edit)" PATH="$TMP/wk-bin-ro:$PATH" XDG_RUNTIME_DIR="$WK_RT"
+  wk_row "scratch: full temp dir -> a call no hook blocks still passes" 0 "TMP:$WK_RT/syg-run." "!blocked"
+  chmod -R u+w "$TMP"/wk-full.* 2>/dev/null
+else
+  echo "skip : scratch: full-temp-dir rows (root ignores the read-only fixture)"
+fi
+
+# No folder at all: nothing can run. Fail-open hooks pass as before (now with a
+# note); a fail-closed hook refuses the call and names the cause and the way out.
+evplug ev-wk-open "PreToolUse;Bash;block-b"
+ev ev-wk-open PreToolUse "$(pl Bash)" PATH="$TMP/wk-bin-none:$PATH"
+wk_row "scratch: no folder, only fail-open hooks -> the call passes, with a note" 0 "no scratch folder" "!BLOCK-B" "!Blocked"
+evplug ev-wk-fc "PreToolUse;Bash;quiet-one block-b" "PreToolUse;Edit;quiet-two"
+ev_mark_fc ev-wk-fc quiet-one
+ev ev-wk-fc PreToolUse "$(pl Bash)" PATH="$TMP/wk-bin-none:$PATH"
+wk_row "scratch: no folder, a fail-closed hook -> refused, naming the cause, the hook and the way out" \
+  2 "no scratch folder" "tried: " "/var/tmp" "fail-closed hook 'quiet-one'" "TMPDIR"
+[ -z "$EVOUT" ] || { echo "FAIL: scratch: the refusal prints nothing on stdout, got '$EVOUT'"; fail=1; }
+ev ev-wk-fc PreToolUse "$(pl Edit)" PATH="$TMP/wk-bin-none:$PATH"
+wk_row "scratch: no folder, the tool's hooks are all fail-open -> passes" 0 "!Blocked"
+ev ev-wk-fc PreToolUse "$(pl Read)" PATH="$TMP/wk-bin-none:$PATH"
+check "scratch: no folder, no hook selected -> silent pass" 0 "$EVRC" "" "$EVOUT" "" "$EVERR"
+ev ev-wk-fc PreToolUse "$(pl Bash)" PATH="$TMP/wk-bin-none:$PATH" SYG_FAIL_CLOSED_HOOKS=none
+wk_row "scratch: no folder, SYG_FAIL_CLOSED_HOOKS=none -> passes" 0 "!Blocked"
+ev ev-wk-fc PreToolUse "$(pl Bash)" PATH="$TMP/wk-bin-none:$PATH" SYG_PROFILE=none
+wk_row "scratch: no folder, the fail-closed hook's component is off -> passes" 0 "!Blocked"
+ev ev-wk-open PreToolUse "$(pl Bash)" PATH="$TMP/wk-bin-none:$PATH" SYG_FAIL_CLOSED_HOOKS=block-b
+wk_row "scratch: no folder, SYG_FAIL_CLOSED_HOOKS names the hook -> refused" 2 "fail-closed hook 'block-b'"
+
+# The real guards under a full temp dir: the commands that find and free the
+# space pass, a recursive delete is still stopped, and its approved form passes.
+# The commands are only judged here, never run.
+if [ "$(id -u)" != 0 ]; then
+  wk_real() { # $1 command -> EVRC, EVERR
+    jq -nc --arg c "$1" --arg d "$TMP/proj-without" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d, session_id: "probe"}' > "$TMP/ev-payload"
+    EVOUT=$(env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED -u SYG_ROLE_HEADLESS -u SYG_PROFILE \
+      -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS -u CLAUDE_JOB_DIR SYG_CONFIG=0 HOME="$TMP/home" \
+      CLAUDE_PROJECT_DIR="$TMP/proj-without" PATH="$TMP/wk-bin-ro:$PATH" XDG_RUNTIME_DIR="$WK_RT" \
+      bash "$SCRIPT_DIR/run.sh" --event PreToolUse <"$TMP/ev-payload" 2>"$TMP/ev-err")
+    EVRC=$?
+    EVERR=$(cat "$TMP/ev-err")
+  }
+  for wk_cmd in 'df -h /tmp' 'du -sh /tmp/build-cache' 'ls -la /tmp/build-cache' \
+    'rm -f /tmp/build-cache/big.log' 'SYG_ALLOW_RM=1 rm -rf /tmp/build-cache'; do
+    wk_real "$wk_cmd"
+    wk_row "scratch: real guards, full temp dir: '$wk_cmd' passes" 0 "!GUARD" "!blocked" "!Blocked"
+  done
+  wk_real 'rm -rf /tmp/build-cache'
+  wk_row "scratch: real guards, full temp dir: an unapproved recursive delete is still stopped" 2 "RECURSIVE-RM GUARD"
+  # discard-guard and force-push-guard fail closed: the ordinary forms of the
+  # commands they read still pass, with no ask and no block.
+  for wk_cmd in 'git status --short' 'git checkout main' 'git switch -c topic' 'git restore --staged notes.txt' \
+    'git clean -n' 'git push origin topic' 'git push -u origin topic' 'git fetch origin && git log --oneline -3'; do
+    wk_real "$wk_cmd"
+    wk_row "fail-closed guards: '$wk_cmd' passes" 0 "!GUARD" "!blocked" "!Blocked" "!raised"
+    [[ $EVOUT != *permissionDecision* ]] || { echo "FAIL: fail-closed guards: '$wk_cmd' got a permission decision: $EVOUT"; fail=1; }
+  done
+  chmod -R u+w "$TMP"/wk-full.* 2>/dev/null
+fi
 
 # --- 9. stdin contract: a skipped run.sh still drains the caller's pipe --------
 BIG='{"tool_name":"Bash","tool_input":{"command":"true","description":"'

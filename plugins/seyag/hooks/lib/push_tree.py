@@ -20,7 +20,7 @@ commit's toplevel; each following line is one acknowledged pair
 whose second line has no tab (the older format) reads as commit only.
 
 Imported (not piped) by `push-tree-guard.sh` so CPython caches its bytecode.
-Runs on import; any exception prints nothing and exits 0.
+Runs on import; an exception propagates to the importing check module.
 
 Contract:
   - input: command text on fd 3; env `CWD` (the payload cwd) and `PT_STATE`
@@ -339,7 +339,7 @@ def judge(groups, state_path, payload_cwd):
         print("\t".join(hits[0]))
 
 
-try:
-    _main()
-except Exception:
-    sys.exit(0)
+# No catch-all around the walk: an error here means the command was not
+# judged, and the importing check module lets it reach the runner, which
+# blocks for a fail-closed hook and allows otherwise (lib/fail_closed.py).
+_main()

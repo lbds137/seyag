@@ -174,6 +174,8 @@ OUT6=$(run_hook "Bash" "git push origin --tags" SYG_PR_MONITOR_SEEN_FILE="$WORK/
 PROJ="$WORK/proj-with-copy"
 mkdir -p "$PROJ/.claude/hooks"
 echo '#!/bin/bash' > "$PROJ/.claude/hooks/pr-monitor-reminder.sh"
+# The project's settings wire the copy: an unwired file would not switch the plugin hook off.
+printf '%s\n' '{"hooks":{"PostToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/pr-monitor-reminder.sh\""}]}]}}' > "$PROJ/.claude/settings.json"
 PAYLOAD7=$(jq -n '{tool_name:"Bash", tool_input:{command:"git push"}}')
 OUT7=$(printf '%s' "$PAYLOAD7" | env -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u CLAUDE_CODE_ENTRYPOINT PATH="$FAKE_BIN:$PATH" CLAUDE_PROJECT_DIR="$PROJ" \
   bash "$SCRIPT_DIR/run.sh" pr-monitor-reminder 2>&1)

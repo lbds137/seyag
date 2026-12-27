@@ -1,5 +1,5 @@
 {
-  "description": "Seyag portable guard and reminder hooks (from Tzurot). Each hook yields to a project-local .claude/hooks/<name>.sh when one exists.",
+  "description": "Seyag portable guard and reminder hooks (from Tzurot). Each hook yields to a project-local .claude/hooks/<name>.sh that the project's settings wire.",
   "hooks": {
     "SessionStart": [
       {

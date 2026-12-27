@@ -66,8 +66,11 @@
 #
 # FAIL-OPEN:
 #   No session id (or an invalid one), an invalid agent id, unreadable or
-#   unwritable state, malformed JSON, missing jq/python3/git, or any internal
-#   error -> exit 0 with nothing on stdout or stderr.
+#   unwritable state, malformed JSON or missing jq/python3/git -> exit 0 with
+#   nothing on stdout or stderr.
+#   An error while judging a command is not one of these: under run.sh this hook
+#   fails closed (events.json "onFailure": "block"), so the call is blocked and
+#   the message names the error. Run directly, the wrapper still exits 0.
 #
 # Fixture check: run hooks/push-tree-guard.probe.sh after ANY edit.
 

@@ -12,8 +12,10 @@ lib/discard.py UNCHANGED: the module runs its judge walk on import, reading
 the command text on fd 3 (the old invocation's contract), so check() feeds fd
 3, captures what the judge prints, and swallows its silent exits — the same
 bytes the old wrapper captured with $( ).
-Fail-open like the old wrapper: malformed JSON, a non-Bash tool, no command,
-missing jq/python3/git, or any internal error -> (0, "", "").
+Fail-open like the old wrapper: malformed JSON, a non-Bash tool, no command or
+missing jq/python3/git -> (0, "", ""). An error while judging a command that
+passed the prefilter is not swallowed here: it leaves check(), and the runner
+blocks when run.sh runs this hook fail-closed and allows otherwise.
 """
 
 import io
@@ -34,10 +36,11 @@ def _run_judge(cmd, cwd, session_id):
     unlinked as soon as fd 3 is dup2'd, so a SIGKILL mid-judge leaves no
     path in $TMPDIR; the open fd keeps the inode alive for the judge's read.
     mkstemp and the write sit inside the restoring try, so an early error
-    closes the fd, unlinks the temp file, restores the saved fd 3, and
-    returns "" (the caller allows, as it allowed the old raise). A judge
-    import failure still propagates, like the old code, so the caller's own
-    except keeps a printed-then-raised verdict from leaking."""
+    closes the fd, unlinks the temp file and restores the saved fd 3 before
+    it leaves this function. That error, and any error out of the judge,
+    propagates: the command was not judged, and the runner decides what an
+    unjudged command gets (lib/fail_closed.py). What the judge printed before
+    raising is dropped with the frame."""
     try:
         saved_fd3 = os.dup(3)
     except OSError:
@@ -48,28 +51,23 @@ def _run_judge(cmd, cwd, session_id):
     buf = io.StringIO()
     old_stdout = sys.stdout
     old_env = {name: os.environ[name] for name in ("CWD", "DG_SESSION") if name in os.environ}
-    setup_failed = False
     try:
-        try:
-            fd, tmp_path = tempfile.mkstemp(prefix="syg-judge-cmd.")
-            os.write(fd, cmd.encode("utf-8", "surrogateescape") + b"\n")
-            os.close(fd)
-            fd = None
-            fd3 = os.open(tmp_path, os.O_RDONLY)
-            if fd3 != 3:
-                os.dup2(fd3, 3)
-                os.close(fd3)
-            os.unlink(tmp_path)  # fd 3 keeps the inode alive for the judge's read
-            tmp_path = None      # the finally's guarded unlink becomes a no-op
-        except Exception:
-            setup_failed = True
-        if not setup_failed:
-            saved_stdout = os.dup(1)
-            sys.stdout = buf
-            os.environ["CWD"] = cwd
-            os.environ["DG_SESSION"] = session_id
-            # hooks/lib is already on sys.path (the one-loader contract).
-            import discard  # noqa: F401 - runs the judge walk on import
+        fd, tmp_path = tempfile.mkstemp(prefix="syg-judge-cmd.")
+        os.write(fd, cmd.encode("utf-8", "surrogateescape") + b"\n")
+        os.close(fd)
+        fd = None
+        fd3 = os.open(tmp_path, os.O_RDONLY)
+        if fd3 != 3:
+            os.dup2(fd3, 3)
+            os.close(fd3)
+        os.unlink(tmp_path)  # fd 3 keeps the inode alive for the judge's read
+        tmp_path = None      # the finally's guarded unlink becomes a no-op
+        saved_stdout = os.dup(1)
+        sys.stdout = buf
+        os.environ["CWD"] = cwd
+        os.environ["DG_SESSION"] = session_id
+        # hooks/lib is already on sys.path (the one-loader contract).
+        import discard  # noqa: F401 - runs the judge walk on import
     except SystemExit as exc:
         if exc.code not in (None, 0):
             # A nonzero judge exit is the judge's failure path: the old
@@ -128,10 +126,7 @@ def check(payload_text):
     if not any(word in cmd for word in ("reset", "restore", "clean", "checkout", "switch")):
         return allow
 
-    try:
-        reason_out = _run_judge(cmd, cwd, session_id)
-    except Exception:
-        return allow
+    reason_out = _run_judge(cmd, cwd, session_id)
     # REASON=$(python): trailing newlines the shell strips come back here.
     reason = reason_out.rstrip("\n")
     if not reason:
