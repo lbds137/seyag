@@ -4,10 +4,11 @@ title: 'probes: readme-coverage probe (promoted from TASK-26)'
 status: To Do
 assignee: []
 created_date: '2026-11-20T02:59:00Z'
+updated_date: '2026-12-27T15:59:00Z'
 labels:
   - probes
 dependencies: []
-priority: low
+priority: medium
 ordinal: 39000
 ---
 
