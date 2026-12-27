@@ -227,6 +227,11 @@
 # directory included) fails open: the gate degrades to firing on every
 # evaluation of an unaccounted write, as it did before.
 #
+# The rules for what counts as a handoff write, a pick token and a pick-command
+# call, and the turn boundary, are code in lib/handoff_scan.py, which the
+# session-event helper (lib/session_events.py) reads too; the triggers, the
+# fire-once memory and the messages are here.
+#
 # Pinned by handoff-pick-check.probe.sh.
 #
 # The seyag rules (rules/core.md) § "Sessions and handoffs".
@@ -266,321 +271,43 @@ if [ -r "$HOOKS_DIR/lib/components.sh" ] && source "$HOOKS_DIR/lib/components.sh
 fi
 
 VERDICT=$(PICK_CMD="$PICK_CMD" STALE_ON="$STALE_ON" PROSE_ON="$PROSE_ON" NEXT_ON="$NEXT_ON" PROSE_RE="${SYG_PROSE_PICK_RE:-}" NEXT_RE="${SYG_NEXT_UNIT_RE:-}" HOOK_LIB="$HOOK_LIB" TRANSCRIPT="$TRANSCRIPT" LAM="$LAM" python3 -I "${SYG_PY_CACHE_ARG:--B}" << 'PYEOF'
-import json, os, re, shlex, sys
+import os, re, sys
 
+# Shared lib: what counts as a handoff write and as a pick (lib/handoff_scan.py,
+# also read by lib/session_events.py) and the closing selection (TASK-271). A
+# failed import dies into the hook's `|| exit 0` fail-open.
+sys.path.insert(0, os.environ["HOOK_LIB"])
+import handoff_scan  # noqa: E402
+from handoff_scan import is_genuine_user, text_pick  # noqa: E402
+from turn_scan import closing_text  # noqa: E402
 
-def compile_opt(var):
-    pat = os.environ.get(var, "")
-    if not pat:
-        return None
-    try:
-        return re.compile(pat)
-    except (re.error, TypeError, ValueError, RecursionError, OverflowError):
-        return None
-
-
-DEFAULT_HANDOFF_PATHS = re.compile(
-    r"(^|/)(?:HANDOFF\.md|handoff\.md)$"
-)
-DEFAULT_HANDOFF_SECTIONS = re.compile(
-    r"^##[ \t]*Handoff\b", re.MULTILINE
-)
-raw_paths = os.environ.get("SYG_HANDOFF_PATHS", "")
-raw_cmds = os.environ.get("SYG_HANDOFF_CMDS", "")
-wired = bool(raw_paths or raw_cmds)
-if wired:
-    paths_re = compile_opt("SYG_HANDOFF_PATHS")
-    cmds_re = compile_opt("SYG_HANDOFF_CMDS")
-    if paths_re is None and cmds_re is None:
-        print("ok"); sys.exit()
-    if paths_re is not None:
-        raw_sections = os.environ.get("SYG_HANDOFF_SECTIONS")
-        if raw_sections is None:
-            sections_re = DEFAULT_HANDOFF_SECTIONS
-        elif raw_sections == "":
-            sections_re = None
-        else:
-            try:
-                sections_re = re.compile(raw_sections, re.MULTILINE)
-            except (re.error, TypeError, ValueError, RecursionError, OverflowError):
-                paths_re = None
-                sections_re = None
-                if paths_re is None and cmds_re is None:
-                    print("ok"); sys.exit()
-    else:
-        sections_re = None
-else:
-    paths_re = DEFAULT_HANDOFF_PATHS
-    cmds_re = None
-    sections_re = None
+handoff_cfg = handoff_scan.load_config(os.environ)
+wired = handoff_cfg.wired
+if handoff_cfg.paths_re is None and handoff_cfg.cmds_re is None:
+    print("ok"); sys.exit()
 
 path = os.environ["TRANSCRIPT"]
-# Read only the tail: a long session's transcript can be hundreds of MB, and this
-# runs at every turn end. Same bound as the sibling Stop hooks.
-TAIL_BYTES = 4_000_000
-FILE_BYTES = 1_048_576
-try:
-    with open(path, "rb") as f:
-        f.seek(0, os.SEEK_END)
-        size = f.tell()
-        f.seek(max(0, size - TAIL_BYTES))
-        data = f.read()
-except OSError:
+records = handoff_scan.load_offset_records(path)
+if records is None:
     print("ok"); sys.exit()
-base = size - len(data)  # file offset of the tail's first byte
-truncated = base > 0
-# Split the raw bytes, not the decoded text, so every record keeps its exact
-# byte offset in the file (a UTF-8 continuation byte is never 0x0A, so the
-# newline split is byte-safe) — the fire-once memory identifies a write by
-# where its record starts.
-raw_lines = data.split(b"\n")
-offsets = []
-pos = base
-for ln in raw_lines:
-    offsets.append(pos)
-    pos += len(ln) + 1
-lines = [ln.decode("utf-8", "replace") for ln in raw_lines]
-if truncated and lines:
-    lines = lines[1:]  # the first line is cut mid-record
-    offsets = offsets[1:]
-
-
-# A user turn carrying real text, not a tool_result envelope — that bounds the
-# current turn (same delimiter the sibling Stop hooks use).
-def is_genuine_user(entry):
-    if entry.get("type") != "user" or entry.get("isMeta"):
-        return False
-    content = entry.get("message", {}).get("content")
-    if isinstance(content, str):
-        return len(content.strip()) > 0
-    if isinstance(content, list):
-        return any(isinstance(b, dict) and b.get("type") == "text" for b in content)
-    return False
-
-
-records = []
-for off, ln in zip(offsets, lines):
-    ln = ln.strip()
-    if not ln:
-        continue
-    try:
-        records.append((off, json.loads(ln)))
-    except (ValueError, RecursionError):
-        continue
-
-turn_start = None
-for i in range(len(records) - 1, -1, -1):
-    if is_genuine_user(records[i][1]):
-        turn_start = i
-        break
-
+turn_start = handoff_scan.turn_start_index(records)
 if turn_start is None:
     print("ok"); sys.exit()
 turn = records[turn_start:]
 
-# Shared lib (both emitter and text modes): the closing selection (TASK-271) and
-# the Bash argv reader. A failed import still dies into the hook's `|| exit 0`
-# fail-open, in either mode.
-sys.path.insert(0, os.environ["HOOK_LIB"])
-from turn_scan import closing_text, command_argvs, tail_command_argvs  # noqa: E402
-
 # Emitter mode (SYG_PICK_CMD): the pick is the recorded call, not a text token.
 # Parsed here so both triggers (the handoff pick and the stale pick) share it.
-emitter_words = None
-raw_pick_cmd = os.environ.get("PICK_CMD", "")
-if raw_pick_cmd.strip(" \t\n\r\v\f"):
-    # Any value SessionStart advertises (non-blank, single-line) turns emitter
-    # mode on, so the two hooks never disagree on the mode: an unbalanced quote
-    # falls back to a whitespace split, and an empty first word (`''`) matches
-    # no call, so the gate blocks and names the bad value.
-    try:
-        emitter_words = shlex.split(raw_pick_cmd)
-    except ValueError:
-        emitter_words = raw_pick_cmd.split()
-    if not emitter_words:
-        emitter_words = [""]
-
+emitter_words = handoff_scan.parse_emitter(os.environ.get("PICK_CMD", ""))
 if emitter_words is not None:
-    E = emitter_words
-    n = len(E)
-
-    def is_emitter_argv(a):
-        return (
-            E[0] != ""
-            and len(a) > n
-            and a[n] in ("clear", "compact", "keep")
-            and a[1:n] == E[1:]
-            and (a[0] == E[0] or os.path.basename(a[0]) == os.path.basename(E[0]))
-        )
-
     # tool_use id -> whether its tool_result carries is_error: true (all records).
-    tool_errors = {}
-    for _, entry in records:
-        if entry.get("type") != "user":
-            continue
-        content = entry.get("message", {}).get("content")
-        if not isinstance(content, list):
-            continue
-        for block in content:
-            if isinstance(block, dict) and block.get("type") == "tool_result":
-                tid = block.get("tool_use_id")
-                if isinstance(tid, str):
-                    tool_errors[tid] = block.get("is_error") is True
+    tool_errors = handoff_scan.tool_error_map(records)
 
     def emitter_calls(entries):
-        """Yield (off, word) for each assistant Bash tool_use in entries whose
-        command has an emitter argv and whose id is not errored; word is the
-        matching argv's a[n] (the last matching argv in the call)."""
-        for off, entry in entries:
-            if entry.get("type") != "assistant":
-                continue
-            for block in entry.get("message", {}).get("content", []) or []:
-                if not isinstance(block, dict) or block.get("type") != "tool_use":
-                    continue
-                if block.get("name") != "Bash":
-                    continue
-                inp = block.get("input")
-                cmd = inp.get("command") if isinstance(inp, dict) else None
-                if not isinstance(cmd, str):
-                    continue
-                argvs = command_argvs(cmd)
-                if not argvs:
-                    # TASK-181: an ambiguous command (a backslash, `$'`, a quoted
-                    # `#`) yields no argvs; recover its LAST top-level statement
-                    # conservatively (turn_scan.tail_command_argvs), so an
-                    # emitter call chained after the ambiguous part still counts.
-                    argvs = tail_command_argvs(cmd)
-                matches = [a[n] for a in argvs if is_emitter_argv(a)]
-                if not matches:
-                    continue
-                tid = block.get("id")
-                if isinstance(tid, str) and tool_errors.get(tid):
-                    continue
-                yield off, matches[-1]
+        return handoff_scan.emitter_calls(entries, emitter_words, tool_errors)
 
 
-HEADING_RE = re.compile(r"^[ \t]*#{1,6}[ \t].*", re.MULTILINE)
-
-
-def iter_strings(obj):
-    if isinstance(obj, str):
-        yield obj
-    elif isinstance(obj, dict):
-        for v in obj.values():
-            yield from iter_strings(v)
-    elif isinstance(obj, list):
-        for item in obj:
-            yield from iter_strings(item)
-
-
-def item_fires(item, text):
-    if not isinstance(item, dict):
-        return True
-    new_str = item.get("new_string")
-    is_deletion = not (isinstance(new_str, str) and new_str.strip())
-    p = -1
-    for key in ("new_string", "old_string"):
-        s = item.get(key)
-        if isinstance(s, str) and s.strip():
-            p = text.find(s)
-            if p != -1:
-                break
-    if p == -1:
-        return not is_deletion
-    section = None
-    for m in HEADING_RE.finditer(text):
-        if m.start() <= p:
-            section = m.group(0)
-        else:
-            break
-    return bool(section is not None and sections_re.search(section.lstrip()))
-
-
-# A checkpoint-marked write: a line that starts with the word `Checkpoint`
-# (optionally after a list marker and `**`). A mid-unit checkpoint is not a
-# unit close, so it does not demand a pick; the pick is demanded at the close.
-CHECKPOINT_RE = re.compile(r"(?im)^[ \t]*(?:[-*][ \t]+)?\**checkpoint\b")
-
-
-def added_texts(name, inp):
-    # The text a file-tool write adds to the file, one string per edit.
-    if name == "Edit":
-        items = [inp.get("new_string")]
-    elif name == "MultiEdit":
-        edits = inp.get("edits")
-        items = [e.get("new_string") for e in edits if isinstance(e, dict)] if isinstance(edits, list) else []
-    elif name == "Write":
-        items = [inp.get("content")]
-    elif name == "NotebookEdit":
-        items = [inp.get("new_source")]
-    else:
-        items = []
-    return [s for s in items if isinstance(s, str)]
-
-
-def is_handoff_write(block):
-    if not isinstance(block, dict) or block.get("type") != "tool_use":
-        return False
-    name = block.get("name")
-    inp = block.get("input")
-    if not isinstance(inp, dict):
-        return False
-    if name in ("Edit", "Write", "MultiEdit", "NotebookEdit") and paths_re is not None:
-        texts = added_texts(name, inp)
-        if (
-            any(CHECKPOINT_RE.search(s) for s in texts)
-            and not (sections_re is not None and any(sections_re.search(s) for s in texts))
-            and all(CHECKPOINT_RE.match(line) for s in texts for line in s.splitlines() if line.strip())
-        ):
-            return False
-        fp = inp.get("file_path") or inp.get("notebook_path")
-        if not (isinstance(fp, str) and paths_re.search(fp)):
-            return False
-        if sections_re is None or DEFAULT_HANDOFF_PATHS.search(fp):
-            return True
-        if any(sections_re.search(s) for s in iter_strings(inp)):
-            return True
-        if name == "Edit":
-            items = [inp]
-        elif name == "MultiEdit":
-            edits = inp.get("edits")
-            if not isinstance(edits, list) or not edits:
-                return True
-            items = edits
-        else:
-            return False
-        try:
-            with open(fp, "rb") as f:
-                text = f.read(FILE_BYTES).decode("utf-8", "replace")
-        except OSError:
-            return True
-        if not text.strip("\ufffd"):
-            return True
-        return any(item_fires(it, text) for it in items)
-    if name == "Bash" and cmds_re is not None:
-        cmd = inp.get("command")
-        if not isinstance(cmd, str):
-            return False
-        # TASK-108: match the EXECUTED argvs, not the raw text, so a command that
-        # only carries the pattern as data (an env prefix, a heredoc body) is not
-        # a handoff write; an ambiguous command (no argvs) falls back to the raw
-        # text search, as before.
-        argvs = command_argvs(cmd)
-        if argvs:
-            return any(cmds_re.search(" ".join(a)) for a in argvs)
-        return bool(cmds_re.search(cmd))
-    return False
-
-
-# The newest matching write in the window (records are in file order, so the
-# last match wins); its record-start byte offset is the write's identity.
-newest_write_off = None
-for off, entry in turn:
-    if entry.get("type") != "assistant":
-        continue
-    for block in entry.get("message", {}).get("content", []) or []:
-        if is_handoff_write(block):
-            newest_write_off = off
+newest_write = handoff_scan.newest_handoff_write(turn, handoff_cfg)
+newest_write_off = None if newest_write is None else newest_write[0]
 
 state_home = os.environ.get("XDG_STATE_HOME") or "~/.local/state"
 state_dir = os.path.join(os.path.expanduser(state_home), "seyag", "handoff-pick-check")
@@ -909,7 +636,7 @@ def next_unit_verdict():
 # last_assistant_message when non-blank, else the last assistant text written
 # after the turn's last tool_use ("" when none follows it). A pick claim in
 # mid-turn narration followed by a later tool call is not a closing claim; a
-# signed-empty closing yields "", which fails PICK_RE — the same fail-closed
+# signed-empty closing yields "", which names no text_pick — the same fail-closed
 # block-once the header pins.
 lam = os.environ.get("LAM", "")
 final_text = closing_text([entry for _, entry in turn], lam)
@@ -943,14 +670,12 @@ try:
 except OSError:
     pass  # fail-open: no memory → every turn-end re-fires, as before
 
-PICK_RE = re.compile(r"(?<![\w/])/(?:clear|compact)\b|\bkeep\b", re.I)
-
 if emitter_words is not None:
     def emitter_recorded():
         return any(off >= newest_write_off for off, _ in emitter_calls(turn))
 
     print("ok" if emitter_recorded() else "missing:emitter")
-elif PICK_RE.search(final_text):
+elif text_pick(final_text) is not None:
     print("ok")
 elif wired:
     print("missing")

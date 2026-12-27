@@ -349,6 +349,8 @@ esac
 #   is missing/unparsable, or the event is unknown. The one exception is
 #   SessionStart without jq, which prints one fixed line saying the hooks are
 #   off. An unparsable manifest says so on stderr.
+# - When SYG_EVENT_CMD is set and the event is not blocked, syg_emit_events hands
+#   it a JSON line per session event, in the background (Claude harness only).
 EVENT=""
 HARNESS="claude"
 ONLY_SET=0 ONLY_LIST=""
@@ -458,6 +460,28 @@ syg_csv_has() {
     [ -n "$item" ] && [ "$item" = "$target" ] && return 0
   done
   return 1
+}
+
+# syg_emit_events: start the SYG_EVENT_CMD helper (lib/session_events.py) for a
+# Stop, or a PreToolUse of AskUserQuestion, that ends unblocked; every such exit
+# calls it. Detached: all three streams are redirected and the pid stays out of
+# PIDS, so nothing waits for it and the EXIT trap does not kill it. The payload is
+# a here-string because that trap removes $WORK. Forks nothing while the knob is
+# unset. The config load is a no-op except at the no-hook-selected exit, which
+# never printed config warnings and still does not.
+syg_emit_events() {
+  [ "$HARNESS" = claude ] || return 0
+  case "$EVENT" in
+    Stop) ;;
+    PreToolUse) [ "$HAVE_TOOL" = 1 ] && [ "$TOOL" = AskUserQuestion ] || return 0 ;;
+    *) return 0 ;;
+  esac
+  syg_cfg_load 2>/dev/null
+  [[ ${SYG_EVENT_CMD:-} == *[![:space:]]* ]] || return 0
+  [ -r "$DIR/lib/session_events.py" ] && command -v python3 >/dev/null 2>&1 || return 0
+  syg_py_cache_setup
+  python3 -I "${SYG_PY_CACHE_ARG:--B}" "$DIR/lib/session_events.py" "$EVENT" \
+    >/dev/null 2>&1 <<<"$PAYLOAD" &
 }
 
 # syg_manifest_fail MSG: fail closed on PreToolUse when events.json is
@@ -661,6 +685,7 @@ if [ "$ONLY_SET" = 1 ] || [ "$EXCLUDE_SET" = 1 ]; then
   SELECTED_RN=("${FILTERED_RN[@]+"${FILTERED_RN[@]}"}")
 fi
 if [ "${#SELECTED[@]}" -eq 0 ]; then
+  syg_emit_events
   [ "$HARNESS" = agy ] && syg_agy_allow
   exit 0
 fi
@@ -769,6 +794,7 @@ for i in "${!SELECTED[@]}"; do
 done
 if [ "${#RUN[@]}" -eq 0 ]; then
   cat "$WORK/notes" >&2
+  syg_emit_events
   [ "$HARNESS" = agy ] && syg_agy_allow
   exit 0
 fi
@@ -975,6 +1001,7 @@ if [ -n "$MERGED" ] && eval "$MERGED"; then
   [ -z "$MERGED_ERR" ] || printf '%s\n' "$MERGED_ERR" >&2
   [ -z "$MERGED_OUT" ] || printf '%s\n' "$MERGED_OUT"
   cat "$WORK/notes" >&2
+  [ "$RC" != 0 ] || syg_emit_events
   exit "$RC"
 fi
 # The merge itself failed: keep the exit-2 and fail-closed blocks rather than
@@ -1008,4 +1035,5 @@ fi
 [ -z "$text" ] || printf '%s\n' "$text" >&2
 cat "$WORK/notes" >&2
 [ "$blocked" = 0 ] || exit 2
+syg_emit_events
 exit 0

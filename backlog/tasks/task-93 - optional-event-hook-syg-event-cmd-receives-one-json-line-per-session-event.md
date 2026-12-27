@@ -44,3 +44,11 @@ Probes:
 
 Before shipping, replay the Stop path against 7 days of logs.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-27, where the build differs from the wording above:
+- `ask-open` is sent when an `AskUserQuestion` call is let through (PreToolUse, not denied), not at a turn end: an ask blocks in the middle of a turn, so a turn cannot end with one pending. `detail` is the first question's text, cut at 500 characters. `idle` therefore goes out on every unblocked Stop.
+- With `SYG_PICK_CMD` unset, `pick-named` is read from the closing message only on a turn that wrote a handoff. That is the one case where the handoff-pick gate reads the closing for a pick, and `keep` is an ordinary word anywhere else.
+<!-- SECTION:NOTES:END -->
