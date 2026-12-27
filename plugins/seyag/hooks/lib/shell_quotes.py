@@ -2873,32 +2873,6 @@ def strip_comments(text):
     return "".join(out)
 
 
-def _neutralize_unbalanced_bodies(text, depth=0):
-    """`text`, same length, with every `'` and `"` replaced by `_` in each
-    consumed heredoc body from the line that opens a quote it never closes
-    (nested heredocs first, to `MAX_WRAPPER_DEPTH`). For tokenizing raw text
-    with the bodies kept, so a data quote cannot pair with one outside its
-    body. The lines before stay as written: bash runs them."""
-    from open_quote import before_open_quote  # it imports this module
-
-    if depth >= MAX_WRAPPER_DEPTH:
-        return text
-    pieces = []
-    last = 0
-    for start, end in _strip_heredoc(text)[1]:
-        cut = text.rfind("\n", start, end)  # the terminator line stays as is
-        if cut < 0:
-            continue
-        body = _neutralize_unbalanced_bodies(text[start:cut], depth + 1)
-        kept = len(before_open_quote(body))
-        body = body[:kept] + body[kept:].replace("'", "_").replace('"', "_")
-        pieces.append(text[last:start])
-        pieces.append(body)
-        last = cut
-    pieces.append(text[last:])
-    return "".join(pieces)
-
-
 def _last_command_boundary(text, lo, boundary, dq_regions):
     """The last `\\n;&|` before `boundary` that sits OUTSIDE the double-quoted
     `dq_regions` (in text order), or -1 when there is none in `[lo, boundary)`.
@@ -3300,10 +3274,10 @@ def _command_pipelines_context(text, depth, body_spans=True):
     if body_free != text and any(
         _reads_script_from_stdin(c) for pipeline in pipelines for c, _ in pipeline
     ):
-        # Only this tokenize reads the neutralized copy; the span readers
-        # below still get `text`.
+        from open_quote import neutralize_unbalanced_bodies  # it imports this module
+
         pipelines = _pipelines_context(
-            _tokens(_neutralize_unbalanced_bodies(text), with_context=True)
+            _tokens(neutralize_unbalanced_bodies(text), with_context=True)
         )
         heredoc_regions = []
         offsets = substitution_span_offsets(text, [])

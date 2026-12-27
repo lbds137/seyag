@@ -278,6 +278,8 @@ deny_no_line() {
 # --- reset ---
 ask  "reset --hard"                 "$REPO" "git reset --hard"
 ask  "reset --hard HEAD~1"          "$REPO" "git reset --hard HEAD~1"
+ask  "reset after a data-heredoc apostrophe in a shell script" "$REPO" \
+  "$(printf "bash <<'EOF'\ncat <<'DOC' >/dev/null\nit's data\nDOC\ngit reset --hard 'HEAD~1'\nEOF\n")"
 
 # >64 KiB command: the judge's fd 3 is fed from a temp file (a pipe would block
 # past the 64 KiB buffer once the judge reads it at import); the ask verdict

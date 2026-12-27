@@ -5,7 +5,37 @@ the lines before the one that opens it and nothing from that line on. A guard
 that gives up on such a command misses the lines that did run.
 """
 
-from shell_quotes import _ScanState, _blank_ranges, _scan, _strip_heredoc
+from shell_quotes import (
+    MAX_WRAPPER_DEPTH,
+    _ScanState,
+    _blank_ranges,
+    _scan,
+    _strip_heredoc,
+)
+
+
+def neutralize_unbalanced_bodies(text, depth=0):
+    """`text`, same length, with every `'` and `"` replaced by `_` in each
+    consumed heredoc body from the line that opens a quote it never closes
+    (nested heredocs first, to `MAX_WRAPPER_DEPTH`). For tokenizing raw text
+    with the bodies kept, so a data quote cannot pair with one outside its
+    body. The lines before stay as written: bash runs them."""
+    if depth >= MAX_WRAPPER_DEPTH:
+        return text
+    pieces = []
+    last = 0
+    for start, end in _strip_heredoc(text)[1]:
+        cut = text.rfind("\n", start, end)  # the terminator line stays as is
+        if cut < 0:
+            continue
+        body = neutralize_unbalanced_bodies(text[start:cut], depth + 1)
+        kept = len(before_open_quote(body))
+        body = body[:kept] + body[kept:].replace("'", "_").replace('"', "_")
+        pieces.append(text[last:start])
+        pieces.append(body)
+        last = cut
+    pieces.append(text[last:])
+    return "".join(pieces)
 
 
 def before_open_quote(text):

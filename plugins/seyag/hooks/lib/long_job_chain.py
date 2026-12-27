@@ -29,6 +29,7 @@ import tempfile
 _sq = None
 _strip_heredoc_bodies = None
 _reads_script_from_stdin = None
+_neutralize = str
 _wired = False
 _config_stderr = ""
 
@@ -92,7 +93,7 @@ def ensure_env():
     config_env warns with os.write(2, ...)): the old fork wrapper forwarded
     it only when refusing."""
     global _wired, _config_stderr, _sq, _strip_heredoc_bodies
-    global _reads_script_from_stdin, KEYWORDS
+    global _reads_script_from_stdin, _neutralize, KEYWORDS
     if _wired:
         return _config_stderr
     _wired = True
@@ -114,6 +115,8 @@ def ensure_env():
                 _reads_script_from_stdin = getattr(sq, "_reads_script_from_stdin", None)
                 if getattr(sq, "_LEADING_KEYWORDS", None):
                     KEYWORDS = frozenset(sq._LEADING_KEYWORDS) - {"time"}
+                import open_quote
+                _neutralize = open_quote.neutralize_unbalanced_bodies
             finally:
                 os.dup2(saved, 2)
                 os.close(saved)
@@ -556,8 +559,8 @@ def check(text, depth=0):
         _reads_script_from_stdin(words) for kind, words in evs if kind == "cmd"
     ):
         try:
-            evs = parse(text)
-            src = text
+            src = _neutralize(text)
+            evs = parse(src)
         except ValueError:
             return []
     findings = []

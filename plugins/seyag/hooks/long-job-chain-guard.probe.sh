@@ -76,6 +76,8 @@ run 0 'echo hello && pwd -P' SYG_LONG_JOB_CMD='jobrun run'
 # A heredoc body quoting a chain is data, not a chain.
 run 0 "$(printf 'cat <<'"'"'EOF'"'"'\nlong-job run x -- a && b\nEOF\n')"
 [ -z "$ERR" ] && ok "heredoc body is clean" || bad "heredoc body wrote stderr: $ERR"
+# A data heredoc's apostrophe, inside a script a shell reads, hides no later chain.
+run 2 "$(printf "bash <<'EOF'\ncat <<'DOC' >/dev/null\nit's data\nDOC\nlong-job run x -- a && echo 'done'\nEOF\n")"
 # Unparsable payload fails open.
 if printf 'this is not json' | bash "$HOOK" >/dev/null 2>"$TMP/err"; then
   [ -s "$TMP/err" ] && bad "non-JSON stdin wrote stderr: $(cat "$TMP/err")" || ok "non-JSON stdin exits 0 silently"
