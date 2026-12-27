@@ -41,6 +41,7 @@ from shell_quotes import (
     unwrap_runners,
     wrapped_command_strings,
 )
+from open_quote import neutralize_unbalanced_bodies
 from prose_skip import executed_spans, names_shell
 
 GLOB_CHARS = set("*?[")
@@ -357,7 +358,7 @@ def _tokens_of(text):
     if body_free != text and any(
         _reads_script_from_stdin(c) for p in pipelines for c in p
     ):
-        tokens = _tokens(text)
+        tokens = _tokens(neutralize_unbalanced_bodies(text))
         return tokens, _pipelines(tokens), text
     return tokens, pipelines, body_free
 
