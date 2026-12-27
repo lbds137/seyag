@@ -1,0 +1,22 @@
+---
+id: TASK-621
+title: 'worktree-branch guard: rewrite the branch name instead of refusing it'
+status: To Do
+assignee:
+  - Seyag
+created_date: '2026-12-27T16:45:00Z'
+labels: []
+dependencies: []
+priority: medium
+ordinal: 621000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+From another session's weekly sweep, 2026-12-27; an engineering decision made there, not by the owner. The guard refused a name 94 times in the week; in the cases they read, the session only added the prefix from the block text.
+
+- [ ] Run one real rewrite case first: nobody has tried a rewrite for this command.
+- [ ] The guard rewrites the branch name, prints the new name, and blocks only what it cannot rewrite.
+- [ ] Later commands in the same chain that use the old name do not go wrong.
+<!-- SECTION:DESCRIPTION:END -->
