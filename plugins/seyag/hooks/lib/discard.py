@@ -13,7 +13,9 @@ is the path form and a clean written path does not excuse it.
 
 Excused (nothing printed):
   - the effective dir's git common dir lies under a temp root (the common dir
-    decides: a linked worktree under /tmp of a repo elsewhere is not excused);
+    decides: a linked worktree under /tmp of a repo elsewhere is not excused),
+    unless `--git-dir`, `--work-tree`, GIT_DIR or GIT_WORK_TREE points git
+    elsewhere (the clean-path pass below falls to that too);
   - the delegation step-0 heal: `reset --hard` (only that form, to ANY
     ref/commit — the conditions do not pin the reset's target) in a linked
     worktree whose branch matches `SYG_WORKTREE_BRANCH_RE` (default
@@ -188,6 +190,12 @@ _STEP0_SPAN_BAD = (
     re.compile(r"(?<![\w.-])GIT_WORK_TREE="),
     re.compile(r"(?<![\w.-])GIT_DIR="),
 )
+
+
+# What points git at another repo or work tree than the directory it runs in,
+# as options and as variables.
+REPO_OPTS = ("--git-dir", "--work-tree")
+REPO_ENV = ("GIT_DIR", "GIT_WORK_TREE")
 
 
 class Context:
@@ -852,7 +860,20 @@ def _single_is_path(eff_dir, word):
     return _git_out(eff_dir, "rev-parse", "--verify", "--quiet", word + "^{commit}") is None
 
 
-def judge_git(unwrapped, state, payload_cwd, session_id, raw="", fanout=False):
+def env_repointed(argv, state):
+    """True when GIT_DIR or GIT_WORK_TREE is assigned in front of this command
+    or anywhere earlier in the text. The walk keeps assignments in
+    `state.vars`; they are copied to `state.env`, which a leftover span's
+    replay keeps. An unknown value counts too."""
+    for name in REPO_ENV:
+        if name in state.vars:
+            state.env[name] = state.vars[name] or ""
+    return any(k in REPO_ENV for k in state.env) or any(
+        "=" in w and w.partition("=")[0].rstrip("+") in REPO_ENV for w in argv
+    )
+
+
+def judge_git(unwrapped, state, payload_cwd, session_id, raw="", fanout=False, repointed=False):
     """The (verdict, reason) pair for a hit — verdict "ask" or "deny" — else
     None. `raw` is the full command text the
     walk reached this git occurrence in (the step-0 WT-literal verdict scans
@@ -860,7 +881,10 @@ def judge_git(unwrapped, state, payload_cwd, session_id, raw="", fanout=False):
     `fanout`: git runs under xargs or parallel, which append words the text
     does not show (stdin, an arg file, `:::` inputs). Those words can be
     paths, so every `checkout` is then the path form, and no checkout or
-    restore passes as clean on its written path words alone."""
+    restore passes as clean on its written path words alone.
+    `repointed` (`env_repointed`), like --git-dir or --work-tree on the
+    command: git acts on another tree than `eff_dir`, so neither a temp-root
+    `eff_dir` nor paths that are clean there excuse it."""
     args = strip_redirections(unwrapped[1:])
     base = payload_cwd if state.unknown else state.cwd
     eff_dir, subcmd, rest = commit_diff.parse_git(args, base)
@@ -879,7 +903,9 @@ def judge_git(unwrapped, state, payload_cwd, session_id, raw="", fanout=False):
         return None
     if form == "checkout-single" and not _single_is_path(eff_dir, _checkout(rest)[1]):
         return None
-    if under_temp(info[1], session_id):
+    global_args = args[: len(args) - len(rest) - 1]
+    repointed = repointed or any(w.partition("=")[0] in REPO_OPTS for w in global_args)
+    if not repointed and under_temp(info[1], session_id):
         return None
     if step0_heal(form, eff_dir, info):
         return None
@@ -887,7 +913,7 @@ def judge_git(unwrapped, state, payload_cwd, session_id, raw="", fanout=False):
     if wt_v == "allow":
         return None
     pv, porcelain = _paths_porcelain(eff_dir, rest, form)
-    if pv == "clean" and fanout:
+    if pv == "clean" and (fanout or repointed):
         pv = "opaque"
     if pv == "clean":
         return None
@@ -922,6 +948,7 @@ def _main():
     session_id = os.environ.get("DG_SESSION", "")
 
     def run_command(argv, state, ctx):
+        repointed = env_repointed(argv, state)
         unwrapped, runner = unwrap_runners(argv)
         if not unwrapped:
             return
@@ -939,7 +966,7 @@ def _main():
                 return
         else:
             ctx.judged.add(wkey)
-        hit = judge_git(unwrapped, state, payload_cwd, session_id, cmd, runner["fanout"])
+        hit = judge_git(unwrapped, state, payload_cwd, session_id, cmd, runner["fanout"], repointed)
         if hit is not None:
             verdict, reason = hit
             print(verdict + "\t" + reason)

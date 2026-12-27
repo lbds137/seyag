@@ -10,7 +10,9 @@ refspec starting with `+`. `-n`/`--dry-run` is never judged.
 A forcing push passes when its repo's common git dir lies under a temp root and
 so does every directory its remote's push URLs name (a clone in a temp dir whose
 remote is another host, or a directory outside the temp roots, is judged like
-any other repo: see `remote_in_temp`), or
+any other repo: see `remote_in_temp`; so is a push that `--git-dir`,
+`--work-tree`, a GIT_DIR-like variable or a swapped config can send elsewhere:
+see `env_elsewhere`), or
 when every destination branch matches a glob in env SYG_FORCE_PUSH_ALLOW and
 none is the remote's default branch. The first other forcing push is the hit.
 
@@ -42,6 +44,7 @@ import tempfile
 
 import commit_diff
 import scratch_roots
+from outbound import PUSH_ENV_KEYS, _push_env_tokens
 from shell_quotes import (
     strip_redirections,
     unwrap_runners,
@@ -57,7 +60,10 @@ from shell_state import (
 
 REFLESS_FLAGS = frozenset(("--all", "--branches", "--mirror", "--tags", "--delete", "-d"))
 VALUE_OPTS = frozenset(("-o", "--push-option", "--repo", "--receive-pack", "--exec"))
-REMOTE_KEYS = ("remote.", "url.", "branch.")  # config keys that decide where a push goes
+# Config keys that decide where a push goes, or pull in a file that can.
+REMOTE_KEYS = ("remote.", "url.", "branch.", "include.", "includeif.")
+REPO_OPTS = ("--git-dir", "--work-tree")  # git options that name another repo or tree
+REPO_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")  # the same, as variables
 CONFIG_READS = frozenset(("--get", "--get-all", "--get-regexp", "--get-urlmatch", "-l", "--list", "get", "list"))
 REMOTE_VALUE_OPTS = frozenset(("-t", "-m", "--track", "--master"))  # `remote add` options that take a word
 DRY_RUN = frozenset(("-n", "--dry-run"))
@@ -244,7 +250,9 @@ def remote_in_temp(d, global_args, rest, given_remote, state, sid, ctx):
     bare name with no such directory reaches nothing. Anything that can
     re-point the push out of sight (an unfollowed edit, a config override on
     the command, an unexpanded word) is not excused."""
-    if ctx.remote_unknown or any(w.lower().startswith(REMOTE_KEYS) for w in global_args):
+    if ctx.remote_unknown or any(
+        w.lower().removeprefix("--config-env=").startswith(REMOTE_KEYS) for w in global_args
+    ):
         return False
     word = given_remote if given_remote is not None else _repo_option(rest)
     if word is None:
@@ -457,7 +465,37 @@ def empty_reason(label, src, dst):
     )
 
 
-def judge_git(unwrapped, state, payload_cwd, sid, ctx=None, env_config=False):
+def _repo_env_name(name):
+    """True for a variable that points git at another repo or another config."""
+    return name in REPO_ENV or name in PUSH_ENV_KEYS or name.startswith("GIT_CONFIG")
+
+
+def note_repo_env(state):
+    """Copy the names `_repo_env_name` knows from the variables this command
+    assigned (`state.vars`, which the walk fills) into `state.env`, which a
+    leftover span's replay keeps. An unknown value counts too."""
+    for name, value in state.vars.items():
+        if _repo_env_name(name):
+            state.env[name] = value or ""
+
+
+def env_elsewhere(argv, unwrapped, state):
+    """True when a variable on the push or set earlier in the command can point
+    git at another repo or config than the directory shows, `env -i` and
+    `env -u HOME` included."""
+    prefix = argv[: max(0, len(argv) - len(unwrapped))]
+    return (
+        any(w.startswith("GIT_CONFIG") for w in argv)
+        or any("=" in w and w.partition("=")[0].rstrip("+") in REPO_ENV for w in argv)
+        or bool(_push_env_tokens(prefix))
+        or any(_repo_env_name(k) for k in state.env)
+    )
+
+
+def judge_git(unwrapped, state, payload_cwd, sid, ctx=None, elsewhere=False):
+    """The event for one git command, or None. `elsewhere` (`env_elsewhere`)
+    drops the temp-root excuse, as --git-dir and --work-tree do: the temp
+    directory is then not the repo or config the push uses."""
     ctx = ctx or Context()
     base = payload_cwd if state.unknown else state.cwd
     args = strip_redirections(unwrapped[1:])
@@ -472,8 +510,10 @@ def judge_git(unwrapped, state, payload_cwd, sid, ctx=None, env_config=False):
     empty = empty_source_hit(rest, state)
     if not empty and (dry or not forces):
         return None
-    if d and in_temp(d, sid) and not env_config:
-        if remote_in_temp(d, args[: len(args) - len(rest) - 1], rest, given_remote, state, sid, ctx):
+    global_args = args[: len(args) - len(rest) - 1]
+    elsewhere = elsewhere or any(w.partition("=")[0] in REPO_OPTS for w in global_args)
+    if d and not elsewhere and in_temp(d, sid):
+        if remote_in_temp(d, global_args, rest, given_remote, state, sid, ctx):
             return None
     if empty:
         return ("deny", empty_reason(("git push " + " ".join(rest))[:LABEL_MAX], *empty))
@@ -519,6 +559,7 @@ def _main():
     sid = os.environ.get("FP_SESSION", "")
 
     def run_command(argv, state, ctx):
+        note_repo_env(state)
         unwrapped, _ = unwrap_runners(argv)
         if not unwrapped:
             return
@@ -535,10 +576,8 @@ def _main():
                 return
         else:
             ctx.judged.add(wkey)
-        env_config = any(w.startswith("GIT_CONFIG") for w in argv) or any(
-            k.startswith("GIT_CONFIG") for k in state.env
-        )
-        ev = judge_git(unwrapped, state, payload_cwd, sid, ctx, env_config)
+        elsewhere = env_elsewhere(argv, unwrapped, state)
+        ev = judge_git(unwrapped, state, payload_cwd, sid, ctx, elsewhere)
         if ev is not None:
             ctx.events.append(ev)
 

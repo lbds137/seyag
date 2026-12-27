@@ -194,7 +194,8 @@ TRUSTED_VARS="${SYG_EPG_TRUSTED_VARS:-}"
 # Pure-bash admission: no pipe, so no SIGPIPE-vs-pipefail interaction — the
 # pipeline form could fail OPEN when grep -q's early exit killed a large
 # printf mid-write. A here-string is not needed; =~ reads the variable.
-_ADMIT_RE='(^|[^A-Za-z0-9_])(env|printenv|set|jq)([^A-Za-z0-9_]|$)'
+# The command words are lowercase only; an env file's name counts in any case.
+_ADMIT_RE='(^|[^A-Za-z0-9_])(env|printenv|set|jq)([^A-Za-z0-9_]|$)|\.[eE][nN][vV]([^A-Za-z0-9_]|$)'
 
 LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
 
@@ -418,11 +419,13 @@ INPUT=$(cat 2>/dev/null) || exit 0
 
 COMMAND=$(printf '%s' "$INPUT" | jq -r '.tool_input.command // empty' 2>/dev/null) || exit 0
 if [ -z "$COMMAND" ]; then
-  # No command: the Read tool on a secrets file (shape 3). The name test keeps
-  # python off the path for every other read; the module's check() decides.
+  # No command: the Read tool on a secrets file (shape 3). events.json runs this
+  # wrapper on Read (no `runner: python`), so the name test is what keeps python
+  # off the path for every other read. It must admit every name the module's
+  # _secret_env_file knows, in any letter case; the module's check() decides.
   READ_PATH=$(printf '%s' "$INPUT" | jq -r 'select(.tool_name == "Read") | .tool_input.file_path // empty' 2>/dev/null) || exit 0
   case "$READ_PATH" in
-    *.env*) exec python3 -I "${SYG_PY_CACHE_ARG:--B}" "$LIB_DIR/cli_runner.py" checks/env-print-guard <<<"$INPUT" ;;
+    *.[eE][nN][vV]*) exec python3 -I "${SYG_PY_CACHE_ARG:--B}" "$LIB_DIR/cli_runner.py" checks/env-print-guard <<<"$INPUT" ;;
   esac
   exit 0
 fi
