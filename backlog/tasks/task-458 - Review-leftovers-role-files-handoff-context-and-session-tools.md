@@ -65,4 +65,10 @@ How to use it: a PR that touches one of these areas can take any of its lines. T
 - [ ] #981-L3 handback_tasks.py: comment that the start-of-line branch of MONITOR_OVER can be matched by the watched command's own output.
 - [ ] #981-L4 probes: rows for a "timed out" notice, the start-of-line branch, an async Agent ending "completed", a gate refusal naming an async Agent, TaskStop of a Monitor, an async Agent in the pick check, and taskId without persistent staying unowned.
 - [ ] #981-L5 handback-live-task-gate.sh header: rewrap the long comment line, and drop "killed" from the KNOWN BOUNDS bullet on unobserved statuses (killed notices were seen in session logs).
+- [ ] #982-L1 run.sh merge-failed fallback: a JSON deny or block at rc 0 still emits an event; skip the emit there or add a row and a README line.
+- [ ] #982-L2 session_events.deliver: one more copy of run-with-timeout-then-killpg; give it a shared home and a homes.toml count row.
+- [ ] #982-L3 session_events: the helper re-reads the transcript tail the pick gate just parsed; accept and say so, or share the read.
+- [ ] #982-L4 session-events probe: the "emits nothing" rows rest on a control Stop plus a sleep; make them less timing-dependent.
+- [ ] #982-L5 session_events.py: reflow the long docstring lines about SYG_PICK_CMD.
+- [ ] #982-L6 cloud suite (.claude/cloud/suite.md): run plugins/seyag/bin/homes-check on the tree; CI runs it and the suite does not, so a green run missed a lowered max.
 <!-- SECTION:DESCRIPTION:END -->
