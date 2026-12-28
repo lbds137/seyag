@@ -109,6 +109,8 @@ fi
 [ -z "$DUR_OUT_SET" ] || [ -z "$SHARD_SET" ] || usage
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+: >/tmp/slowpipe.log
+export BASH_ENV="$REPO/tests/slowpipe.env" SYG_PROBE_TIMEOUT=3600
 HOOKS="$REPO/plugins/seyag/hooks"
 export PYTHONDONTWRITEBYTECODE=1
 
@@ -262,6 +264,7 @@ cleanup() {
     kill "${!live[@]}" 2>/dev/null || true
     wait "${!live[@]}" 2>/dev/null || true
   fi
+  builtin echo "== slowpipe"; LC_ALL=C sort /tmp/slowpipe.log | uniq -c; builtin echo "== slowpipe end"
   rm -rf "$TMP"
   exit "$rc"
 }
