@@ -29,9 +29,9 @@ field reads failed before python ever started.
 MEMBER-STATE: git_unanswered and commit_diff hold state across calls, and
 bundle mode runs members in one process. Each member resets the libs it
 touches at ENTRY, before use, so member order cannot matter; check() also
-resets both on every exit path — this member is the bundle's only arm()
-caller, so its exit reset is belt-and-braces for the arming side (check()
-owns the reset; see lib/event_bundle.py).
+resets both on every exit path — this member arms (so does
+push-bypass-guard), and its exit reset is belt-and-braces for the arming side
+(check() owns the reset; see lib/event_bundle.py).
 """
 
 import json
@@ -73,7 +73,7 @@ def check(payload_text):
     try:
         return _check_body(payload_text)
     finally:
-        # Belt-and-braces: the arming member also clears both libs on every
+        # Belt-and-braces: an arming member also clears both libs on every
         # exit path (the entry reset is what makes member order not matter).
         gu = sys.modules.get("git_unanswered")
         if gu is not None:

@@ -113,9 +113,9 @@ def _run_member(name, deadline, payload, timeout_env=False, on_crash=None):
     resets the stateful libs it touches at ENTRY, before use, so member order
     cannot matter (git_unanswered's arm/deadline/notes and commit_diff's
     toplevel cache; see lib/checks/temporal-marker-guard.py and
-    lib/checks/session-url-gate.py — the bundle's only arm() caller also
-    clears at exit, belt-and-braces). A new stateful lib must follow the same
-    entry-reset rule.
+    lib/checks/session-url-gate.py — the bundle's arm() callers, that one and
+    push-bypass-guard, also clear at exit, belt-and-braces). A new stateful
+    lib must follow the same entry-reset rule.
 
     The deadline raises _Deadline at most once. The body only records what
     happened (the returned triple, or the exception that stopped it); every

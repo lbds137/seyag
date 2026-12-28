@@ -29,7 +29,7 @@ COHORT=(cache-rm-redirect force-push-guard discard-guard cwd-drift-guard pr-pari
   grep-escaped-dollar-guard long-job-chain-guard live-checkout-guard
   python-heredoc-edit-guard upstream-submission-guard lossy-pipe-guard
   env-print-guard pr-body-ref-gate pipe-status-guard repo-declaration-guard
-  subagent-alias-notice command-rules-guard)
+  subagent-alias-notice command-rules-guard push-bypass-guard)
 fail=0
 ok() { echo "ok: $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
@@ -493,6 +493,22 @@ bv_row() { # HOOK CWD CMD BANNER
 bv_row session-url-gate "$SU_REPO" \
   "git commit -m 'note $SU_LINK'" \
   "blocked: a Claude session link"
+# push-bypass-guard: a private repo with a github.com remote whose effective
+# core.hooksPath is a dispatcher dir (its marker plus the plugin root), which a
+# copied hooks tree recognizes too.
+PB_DISP="$FIX/pb-dispatcher"; mkdir -p "$PB_DISP"
+: > "$PB_DISP/.seyag-git-hooks"
+printf '%s\n' "$REPO/plugins/seyag" > "$PB_DISP/plugin-root"
+PB_REPO="$FIX/pb-repo"; git init -q "$PB_REPO" 2>/dev/null
+git -C "$PB_REPO" remote add origin git@github.com:acme/widget.git
+git -C "$PB_REPO" config core.hooksPath "$PB_DISP"
+eq_hook push-bypass-guard -- \
+  "$PB_REPO|git push origin main" \
+  "$PB_REPO|git push --no-verify origin main" \
+  "$PB_REPO|SYG_ALLOW_DIRECT_PUSH=1 git push --no-verify origin main"
+bv_row push-bypass-guard "$PB_REPO" \
+  "git push --no-verify origin main" \
+  "would get a push past the seyag pre-push direct-push check"
 bv_row worktree-branch-guard "$WB_REPO" \
   "git worktree add -b main .claude/worktrees/bv-fixture" \
   "WORKTREE-BRANCH GUARD — blocked"
@@ -1212,8 +1228,8 @@ fi
 # --- member-state leak row (#781 review medium): the bundle runs members in
 # ONE process, and git_unanswered (arm/deadline/notes) plus commit_diff's
 # toplevel cache survive between members — the per-member cleanup restores
-# env/sys.path/cwd, not sys.modules. session-url-gate is the bundle's only
-# arm() caller, so it owns the reset: here it arms and its scan hits a git
+# env/sys.path/cwd, not sys.modules. An arm() caller (session-url-gate,
+# push-bypass-guard) owns its reset: here session-url-gate arms and its scan hits a git
 # call that does not answer (a PATH-shim git sleeping on the %B log call —
 # the only git form the outbound scan runs that no other member uses), and
 # its check() must reset both libs on every exit path. The next
@@ -1245,12 +1261,14 @@ ev_run "$STF" "$STF/f.out" "$STF/f.err" temporal-marker-guard \
 STF_FORK_RC=$EV_RC
 # Bundle leg: the full event in one process — session-url-gate (arms, trips
 # on the shimmed log call, blocks on git did not answer) runs before
-# temporal-marker-guard. Fresh XDG_STATE_HOME: push-tree's judge writes state.
+# temporal-marker-guard. push-bypass-guard sits between the two and resets the
+# same libs, which would hide a missing reset here, so it is off for this leg.
+# Fresh XDG_STATE_HOME: push-tree's judge writes state.
 mkdir -p "$STF/state"
 STF_RC=0
 payload Bash "cd '$TP_REPO' && git commit -m x && git push" "$TP_REPO" \
   | CLAUDE_PROJECT_DIR="$PROJ" env PATH="$STF_SHIM:$PATH" SYG_HOOK_GIT_TIMEOUT_SECONDS=1 \
-  XDG_STATE_HOME="$STF/state" \
+  XDG_STATE_HOME="$STF/state" SYG_DISABLE=push-bypass \
   bash "$STF/hooks/run.sh" --event PreToolUse >"$STF/b.out" 2>"$STF/b.err" || STF_RC=$?
 if [ "$STF_FORK_RC" = 2 ] && grep -qF 'TEMPORAL-MARKER GUARD:' "$STF/f.err" \
   && [ "$STF_RC" = 2 ] \

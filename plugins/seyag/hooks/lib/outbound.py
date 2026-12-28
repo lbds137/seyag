@@ -131,7 +131,10 @@ followed.
 `prepush_bypasses(cmd, cwd, bypass_assignment, dir_filter)` lists the tokens
 that would get a push past the pre-push hook (its docstring has the list);
 session-url-gate.sh and private-term-guard.sh block them where the hook
-enforces (lib/prepush_state.py's `enforcing_judge`). Its KNOWN GAPS:
+enforces (lib/prepush_state.py's `enforcing_judge`). push-bypass-guard.sh asks
+for the hook-skipping ones only (`hook_skipping_only=True`) and blocks them
+where the pre-push's direct-push check applies, a private repo included
+(`direct_push_judge`). Its KNOWN GAPS:
 `.git/config` (or a file it includes) edited by a non-git tool; `HOME`,
 `XDG_CONFIG_HOME` or `PATH` changed by an earlier `export` (only a push's own
 prefix is read); `git update-ref --stdin`.
@@ -139,8 +142,9 @@ prefix is read); `git update-ref --stdin`.
 A git call that does not answer (timeout, start failure, kill by a signal) in
 this module, commit_diff, shell_state or prepush_state is recorded by
 lib/git_unanswered.py and returns what a failed call always returned (skipped,
-empty, "not set"). private-term-guard.sh and session-url-gate.sh `arm()` that
-module, read the record after `outbound_items` and block on it; armed, the
+empty, "not set"). private-term-guard.sh, session-url-gate.sh and
+push-bypass-guard.sh `arm()` that module, read the record after their last git
+call and block on it; armed, the
 knob SYG_HOOK_GIT_TIMEOUT_SECONDS sets each call's limit, every call's limit is
 also capped by the time left in the hook's budget (a call with no time left is
 recorded and not run), `git log -p` gets a timer, and after one call does not
@@ -166,6 +170,7 @@ from prose_skip import executed_spans, names_shell
 import commit_diff
 import git_unanswered
 from prepush_scan import short_ref
+from prepush_state import bad_alias_value
 
 Item = namedtuple("Item", "label text directory kind sha")
 
@@ -779,6 +784,18 @@ def _redirecting_key(key):
             or k.startswith(("includeif.", "alias.")))
 
 
+def _skips_hook(key, value):
+    """Setting this `_redirecting_key` to `value` can keep git from running
+    the pre-push at all (the hook-skipping class): core.hooksPath and the
+    includes always; an alias only when its value is a `bad_alias_value`, or
+    is not visible (None); the seyag.* keys never (the hook still runs and
+    only judges differently)."""
+    k = key.lower()
+    if k.startswith("alias."):
+        return value is None or bad_alias_value(value)
+    return not k.startswith("seyag.")
+
+
 def _key_label(key):
     k = key.lower()
     for prefix, label in (("includeif.", "includeIf"), ("alias.", "alias.*")):
@@ -805,7 +822,9 @@ CONFIG_VERBS = {"list", "get", "set", "unset", "rename-section", "remove-section
 
 
 def _git_config_tokens(rest):
-    """`(tokens, scope)` for one `git config` argument list. Tokens:
+    """`(tokens, scope)` for one `git config` argument list; each token is
+    `(text, skips)`, `skips` True for the hook-skipping class (`--edit`, the
+    core section, and what `_skips_hook` says of a key's write). Tokens:
     `-e/--edit` (or the `edit` verb); `--remove-section`/`--rename-section`
     (or the verbs) of the core or seyag section; and a WRITE to a
     `_redirecting_key`: `set`/`unset` verbs, `--unset`, `--unset-all`,
@@ -835,20 +854,25 @@ def _git_config_tokens(rest):
     if scope == "dir" and flags & {"--global", "--system"}:
         scope = "global"
     if verb == "edit" or "-e" in flags or "--edit" in flags:
-        return ["git config --edit"], scope
+        return [("git config --edit", True)], scope
     section_op = verb in ("rename-section", "remove-section") or \
         flags & {"--rename-section", "--remove-section"}
     if section_op:
-        if positionals and positionals[0].lower() in GUARDED_SECTIONS:
-            return [f"git config remove/rename of section {positionals[0].lower()}"], scope
+        section = positionals[0].lower() if positionals else ""
+        if section in GUARDED_SECTIONS:
+            return [(f"git config remove/rename of section {section}", section == "core")], scope
         return [], scope
     if not positionals or not _redirecting_key(positionals[0]):
         return [], scope
-    label = f"git config write of {_key_label(positionals[0])}"
+    # The value written; an unset writes none (its second word is a pattern).
+    unset = verb == "unset" or flags & {"--unset", "--unset-all"}
+    value = positionals[1] if len(positionals) >= 2 and not unset else ""
+    token = (f"git config write of {_key_label(positionals[0])}",
+             _skips_hook(positionals[0], value))
     if verb in ("set", "unset") or flags & CONFIG_WRITE_FLAGS:
-        return [label], scope
+        return [token], scope
     if verb is None and not flags & CONFIG_READ_FLAGS and len(positionals) >= 2:
-        return [label], scope
+        return [token], scope
     return [], scope
 
 
@@ -941,21 +965,27 @@ def _git_bypass_tokens(argv, prefix=()):
     `--no-verify` or a prefix git accepts for it, down to `--no-v` (push's
     `-n` is `--dry-run`: it passes), an argument holding `$` or a backtick,
     and the `_push_env_tokens` of its prefix; any `git send-pack` (it pushes
-    without running pre-push). Returns `[(token, scope)]`, scope as
-    `_git_config_tokens` gives it ("dir" for every non-config token)."""
+    without running pre-push). Returns `[(token, scope, skips)]`: scope as
+    `_git_config_tokens` gives it ("dir" for every non-config token); `skips`
+    True for the hook-skipping class, git then not running the pre-push. The
+    others leave it running and hide something from its scan: a seyag.* key,
+    the seyag section, a harmless alias, update-ref, a `$`/backtick push
+    argument."""
     tokens = []
     i, sub, rest = 1, None, []
     while i < len(argv):
         w = argv[i]
         if w in ("-c", "--config-env") and i + 1 < len(argv):
-            key = argv[i + 1].split("=", 1)[0]
+            key, _, value = argv[i + 1].partition("=")
             if _redirecting_key(key):
-                tokens.append(f"{w} {_key_label(key)}")
+                # --config-env names a variable: the value is not visible.
+                tokens.append((f"{w} {_key_label(key)}",
+                               _skips_hook(key, value if w == "-c" else None)))
             i += 2
         elif w.startswith("--config-env="):
             key = w[len("--config-env="):].split("=", 1)[0]
             if _redirecting_key(key):
-                tokens.append(f"--config-env {_key_label(key)}")
+                tokens.append((f"--config-env {_key_label(key)}", _skips_hook(key, None)))
             i += 1
         elif w == "-C" or w in commit_diff.GIT_VAL_GLOBAL:
             i += 2
@@ -964,23 +994,23 @@ def _git_bypass_tokens(argv, prefix=()):
         else:
             sub, rest = w, argv[i + 1:]
             break
-    found = [(t, "dir") for t in tokens]
+    found = [(t, "dir", skips) for t, skips in tokens]
     if sub == "config":
         config_tokens, scope = _git_config_tokens(rest)
-        found.extend((t, scope) for t in config_tokens)
+        found.extend((t, scope, skips) for t, skips in config_tokens)
     if sub == "send-pack":
-        found.append(("git send-pack", "dir"))
+        found.append(("git send-pack", "dir", True))
     if sub == "update-ref" and any(w.startswith("refs/remotes/") for w in rest):
-        found.append(("git update-ref refs/remotes/", "dir"))
+        found.append(("git update-ref refs/remotes/", "dir", False))
     if sub == "push":
         for w in rest:
             if "$" in w or "`" in w:
-                found.append(("a push argument holding $ or a backtick", "dir"))
+                found.append(("a push argument holding $ or a backtick", "dir", False))
             if w == "--":
                 continue
             if len(w) >= len("--no-v") and "--no-verify".startswith(w):
-                found.append(("--no-verify", "dir"))
-        found.extend((t, "dir") for t in _push_env_tokens(list(prefix)))
+                found.append(("--no-verify", "dir", True))
+        found.extend((t, "dir", True) for t in _push_env_tokens(list(prefix)))
     return found
 
 
@@ -993,7 +1023,8 @@ def bypass_block_message(tokens, bypass_assignment):
             f"{bypass_assignment}.")
 
 
-def prepush_bypasses(cmd, cwd, bypass_assignment=None, dir_filter=None, global_filter=None):
+def prepush_bypasses(cmd, cwd, bypass_assignment=None, dir_filter=None, global_filter=None,
+                     hook_skipping_only=False):
     """Tokens in `cmd` that would get a push past git-hooks/pre-push, for the
     commands whose own prefix lacks `bypass_assignment`: the git tokens of
     `_git_bypass_tokens`; and anywhere in the text an assignment (`NAME=`,
@@ -1012,7 +1043,14 @@ def prepush_bypasses(cmd, cwd, bypass_assignment=None, dir_filter=None, global_f
     `git config --global|--system` write, or `--file` of a global config
     file, by `global_filter()` (whatever the cwd); `--file <f>` by the repo
     that owns f (`dir_filter(owner)`; no owning repo: not counted); the
-    GIT_CONFIG_* matches by `dir_filter(cwd)`, asked only after a match."""
+    GIT_CONFIG_* matches by `dir_filter(cwd)`, asked only after a match.
+
+    `hook_skipping_only` (push-bypass-guard) keeps only the tokens
+    `_git_bypass_tokens` marks as skipping the hook, and counts the
+    GIT_CONFIG_* matches only when the text also runs a `git push` or `git
+    send-pack` whose own directory `dir_filter` accepts (the bypass on that
+    push does not stop it from counting here): such a variable on any other
+    command sends nothing."""
     tokens = []
     base_dir = cwd or "."
     dir_exists = {}
@@ -1048,6 +1086,7 @@ def prepush_bypasses(cmd, cwd, bypass_assignment=None, dir_filter=None, global_f
 
     by_command, all_states = _states_by_command(cmd, cwd)
     bypass_raws = []  # the commands that carry the bypass in their own prefix
+    pushes = []  # (directory, state) of every git push/send-pack, bypassed too
     for pipeline in all_pipelines(cmd):
         for raw in pipeline:
             unwrapped, _ = unwrap_runners(raw)
@@ -1057,6 +1096,11 @@ def prepush_bypasses(cmd, cwd, bypass_assignment=None, dir_filter=None, global_f
             prefix = raw[: len(raw) - len(argv)]
             bypassed = bypass_assignment is not None and bypass_assignment in prefix
             prog = argv[0].rsplit("/", 1)[-1]
+            if hook_skipping_only and prog == "git":
+                for st in by_command.get(tuple(raw), all_states):
+                    parts = git_parts(argv, st.cwd, state=st)
+                    if parts and parts[0] in ("push", "send-pack"):
+                        pushes.append((parts[2], st))
             if bypassed:
                 if _carries_bypass(raw, unwrapped, argv, bypass_assignment):
                     bypass_raws.append(raw)
@@ -1065,13 +1109,16 @@ def prepush_bypasses(cmd, cwd, bypass_assignment=None, dir_filter=None, global_f
                 for st in by_command.get(tuple(raw), all_states):
                     parts = git_parts(argv, st.cwd, state=st)
                     gdir = parts[2] if parts else st.cwd
-                    for token, scope in _git_bypass_tokens(argv, prefix):
+                    for token, scope, skips in _git_bypass_tokens(argv, prefix):
+                        if hook_skipping_only and not skips:
+                            continue
                         if counts(scope, gdir, st):
                             tokens.append(token)
     env_hits = [m.group(m.lastindex) for m in _ENV_ASSIGN.finditer(cmd)
                 if not _in_bypassed_prefix(cmd, m, bypass_assignment, bypass_raws)]
     env_hits += [m.group(m.lastindex) for m in _ENV_DECLARE.finditer(cmd)]
-    if env_hits and counts("dir", cwd or "."):
+    if env_hits and (any(counts("dir", d, st) for d, st in pushes) if hook_skipping_only
+                     else counts("dir", cwd or ".")):
         tokens.extend(env_hits)
     return list(dict.fromkeys(tokens))
 

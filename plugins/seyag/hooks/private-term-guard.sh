@@ -147,8 +147,8 @@
 # blocks (exit 2, naming the git subcommand words) instead of reading it as
 # "not public", "no items" or "no pre-push": a command with a private term must
 # not run unchecked because git was slow. No owner bypass waives it (the
-# deadline block has none either). This hook ARMS lib/git_unanswered.py (no
-# other consumer of those libs does): each call's limit is then
+# deadline block has none either). This hook ARMS lib/git_unanswered.py (its
+# docstring names the hooks that do): each call's limit is then
 # SYG_HOOK_GIT_TIMEOUT_SECONDS (positive, at most 600) where set, else its own
 # 5-30 s, and in both cases also capped by the time left in the hook's budget
 # (the limit less headroom, as above), so a call with no time left is recorded

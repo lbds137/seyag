@@ -38,6 +38,7 @@ The columns say what the wiring and the adapter carry for each event; tool match
 | `worktree-branch-guard` | worktree-branch | PreToolUse | yes | yes | no |
 | `push-tree-guard` | push-tree | PreToolUse | yes | yes | no |
 | `force-push-guard` | force-push | PreToolUse | yes | yes | no |
+| `push-bypass-guard` | push-bypass | PreToolUse | yes | yes | no |
 | `command-rules-guard` | command-rules | PreToolUse | yes | yes | no |
 | `claim-shape-guard` | guards-commit | PreToolUse | yes | yes | no |
 | `temporal-marker-guard` | guards-commit | PreToolUse | yes | yes | no |
