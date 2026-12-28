@@ -10,7 +10,8 @@ labels:
 dependencies: []
 priority: low
 ordinal: 24000
-trigger: 'touches:seyag:plugins/seyag/skills/delegation'
+trigger: 'after:2027-01-25'
+trigger_note: 'review date; else the next edit of plugins/seyag/skills/delegation'
 ---
 
 ## Description

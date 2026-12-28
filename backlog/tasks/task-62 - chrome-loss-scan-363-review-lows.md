@@ -11,7 +11,8 @@ labels:
 dependencies: []
 priority: low
 ordinal: 62000
-trigger: 'touches:seyag:plugins/seyag/bin/chrome-loss-scan'
+trigger: 'after:2027-01-25'
+trigger_note: 'review date; else the next edit of plugins/seyag/bin/chrome-loss-scan'
 ---
 
 ## Description
