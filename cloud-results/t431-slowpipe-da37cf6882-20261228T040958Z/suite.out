@@ -1,0 +1,1 @@
+run-probes: probe timeout: 3600s per probe (SYG_PROBE_TIMEOUT)
