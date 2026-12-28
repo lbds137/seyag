@@ -4,6 +4,7 @@
 Usage:
   relay-ruling --to SESSION --quote TEXT [--peer] [--supersedes TEXT]
                [--run CMD --in SESSION (--cwd DIR | --any-cwd)] [--transcript FILE]
+  relay-ruling --check --quote TEXT [--transcript FILE]
 
 When to run it: before any peer message that carries the owner's words or a ruling of theirs, and
 before forwarding one a peer relayed to you. Paste its stdout into the message as printed. The
@@ -39,6 +40,14 @@ header names the owner by SYG_OWNER_NAME (default "The owner").
                     ANTIGRAVITY_CONVERSATION_ID under SYG_AGY_BRAIN_DIR or
                     ${ANTIGRAVITY_APP_DATA_DIR:-~/.gemini/antigravity-cli}/brain)
 
+--check builds no relay: it only answers whether --quote TEXT (found as above, never in a peer's
+message) is in an owner turn or answer. Exit 0 if so, 3 if not, both silent (nothing on stdout or
+stderr); exit 2 and 4 keep their messages. It takes no --to, --peer, --supersedes, --run, --in,
+--cwd or --any-cwd. Exit 0 proves only that the words appear, as a run of whole words (a picked
+label matches whole), in an owner turn or answer of the transcript searched. It does not prove that
+the owner asked for anything (a quote inside "do not ..." matches too), and --transcript lets the
+caller choose the file searched.
+
 The owner's turns in Claude Code transcripts are entries with origin.kind "human"; a queued turn is
 stamped with the time they sent it (its enqueue entry), not when it was dequeued. An owner message
 delivered mid-turn is a queued_command attachment of origin.kind "human", its prompt a string or a list
@@ -60,7 +69,7 @@ SYSTEM_MESSAGE entries. The relay says they picked it, wrote it in their answer,
 question it answers. Summaries, other tool results, task notifications and cron prompts never match. When the
 quote matches several turns or answers, the latest is used and the count is printed (turns and answers
 counted apart).
-Exit codes: 0 relay printed, 2 usage error or an unusable --run, 3 quote not found, 4 no transcript.
+Exit codes: 0 relay printed (--check: quote found), 2 usage error or an unusable --run, 3 quote not found, 4 no transcript.
 SYG_RELAY_RULING_SHELL_TIMEOUT (seconds, default 20) is a test seam for the login-shell wait.
 """
 import glob
@@ -87,7 +96,7 @@ except Exception:
 sys.path.insert(0, os.path.join(_SYG_ROOT, "hooks", "lib"))
 import agy_transcript
 
-USAGE = "usage: relay-ruling --to SESSION --quote TEXT [--peer] [--supersedes TEXT] [--run CMD --in SESSION (--cwd DIR | --any-cwd)] [--transcript FILE]"
+USAGE = "usage: relay-ruling --to SESSION --quote TEXT [--peer] [--supersedes TEXT] [--run CMD --in SESSION (--cwd DIR | --any-cwd)] [--transcript FILE]\n       relay-ruling --check --quote TEXT [--transcript FILE]"
 # No '/' or '.': a long absolute path is not a secret. A run counts only with both a letter and a digit
 # (a key; a snake_case filename is not). A bare 40- or 64-hex run (a git SHA) is exempt.
 SECRETISH = re.compile(r"(?=[A-Za-z0-9_+=-]*[0-9])(?=[A-Za-z0-9_+=-]*[A-Za-z])(?<![A-Za-z0-9_+=-])[A-Za-z0-9_+=-]{32,}")
@@ -677,7 +686,7 @@ def main(argv):
         return 0
     opts = {"--to": None, "--quote": None, "--supersedes": None, "--run": None, "--in": None, "--cwd": None,
             "--transcript": None}
-    flags = {"--peer": False, "--any-cwd": False}
+    flags = {"--peer": False, "--any-cwd": False, "--check": False}
     i = 1
     seen = set()
     while i < len(argv):
@@ -696,6 +705,16 @@ def main(argv):
             i += 2
         else:
             die(f"unknown argument: {a}")
+    if flags["--check"]:
+        for k in ("--to", "--peer", "--supersedes", "--run", "--in", "--cwd", "--any-cwd"):
+            if k in seen:
+                die(f"--check does not take {k}")
+        if not opts["--quote"]:
+            die("--check needs --quote")
+        if not squash(opts["--quote"]):
+            die("--quote is empty")
+        # "human" only: a peer's words are not the owner's.
+        return 0 if matches(find_transcript(opts["--transcript"]), "human", opts["--quote"]) else 3
     if not opts["--to"] or not opts["--quote"]:
         die("--to and --quote are required")
     if not squash(opts["--quote"]):

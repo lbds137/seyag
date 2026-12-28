@@ -147,6 +147,28 @@ run --to alpha --quote x --bogus --transcript "$T"
 run --quote x --transcript "$T"
 [ "$rc" = 2 ] && [ -z "$out" ] && ok "missing --to: exit 2" || bad "missing --to (rc $rc)"
 
+# --check: only whether the owner's own turns or answers hold the quote. Exit 0 or 3, silent either way.
+silent() { [ "$rc" = "$1" ] && [ -z "$out" ] && [ -z "$err" ]; }
+run --check --quote "Ship it after the gate" --transcript "$T"
+silent 0 && ok "--check: an owner quote exits 0 with no --to, nothing on stdout or stderr" || bad "--check owner quote (rc $rc: $out $err)"
+run --check --quote "Allow, this week (Recommended)" --transcript "$T"
+silent 0 && ok "--check: an AskUserQuestion pick of theirs exits 0, nothing printed" || bad "--check AUQ pick (rc $rc: $out $err)"
+run --check --quote "nobody ever wrote this zz10" --transcript "$T"
+silent 3 && ok "--check: a quote nobody wrote exits 3, nothing printed" || bad "--check miss (rc $rc: $out $err)"
+run --check --quote "purge the old exports" --transcript "$T"
+silent 3 && ok "--check: a quote only a peer wrote exits 3, nothing printed" || bad "--check peer-only quote (rc $rc: $out $err)"
+# Each flag must be refused by --check's own message: the other combination checks also exit 2.
+check_bad=""
+for flag in "--to alpha" "--peer" "--supersedes old" "--run ls" "--in delta" "--cwd /tmp" "--any-cwd"; do
+  read -ra words <<<"$flag"
+  run --check --quote "Ship it after the gate" --transcript "$T" "${words[@]}"
+  { [ "$rc" = 2 ] && [ -z "$out" ] && grep -qF -- "--check does not take ${words[0]}" <<<"$err"; } || check_bad="$check_bad ${words[0]}(rc $rc)"
+done
+[ -z "$check_bad" ] && ok "--check refuses --to, --peer, --supersedes, --run, --in, --cwd, --any-cwd (exit 2)" || bad "--check refusals:$check_bad"
+run --quote "Ship it after the gate" --transcript "$T"
+[ "$rc" = 2 ] && [ -z "$out" ] && grep -qF -- "--to and --quote are required" <<<"$err" \
+  && ok "without --check, --to is still required (exit 2)" || bad "--to without --check (rc $rc: $out $err)"
+
 # Default transcript lookup: CLAUDE_CODE_SESSION_ID under $HOME/.claude/projects/*/.
 mkdir -p "$t/home/.claude/projects/-p"; cp "$T" "$t/home/.claude/projects/-p/sid-123.jsonl"
 out=$(HOME="$t/home" CLAUDE_CODE_SESSION_ID=sid-123 "$RR" --to alpha --quote "Ship it after the gate" 2>"$t/err"); rc=$?
