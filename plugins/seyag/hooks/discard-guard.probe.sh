@@ -916,6 +916,140 @@ deny_cause "R43: skill block from a WT subdirectory, root skip-worktree file, de
 # root file and the heal allowed it silently).
 ask "R43b: bare reset --hard from a WT subdirectory, root skip-worktree file, asks" "$WT_BLIND/d" "git reset --hard"
 
+# --- R44 on: a blind-tagged file (skip-worktree or assume-unchanged) counts only
+# --- when it differs from git's copy or cannot be compared with it. The fixtures
+# --- live in their own repos. ---
+R44="$TMP/r44"
+WT44="$TMP/wt44"
+IG44="$TMP/ig44"
+OUT44="$TMP/out44"
+# hidden44 <dir> <tag> <pathspec>...: the pathspec holds at least one file, every
+# file under it carries <tag> in `ls-files -v`, and porcelain over it is empty.
+# Without both the row after it proves nothing.
+hidden44() {
+  local dir=$1 tag=$2 tags st
+  shift 2
+  tags=$(git -C "$dir" ls-files -v -- "$@" | cut -c1 | sort -u)
+  st=$(git -C "$dir" status --porcelain --untracked-files=all -- "$@")
+  [ "$tags" = "$tag" ] && [ -z "$st" ] && return 0
+  echo "FAIL [setup]: R44 fixture $dir: $*: tags '$tags' (want '$tag'), porcelain '$st' (want empty)"
+  exit 1
+}
+mkdir -p "$R44/raw" "$R44/anc" "$R44/notdir" "$R44/sub" "$OUT44"
+git -C "$R44" init -q -b main >/dev/null 2>&1
+RAW44="raw/$(printf 'n\xff')"  # not valid UTF-8
+for p in au sw "$RAW44" anc/f notdir/f sub/s unread swapped mode staged exec fifo; do
+  printf 'content of %s\n' "$p" > "$R44/$p"
+done
+chmod +x "$R44/exec"
+ln -s au "$R44/link"
+ln -s au "$R44/relinked"
+git -C "$R44" add .
+"${GIT[@]}" -C "$R44" commit -q -m init44
+"${GIT[@]}" -C "$R44" worktree add -q -b worktree-agent-b44 "$WT44" >/dev/null 2>&1
+git -C "$R44" update-index --assume-unchanged au "$RAW44" anc/f notdir/f unread swapped mode exec link relinked fifo
+git -C "$R44" update-index --skip-worktree sw sub/s
+
+# R44/R44b: tagged but identical to git's copy: nothing can be lost.
+hidden44 "$R44" h au
+pass "R44: checkout HEAD -- an unchanged assume-unchanged file passes" "$R44" "git checkout HEAD -- au"
+hidden44 "$R44" S sw
+pass "R44b: checkout HEAD -- an unchanged skip-worktree file passes" "$R44" "git checkout HEAD -- sw"
+# R44c: the executable and symlink index modes, unchanged.
+hidden44 "$R44" h exec link
+pass "R44c: checkout HEAD -- an unchanged executable and symlink, both tagged, passes" "$R44" "git checkout HEAD -- exec link"
+# R44d: `ls-files` prints paths relative to its cwd, `..` included.
+hidden44 "$R44/sub" S s ../sw
+pass "R44d: unchanged tagged files named from a subdirectory pass" "$R44/sub" "git checkout HEAD -- s ../sw"
+
+# R45: unchanged tagged files in a clean agent worktree: the step-0 heal allows.
+git -C "$WT44" update-index --assume-unchanged au
+git -C "$WT44" update-index --skip-worktree sw
+hidden44 "$WT44" h au
+hidden44 "$WT44" S sw
+[ -z "$(git -C "$WT44" status --porcelain --untracked-files=all)" ] || { echo "FAIL [setup]: wt44 not porcelain-clean"; exit 1; }
+pass "R45: skill block for a clean WT holding unchanged tagged files passes" "$R44" "$(skill_cmd "$WT44")"
+pass "R45b: bare reset --hard from the same WT passes" "$WT44" "git reset --hard"
+
+# R46: core.ignoreStat=true makes git tag every file it touches.
+mkdir -p "$IG44"
+git -C "$IG44" init -q -b main >/dev/null 2>&1
+git -C "$IG44" config core.ignoreStat true
+for p in a b c; do echo "$p" > "$IG44/$p"; done
+git -C "$IG44" add .
+"${GIT[@]}" -C "$IG44" commit -q -m init-ig44
+hidden44 "$IG44" h .
+pass "R46: core.ignoreStat repo, nothing changed: checkout of tagged paths passes" "$IG44" "git checkout HEAD -- a b c"
+echo mod >> "$IG44/b"
+hidden44 "$IG44" h .
+deny "R46b: core.ignoreStat repo, one changed file among unchanged ones denies" "$IG44" "git checkout HEAD -- a b c"
+
+# R47: a changed tagged file whose name is not valid UTF-8, under a directory
+# pathspec: the name must reach the disk check as raw bytes.
+echo mod >> "$R44/$RAW44"
+hidden44 "$R44" h raw
+deny "R47: changed tagged file with a non-UTF-8 name under a dir pathspec denies" "$R44" "git checkout HEAD -- raw"
+
+# R48: the parent directory became a symlink to a directory with an identical f:
+# the path no longer names the tree's own file, so it cannot be compared.
+mv "$R44/anc/f" "$OUT44/f"
+rmdir "$R44/anc"
+ln -s "$OUT44" "$R44/anc"
+cmp -s "$R44/anc/f" <(git -C "$R44" cat-file blob HEAD:anc/f) || { echo "FAIL [setup]: R48 file behind the symlinked parent is not identical"; exit 1; }
+hidden44 "$R44" h anc/f
+deny "R48: tagged file whose parent became a symlink denies" "$R44" "git checkout HEAD -- anc/f"
+
+# R49: the parent directory became a regular file (ENOTDIR): the checkout would
+# replace that file, so this is not the harmless absent case.
+mv "$R44/notdir/f" "$OUT44/notdir-f"
+rmdir "$R44/notdir"
+echo local > "$R44/notdir"
+hidden44 "$R44" h notdir/f
+deny "R49: tagged file whose parent became a regular file denies" "$R44" "git checkout HEAD -- notdir/f"
+
+# R50: unchanged content, but the read fails.
+if [ "$(id -u)" = 0 ]; then
+  count=$((count + 1))
+  echo "ok   [R50: unreadable tagged file]: skipped, root reads a mode-000 file"
+else
+  chmod 000 "$R44/unread"
+  hidden44 "$R44" h unread
+  deny "R50: tagged file that cannot be read denies" "$R44" "git checkout HEAD -- unread"
+  chmod 644 "$R44/unread"
+fi
+
+# R51: a regular file swapped for a symlink to identical content.
+mv "$R44/swapped" "$OUT44/swapped"
+ln -s "$OUT44/swapped" "$R44/swapped"
+hidden44 "$R44" h swapped
+deny "R51: tagged file swapped for a symlink to identical content denies" "$R44" "git checkout HEAD -- swapped"
+
+# R51b: a symlink pointed somewhere else.
+ln -sfn sw "$R44/relinked"
+hidden44 "$R44" h relinked
+deny "R51b: tagged symlink with a changed target denies" "$R44" "git checkout HEAD -- relinked"
+
+# R51c: a FIFO in the file's place: never opened (opening it would block).
+rm "$R44/fifo"
+mkfifo "$R44/fifo"
+hidden44 "$R44" h fifo
+deny "R51c: tagged file replaced by a FIFO denies" "$R44" "git checkout HEAD -- fifo"
+
+# R52: only the executable bit changed.
+chmod +x "$R44/mode"
+hidden44 "$R44" h mode
+deny "R52: mode-only change on a tagged file denies" "$R44" "git checkout HEAD -- mode"
+
+# R53: staged, then tagged. The file equals the index, so the tag check has
+# nothing to say: porcelain still reports the staged change (this is why index
+# equality is enough above), hence no empty-porcelain assertion here.
+echo mod >> "$R44/staged"
+git -C "$R44" add staged
+git -C "$R44" update-index --assume-unchanged staged
+[ "$(git -C "$R44" ls-files -v -- staged)" = "h staged" ] && [ "$(git -C "$R44" status --porcelain -- staged)" = "M  staged" ] \
+  || { echo "FAIL [setup]: R53 fixture is not a staged, tagged file"; exit 1; }
+deny "R53: a change staged before tagging denies through porcelain" "$R44" "git checkout HEAD -- staged"
+
 # --- non-Bash, malformed, empty ---
 count=$((count + 1))
 out=$(payload "$REPO" "git reset --hard" | jq '.tool_name="Read"' | env "${HOOK_ENV[@]}" bash "$HOOK" 2>&1) && rc=0 || rc=$?
