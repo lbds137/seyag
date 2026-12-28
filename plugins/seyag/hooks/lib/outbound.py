@@ -132,9 +132,9 @@ followed.
 that would get a push past the pre-push hook (its docstring has the list);
 session-url-gate.sh and private-term-guard.sh block them where the hook
 enforces (lib/prepush_state.py's `enforcing_judge`). push-bypass-guard.sh asks
-for the hook-skipping ones only (`hook_skipping_only=True`) and blocks them
-where the pre-push's direct-push check applies, a private repo included
-(`direct_push_judge`). Its KNOWN GAPS:
+for the hook-skipping ones only (`hook_skipping_only=True`), plus the
+SYG_DIRECT_PUSH* variables the direct-push check reads, and blocks them where
+that check applies, a private repo included (`direct_push_judge`). Its KNOWN GAPS:
 `.git/config` (or a file it includes) edited by a non-git tool; `HOME`,
 `XDG_CONFIG_HOME` or `PATH` changed by an earlier `export` (only a push's own
 prefix is read); `git update-ref --stdin`.
@@ -766,12 +766,25 @@ def _push_items(sources, directory, net_tokens=None):
     return items
 
 
-_GIT_CONFIG_ENV = "GIT_CONFIG_(?:COUNT|PARAMETERS|GLOBAL|SYSTEM)"
-_ENV_ASSIGN = re.compile(r"(?<![A-Za-z0-9_$])(" + _GIT_CONFIG_ENV + r")(?:\[[^\]]*\])?\+?="
-                         r"|\$\{(" + _GIT_CONFIG_ENV + r"):=")
-_ENV_DECLARE = re.compile(
-    r"(?<![A-Za-z0-9_])(?:export|declare|typeset|readonly|local|read|mapfile|readarray|printf)"
-    r"(?![A-Za-z0-9_])[^;&|\n]*?(?<![A-Za-z0-9_${])(" + _GIT_CONFIG_ENV + r")(?![A-Za-z0-9_])")
+def _env_patterns(names):
+    """(assign, declare) for the variables the regex `names` matches: `NAME=`,
+    `NAME+=` (group 1) or `${NAME:=` (group 2); and a mention after export,
+    declare, read, printf and the like (group 1)."""
+    return (
+        re.compile(r"(?<![A-Za-z0-9_$])(" + names + r")(?:\[[^\]]*\])?\+?="
+                   r"|\$\{(" + names + r"):="),
+        re.compile(
+            r"(?<![A-Za-z0-9_])(?:export|declare|typeset|readonly|local|read|mapfile|readarray|printf)"
+            r"(?![A-Za-z0-9_])[^;&|\n]*?(?<![A-Za-z0-9_${])(" + names + r")(?![A-Za-z0-9_])"))
+
+
+# Variables that swap git's config, so the pre-push may not run at all.
+_GIT_CONFIG_PATTERNS = _env_patterns("GIT_CONFIG_(?:COUNT|PARAMETERS|GLOBAL|SYSTEM)")
+# Variables that turn the pre-push's direct-push check off or change what it
+# judges: SYG_DIRECT_PUSH and every SYG_DIRECT_PUSH_*. A plain
+# `SYG_DIRECT_PUSH=1` is the check's own default and does not match.
+_DIRECT_PUSH_PATTERNS = _env_patterns(
+    r"(?!SYG_DIRECT_PUSH=1(?:[\s;&|)]|\Z))SYG_DIRECT_PUSH(?:_[A-Za-z0-9_]+)?")
 HOOKS_PATH_KEY = "core.hookspath"
 
 
@@ -1046,11 +1059,14 @@ def prepush_bypasses(cmd, cwd, bypass_assignment=None, dir_filter=None, global_f
     GIT_CONFIG_* matches by `dir_filter(cwd)`, asked only after a match.
 
     `hook_skipping_only` (push-bypass-guard) keeps only the tokens
-    `_git_bypass_tokens` marks as skipping the hook, and counts the
-    GIT_CONFIG_* matches only when the text also runs a `git push` or `git
-    send-pack` whose own directory `dir_filter` accepts (the bypass on that
-    push does not stop it from counting here): such a variable on any other
-    command sends nothing."""
+    `_git_bypass_tokens` marks as skipping the hook. It scans the text for
+    SYG_DIRECT_PUSH and SYG_DIRECT_PUSH_* too (`_DIRECT_PUSH_PATTERNS`: the
+    hook runs, but its direct-push check is off or judges something else;
+    `SYG_DIRECT_PUSH=1` passes), with the same matching and waiver as
+    GIT_CONFIG_*. Both groups count only when the text also runs a `git push`
+    or `git send-pack` whose own directory `dir_filter` accepts (the bypass on
+    that push does not stop it from counting here): such a variable on any
+    other command sends nothing."""
     tokens = []
     base_dir = cwd or "."
     dir_exists = {}
@@ -1114,9 +1130,12 @@ def prepush_bypasses(cmd, cwd, bypass_assignment=None, dir_filter=None, global_f
                             continue
                         if counts(scope, gdir, st):
                             tokens.append(token)
-    env_hits = [m.group(m.lastindex) for m in _ENV_ASSIGN.finditer(cmd)
-                if not _in_bypassed_prefix(cmd, m, bypass_assignment, bypass_raws)]
-    env_hits += [m.group(m.lastindex) for m in _ENV_DECLARE.finditer(cmd)]
+    env_hits = []
+    for assign, declare in ((_GIT_CONFIG_PATTERNS, _DIRECT_PUSH_PATTERNS) if hook_skipping_only
+                            else (_GIT_CONFIG_PATTERNS,)):
+        env_hits += [m.group(m.lastindex) for m in assign.finditer(cmd)
+                     if not _in_bypassed_prefix(cmd, m, bypass_assignment, bypass_raws)]
+        env_hits += [m.group(m.lastindex) for m in declare.finditer(cmd)]
     if env_hits and (any(counts("dir", d, st) for d, st in pushes) if hook_skipping_only
                      else counts("dir", cwd or ".")):
         tokens.extend(env_hits)
@@ -1131,7 +1150,7 @@ _UNPLACEABLE = re.compile(r"""['"\\`$<>{}#]""")
 
 
 def _in_bypassed_prefix(cmd, m, bypass_assignment, bypass_raws):
-    """True when the `_ENV_ASSIGN` match `m` (a `NAME=` form, not
+    """True when the `_env_patterns` assign match `m` (a `NAME=` form, not
     `${NAME:=…}`) is an assignment in the prefix of a command whose own
     prefix carries `bypass_assignment` (`BYPASS=1 GIT_CONFIG_GLOBAL=x git
     push`) and that runs a program (not only redirections). The command is
@@ -1167,7 +1186,7 @@ def _in_bypassed_prefix(cmd, m, bypass_assignment, bypass_raws):
 
 
 def _carries_bypass(raw, unwrapped, argv, bypass_assignment):
-    """`raw` carries the bypass for the GIT_CONFIG_* waiver: the bypass is in
+    """`raw` carries the bypass for the text-wide scan's waiver: the bypass is in
     its prefix as unwrap_runners alone reads it (`unwrapped`: the base rule,
     so this is never wider than it), and it runs a program, not only
     redirections (`argv`, after `_past_env_operands`)."""

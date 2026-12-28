@@ -11,8 +11,10 @@
 #
 # WHERE IT APPLIES (lib/prepush_state.py's `direct_push_applies`): a git repo
 # whose effective core.hooksPath runs the seyag pre-push, with a remote whose
-# URL or pushurl holds `github.com` (any case), and SYG_DIRECT_PUSH not `0` in
-# the hook's environment. Public or private makes no difference. A directory
+# URL or pushurl is a github.com repo as lib/prepush_direct.py's `github_repo`
+# parses it (the direct-push check's own parser: https, http, ssh, git or scp
+# form, host in any case), and SYG_DIRECT_PUSH not `0` in the hook's
+# environment. Public or private makes no difference. A directory
 # outside any work tree is judged by the event's cwd. A `git config
 # --global|--system` write (or `--file` of a global config file) is judged by
 # the global install alone, whatever the cwd and its remotes; a `--file <f>`
@@ -20,36 +22,48 @@
 #
 # THE RULE: these block (exit 2, naming the token, never the user's text).
 # lib/outbound.py's `prepush_bypasses` holds the list; this hook asks it for the
-# hook-skipping class only:
+# hook-skipping class and the direct-push check's own variables only:
 #   - `git push --no-verify` and its prefixes down to `--no-v` (`-n` is
 #     `--dry-run` and passes); any `git send-pack`;
 #   - `HOME=`, `XDG_CONFIG_HOME=`, `env -i` or `env -u HOME` on a push;
 #   - `git -c`/`--config-env` on any git subcommand, and a `git config` write
 #     (unset included), of core.hooksPath, include.path or includeIf.*; `git
-#     config --edit`; removing or renaming the core section. A read passes;
+#     config --edit`; removing or renaming the core section. A read passes.
+#     `-c` blocks on a subcommand other than push too, because git hands it to
+#     the git commands it starts (in GIT_CONFIG_PARAMETERS): an alias that
+#     pushes would inherit it;
 #   - the same writes of alias.* only when the value holds `--no-v`,
 #     `hooksPath`, `HOME=`, `GIT_CONFIG` or an `env` with an option; with
 #     `--config-env` the value is not visible, so any alias blocks;
 #   - a GIT_CONFIG_COUNT/PARAMETERS/GLOBAL/SYSTEM assignment or export only when
 #     the same command text also runs a `git push` or `git send-pack` in a repo
-#     where the guard applies.
+#     where the guard applies;
+#   - on the same condition, an assignment or export of SYG_DIRECT_PUSH or any
+#     SYG_DIRECT_PUSH_*: the hook runs, but its direct-push check is off or
+#     judges something else. `SYG_DIRECT_PUSH=1` passes.
 #   What leaves the hook running passes here (the outbound guards judge it in
 #   a public repo): a push argument holding `$` or a backtick, the seyag.*
 #   keys and section, `git update-ref refs/remotes/…`, any other alias.
 #
 # WAIVER: `SYG_ALLOW_DIRECT_PUSH=1` in the command's own prefix, only on the
 #   owner's word. On another command, or only in the hook's environment, it
-#   waives nothing; an earlier `export GIT_CONFIG_…` is not covered by the waiver
-#   on the push. The two outbound guards' own waivers do not waive this guard,
+#   waives nothing. It covers a GIT_CONFIG_* or SYG_DIRECT_PUSH* assignment in
+#   that same prefix; an earlier `export` of one is not covered. The two outbound guards' own waivers do not waive this guard,
 #   nor this waiver those guards.
 #
 # KNOWN BOUNDS:
 #   - Command-text scope only: a script or an existing alias that pushes past
-#     the hook is invisible, and so are `.git/config` edited by a non-git tool
-#     and an earlier `export HOME=…`.
+#     the hook is invisible, and so are `.git/config` or the user config.toml
+#     edited by a non-git tool and an earlier `export HOME=…`.
+#   - Other variables that change what the direct-push check finds are not
+#     counted, such as PATH, BASH_ENV or XDG_CACHE_HOME (its rules cache).
+#   - The variable names are matched in the whole command text, so a commit
+#     message that holds `SYG_DIRECT_PUSH=0` blocks when the same command also
+#     pushes; run the commit and the push as two commands.
 #   - A push to a github.com URL from a repo with no github.com remote
 #     configured, or whose remote only becomes one through `insteadOf`, is not
-#     covered.
+#     covered. Nor is a remote behind an SSH host alias (`git@github.com-x:o/r`):
+#     the direct-push check does not judge such a push either.
 #   - A `cd` whose target cannot be resolved counts as a repo where the guard
 #     applies (fail closed), whatever repo it really is.
 #   - The prefilter matches raw text, so a word split by quoting (`pu""sh`)

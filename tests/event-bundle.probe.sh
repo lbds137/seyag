@@ -1279,6 +1279,31 @@ else
   bad "armed member's state does not leak into the next member's verdict: fork rc=$STF_FORK_RC, bundle rc=$STF_RC, git-unanswered block $(grep -qF 'git did not answer' "$STF/b.err" && echo present || echo absent), temporal banner bundle=$(grep -qF 'TEMPORAL-MARKER GUARD:' "$STF/b.err" && echo present || echo absent) fork=$(grep -qF 'TEMPORAL-MARKER GUARD:' "$STF/f.err" && echo present || echo absent)"
   fail=1
 fi
+# The same leak with push-bypass-guard as the armed member that trips: its
+# github.com-remote question (a `git config` read of `^remote\.…`, which no
+# other member runs) is the call that does not answer. The outbound guards arm
+# the same module, so they (guards-outbound, session-url-gate among them) are
+# off for this leg.
+STP="$STF/pb"; mkdir -p "$STP/shim" "$STP/state"
+cat > "$STP/shim/git" <<EOF
+#!/bin/sh
+for a in "\$@"; do
+  case \$a in '^remote'*) sleep 300 ;; esac
+done
+exec "$STF_REAL_GIT" "\$@"
+EOF
+chmod +x "$STP/shim/git"
+STP_RC=0
+payload Bash "cd '$TP_REPO' && git commit -m x && git push --no-verify" "$TP_REPO" \
+  | CLAUDE_PROJECT_DIR="$PROJ" env PATH="$STP/shim:$PATH" SYG_HOOK_GIT_TIMEOUT_SECONDS=1 \
+  XDG_STATE_HOME="$STP/state" SYG_DISABLE=guards-outbound \
+  bash "$STF/hooks/run.sh" --event PreToolUse >"$STP/b.out" 2>"$STP/b.err" || STP_RC=$?
+if [ "$STP_RC" = 2 ] && grep -qF 'push-bypass-guard: git did not answer' "$STP/b.err" \
+  && grep -qF 'TEMPORAL-MARKER GUARD:' "$STP/b.err"; then
+  ok "push-bypass-guard's armed state does not leak into the next member's verdict"
+else
+  bad "push-bypass-guard's armed state does not leak into the next member's verdict: bundle rc=$STP_RC, git-unanswered block $(grep -qF 'push-bypass-guard: git did not answer' "$STP/b.err" && echo present || echo absent), temporal banner $(grep -qF 'TEMPORAL-MARKER GUARD:' "$STP/b.err" && echo present || echo absent)"
+fi
 
 # --- stateful-reset row (#781 review low): each member must reset the
 # stateful libs it touches at ENTRY, before use — commit_diff caches toplevel

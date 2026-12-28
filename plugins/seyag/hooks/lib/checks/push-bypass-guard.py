@@ -3,8 +3,8 @@
 `check(payload_text)` holds the whole judgment of hooks/push-bypass-guard.sh,
 whose header is the rule: the payload reads, the prefilter the wrapper also
 runs (a git word, and `push`, `send-pack` or a config-family word in any
-case), and the hook-skipping tokens of lib/outbound.py's `prepush_bypasses`,
-judged by lib/prepush_state.py's `direct_push_judge` and `direct_push_global`.
+case), and the hook-skipping tokens and the direct-push check's own variables,
+as lib/outbound.py's `prepush_bypasses` finds them, judged by lib/prepush_state.py's `direct_push_judge` and `direct_push_global`.
 A block is returned as stderr text with rc 2.
 
 FAIL-CLOSED: any Exception at import time or inside the judgment returns

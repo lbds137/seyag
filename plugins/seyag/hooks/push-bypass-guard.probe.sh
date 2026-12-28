@@ -43,6 +43,10 @@ git -C "$PUSHURL" remote set-url --push origin "git@github.com:acme/widget.git"
 SECOND="$TMP/second"; mkrepo "$SECOND" "$TMP/mirror.git"
 git -C "$SECOND" remote add upstream "https://github.com/acme/widget.git"
 OTHERHOST="$TMP/otherhost"; mkrepo "$OTHERHOST" "git@git.example.invalid:acme/widget.git"
+SSHURL="$TMP/sshurl"; mkrepo "$SSHURL" "ssh://git@github.com/acme/widget.git"
+HTTPSURL="$TMP/httpsurl"; mkrepo "$HTTPSURL" "https://github.com/acme/widget"
+HOSTALIAS="$TMP/hostalias"; mkrepo "$HOSTALIAS" "git@github.com-x:acme/widget"
+INPATH="$TMP/inpath"; mkrepo "$INPATH" "https://example.com/github.com/x"
 # The remote's NAME holds the host, its URL does not.
 NAMED="$TMP/named"; mkrepo "$NAMED"
 git -C "$NAMED" remote add github.com "$TMP/mirror.git"
@@ -165,6 +169,43 @@ run 2 "GIT_CONFIG_GLOBAL= on a push in another repo (git -C)" "$PLAIN" -- \
 run 0 "twin: the pushed repo is out of scope, the cwd is in scope" "$PRIV" -- \
   "GIT_CONFIG_GLOBAL=/dev/null git -C $OTHERHOST push origin main"
 
+# --- SYG_DIRECT_PUSH and SYG_DIRECT_PUSH_*: the hook runs, its direct-push check
+# --- is off or misled; counted like GIT_CONFIG_*, only beside a push ---
+run 2 "private: SYG_DIRECT_PUSH=0 on a push" "$PRIV" -- "SYG_DIRECT_PUSH=0 git push origin main"
+names "names SYG_DIRECT_PUSH" "SYG_DIRECT_PUSH"
+run 2 "private: an exported SYG_DIRECT_PUSH=0 before a push" "$PRIV" -- \
+  "export SYG_DIRECT_PUSH=0; git push origin main"
+run 2 "private: assigned, then exported by name" "$PRIV" -- \
+  "SYG_DIRECT_PUSH=0; export SYG_DIRECT_PUSH; git push origin main"
+run 2 "private: env SYG_DIRECT_PUSH=0 git push" "$PRIV" -- "env SYG_DIRECT_PUSH=0 git push origin main"
+run 2 "private: SYG_DIRECT_PUSH='0' (quoted)" "$PRIV" -- "SYG_DIRECT_PUSH='0' git push origin main"
+run 2 "private: SYG_DIRECT_PUSH read from input" "$PRIV" -- \
+  "read -r SYG_DIRECT_PUSH <f; export SYG_DIRECT_PUSH; git push origin main"
+for v in "SKIP='*'" "EXEMPT_PATHS='**'" URL_OVERRIDE=/x GH=/x CACHE_TTL=9999999; do
+  run 2 "private: SYG_DIRECT_PUSH_$v on a push" "$PRIV" -- "SYG_DIRECT_PUSH_$v git push origin main"
+  names "names SYG_DIRECT_PUSH_${v%%=*}" "SYG_DIRECT_PUSH_${v%%=*}"
+  run 2 "private: export SYG_DIRECT_PUSH_$v before a push" "$PRIV" -- \
+    "export SYG_DIRECT_PUSH_$v; git push origin main"
+done
+run 2 "private: SYG_DIRECT_PUSH=0 beside git send-pack names both" "$PRIV" -- \
+  "SYG_DIRECT_PUSH=0 git send-pack /x main"
+names "both tokens (send-pack)" "git send-pack, SYG_DIRECT_PUSH"
+run 0 "twin: SYG_DIRECT_PUSH=1 is the check's own default" "$PRIV" -- "SYG_DIRECT_PUSH=1 git push origin main"
+run 0 "twin: export SYG_DIRECT_PUSH=1" "$PRIV" -- "export SYG_DIRECT_PUSH=1; git push origin main"
+run 2 "SYG_DIRECT_PUSH=1 does not cover a later =0 in one export" "$PRIV" -- \
+  "export SYG_DIRECT_PUSH=1 SYG_DIRECT_PUSH=0; git push origin main"
+run 0 "twin: SYG_DIRECT_PUSH=0 with no push in the command" "$PRIV" -- \
+  "SYG_DIRECT_PUSH=0 git stash push -m x"
+run 0 "twin: export SYG_DIRECT_PUSH=0 with no push in the command" "$PRIV" -- \
+  "export SYG_DIRECT_PUSH=0; git config --get push.default"
+run 0 "twin: another name ending in SYG_DIRECT_PUSH" "$PRIV" -- "MY_SYG_DIRECT_PUSH=0 git push origin main"
+run 0 "twin: SYG_DIRECT_PUSH=0 where the check does not apply" "$OTHERHOST" -- \
+  "SYG_DIRECT_PUSH=0 git push origin main"
+run 0 "twin: the pushed repo is out of scope, the cwd is in scope (SYG_DIRECT_PUSH=0)" "$PRIV" -- \
+  "SYG_DIRECT_PUSH=0 git -C $OTHERHOST push origin main"
+run 2 "SYG_DIRECT_PUSH=0 on a push in another repo (git -C)" "$PLAIN" -- \
+  "SYG_DIRECT_PUSH=0 git -C $PRIV push origin main"
+
 # --- shapes only the public-repo guards refuse: the hook still runs ---
 run 0 "push argument holding \$" "$PRIV" -- 'B=topic; git push origin "$B"'
 run 0 "push argument holding a backtick" "$PRIV" -- 'git push origin `git branch --show-current`'
@@ -185,6 +226,13 @@ run 2 "only the pushurl is github.com" "$PUSHURL" -- "$NV"
 run 2 "only a second remote is github.com" "$SECOND" -- "$NV"
 run 0 "only a non-github remote" "$OTHERHOST" -- "$NV"
 run 0 "a remote named github.com with another URL" "$NAMED" -- "$NV"
+# The URL must parse as the pre-push's own check parses it (prepush_direct's
+# github_repo): text that only holds the host is a push that check does not judge.
+run 2 "scp-form URL" "$PRIV" -- "$NV"
+run 2 "ssh:// URL" "$SSHURL" -- "$NV"
+run 2 "https:// URL" "$HTTPSURL" -- "$NV"
+run 0 "an SSH host alias (github.com-x)" "$HOSTALIAS" -- "$NV"
+run 0 "github.com only in another host's path" "$INPATH" -- "$NV"
 run 0 "no remote" "$NOREMOTE" -- "$NV"
 run 0 "repo-local core.hooksPath (husky): the seyag pre-push does not run there" "$HUSKY" -- "$NV"
 run 2 "public repo: still blocked" "$PUB" -- "$NV"
@@ -222,11 +270,18 @@ run 0 "waiver beside GIT_CONFIG_GLOBAL= on the push" "$PRIV" -- \
 run 2 "waiver on another command" "$PRIV" -- "SYG_ALLOW_DIRECT_PUSH=1 true; $NV"
 run 2 "waiver on the push does not cover an earlier export" "$PRIV" -- \
   "export GIT_CONFIG_GLOBAL=/x; SYG_ALLOW_DIRECT_PUSH=1 git push origin main"
+run 0 "waiver beside SYG_DIRECT_PUSH=0 on the push" "$PRIV" -- \
+  "SYG_ALLOW_DIRECT_PUSH=1 SYG_DIRECT_PUSH=0 git push origin main"
+run 0 "waiver after SYG_DIRECT_PUSH_SKIP= on the push" "$PRIV" -- \
+  "SYG_DIRECT_PUSH_SKIP=main SYG_ALLOW_DIRECT_PUSH=1 git push origin main"
+run 2 "waiver on the push does not cover an earlier export of SYG_DIRECT_PUSH" "$PRIV" -- \
+  "export SYG_DIRECT_PUSH=0; SYG_ALLOW_DIRECT_PUSH=1 git push origin main"
 run 2 "waiver only in the hook's environment" "$PRIV" SYG_ALLOW_DIRECT_PUSH=1 -- "$NV"
 run 2 "SYG_ALLOW_SESSION_URL does not waive it" "$PRIV" -- "SYG_ALLOW_SESSION_URL=1 $NV"
 run 2 "SYG_ALLOW_PRIVATE_TERM does not waive it" "$PRIV" -- "SYG_ALLOW_PRIVATE_TERM=1 $NV"
 REAL_HOOK=$HOOK
 HOOK="$SCRIPT_DIR/session-url-gate.sh"
+run 0 "session-url-gate does not count SYG_DIRECT_PUSH=0, public repo" "$PUB" -- "SYG_DIRECT_PUSH=0 git push origin main"
 run 2 "this waiver does not waive session-url-gate in a public repo" "$PUB" -- "SYG_ALLOW_DIRECT_PUSH=1 $NV"
 run 0 "control: session-url-gate's own waiver does" "$PUB" -- "SYG_ALLOW_SESSION_URL=1 $NV"
 HOOK="$SCRIPT_DIR/private-term-guard.sh"
@@ -251,6 +306,18 @@ run 2 "git does not answer within the hook's time left: blocked" "$PRIV" \
 has "says git did not answer (deadline)" "push-bypass-guard: git did not answer"
 run 0 "a push with no bypass token asks git nothing" "$PRIV" "${SLOW[@]}" -- "git push origin main"
 run 0 "the waiver holds when git does not answer" "$PRIV" "${SLOW[@]}" -- "SYG_ALLOW_DIRECT_PUSH=1 $NV"
+# A git that logs its arguments: the scope question asks for the remotes and the
+# hooks path, not for the public flag or the aliases, which it does not use.
+LOGGIT="$TMP/loggit"; mkdir -p "$LOGGIT"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s/calls"\nexec "%s" "$@"\n' "$LOGGIT" "$(type -P git)" >"$LOGGIT/git"
+chmod +x "$LOGGIT/git"
+run 2 "blocks with the logging git" "$PRIV" PATH="$LOGGIT:$PATH" -- "$NV"
+if grep -qF 'core.hooksPath' "$LOGGIT/calls" && ! grep -qE 'seyag\.publicRepo|alias' "$LOGGIT/calls"; then
+  ok "(calls)  the scope question does not read the public flag or the aliases"
+else
+  cp "$LOGGIT/calls" "$TMP/out"
+  bad "(calls)  the scope question does not read the public flag or the aliases"
+fi
 run 2 "no time budget: blocked" "$PRIV" SYG_HOOK_TIMEOUT_SECONDS=3 -- "$NV"
 has "says there is no budget" "push-bypass-guard: no time budget"
 
