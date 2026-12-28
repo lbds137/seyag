@@ -4,6 +4,7 @@ title: 'agy: non-Stop transcript readers still read raw step records'
 status: To Do
 assignee: []
 created_date: '2026-12-13T23:59:00Z'
+updated_date: '2026-12-28T00:49:00Z'
 labels:
   - hooks
   - agy
@@ -27,3 +28,9 @@ Decide per reader: add its event to the default conversion set (cost: incrementa
 - [ ] #1 Each listed reader has a recorded disposition (converted, ported, or ruled out with reason)
 - [ ] #2 Incremental conversion cost per PreToolUse is measured before any PreToolUse event joins the default set
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Also a reader, found grounding TASK-421 (code reading, not run on agy): context-block-gate scans assistant usage rows at PreToolUse, which neither the raw agy transcript nor the converted one carries (git grep usage hooks/lib/agy_transcript.py matches nothing), so it cannot self-arm on agy even with conversion on.
+<!-- SECTION:NOTES:END -->
