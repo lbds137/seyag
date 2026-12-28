@@ -91,10 +91,11 @@
 #   - single-quoted text piped into a shell (`printf %s '…backlog task create…' | bash`)
 #     is not judged (TASK-196 notes);
 #   - a single-quoted `$(…)` create run by a wrapper the scanner does not know
-#     (`source /dev/stdin <<< '…'`, `flock F -c '…'`) is not
-#     judged; before TASK-191 it was judged only when a shell word sat elsewhere
-#     in the command, and a shell word inside a backlog argument no longer counts
-#     (TASK-196 notes);
+#     (`su -c`, `ash`/`mksh`/`fish -c`, `ssh host`, `$SHELL` or a globbed shell
+#     reading stdin, `bash <(…)` outside the existing catch, `source <(…)` of a
+#     command other than echo/printf) is not judged; before TASK-191 it was judged
+#     only when a shell word sat elsewhere in the command, and a shell word inside
+#     a backlog argument no longer counts (TASK-196 notes);
 #   - over-block: a shell word or `<<` outside a backlog argument (`python3 -c
 #     '…bash…'`, `echo 'bash runs'`) still makes quoted prose elsewhere in the
 #     command judged, as before TASK-191;
