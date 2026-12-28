@@ -23,10 +23,9 @@
 # starts with NAME followed by a space, tab, or "(". A section closes only at an
 # unfenced line starting "## " or at another protected heading, so it holds at
 # least what claude-role reads; H1, indented H2 and H3+ lines stay inside it.
-# Trailing whitespace-only
-# lines at the end of a section body are ignored so appending an unrelated
-# section at EOF does not false-block. Creating a brand-new file with empty
-# protected section stubs is allowed.
+# Trailing whitespace-only lines at the end of a section body are ignored so
+# appending an unrelated section at EOF does not false-block. Creating a
+# brand-new file with empty protected section stubs is allowed.
 #
 # Hint: SYG_SECTION_GUARD_HINT, when set and non-empty, is appended to the block
 # message on its own line (for example naming the CLI add/done command).
