@@ -3,9 +3,10 @@ id: TASK-640
 title: >-
   parity-matrix-lint: a branch tip that merged main is read as a PR merge ref,
   so main's changes are checked instead of the branch's
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-28T15:24:00Z'
+updated_date: '2026-12-28T16:12:00Z'
 labels:
   - parity
   - review-lows
@@ -22,5 +23,11 @@ From a later Claude re-review of merged PRs, read against main 00f4393b; not re-
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A probe row for a tip that merged main is red before the fix and green after
+- [x] #1 A probe row for a tip that merged main is red before the fix and green after
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Built 12-28: the head unwraps only when it has exactly two parents, --diff-base is on ^1 and ^2 is not (rows 17d-17g, red first; 18b rebuilt). No CI flag, so adopters change nothing. Not covered: a base already on ^1 (fork point, or a tip that merged a sibling branch); carried in the lows file.
+<!-- SECTION:NOTES:END -->

@@ -799,6 +799,82 @@ else
   bad "edge 17c legacy single-parent (rc=$rc): $out"
 fi
 
+# edge 17d-17g: two- and three-parent heads that are not PR merge refs keep the
+# merge-base(base, head)..head path.
+r_sm="$TMP/r4-sidemerge"
+init_repo "$r_sm"
+mkdir -p "$r_sm/docs" "$r_sm/src" "$r_sm/lib"
+printf 'v1\n' >"$r_sm/src/app.sh"
+printf 'v1\n' >"$r_sm/lib/util.sh"
+cat >"$r_sm/docs/harness-parity.md" <<'EOF'
+| Row | Surface | Files | Claude | agy | Shared mechanism | State |
+| --- | --- | --- | --- | --- | --- | --- |
+| DEMO-01 | App | `src/app.sh` | C | A | M | parity |
+| DEMO-02 | Lib | `lib/**/*.sh` | C | A | M | parity |
+EOF
+commit_all "$r_sm" "base commit"
+sm_root=$(git -C "$r_sm" rev-parse HEAD)
+sm_base_branch=$(git -C "$r_sm" branch --show-current)
+git -C "$r_sm" checkout -q -b side "$sm_root"
+printf 'v2\n' >"$r_sm/src/app.sh"
+commit_all "$r_sm" "branch edits app only, no citation"
+git -C "$r_sm" checkout -q "$sm_base_branch"
+printf 'v2\n' >"$r_sm/lib/util.sh"
+commit_all "$r_sm" "base branch edits lib"
+sm_tip=$(git -C "$r_sm" rev-parse HEAD)
+git -C "$r_sm" checkout -q side
+git -C "$r_sm" merge -q --no-ff --no-edit "$sm_base_branch"
+
+# side_only ROW LABEL BASE: the branch's own drift flags, the merged-in base does not.
+side_only() {
+  local row=$1 label=$2 base=$3 o r
+  o=$(run_lint --root "$r_sm" --diff-base "$base" --diff-head side --pr-body "$pr_empty" 2>&1); r=$?
+  if [ "$r" -eq 1 ] && grep -qF "DEMO-01" <<<"$o" && grep -qF "src/app.sh" <<<"$o" \
+    && ! grep -qF "DEMO-02" <<<"$o" && ! grep -qF "lib/util.sh" <<<"$o"; then
+    ok "edge $row: $label"
+  else
+    bad "edge $row (rc=$r): $o"
+  fi
+}
+side_only 17d "branch tip that merged the base tip drift-checks its own changes" "$sm_tip"
+
+git -C "$r_sm" checkout -q "$sm_base_branch"
+printf 'v3\n' >"$r_sm/lib/util.sh"
+commit_all "$r_sm" "base branch edits lib again"
+side_only 17e "branch tip that merged an older base tip drift-checks its own changes" \
+  "$(git -C "$r_sm" rev-parse HEAD)"
+
+# 17f: two-parent head whose second parent is already on the first parent's line.
+git -C "$r_sm" checkout -q -b contained "$sm_root"
+printf 'v2-contained\n' >"$r_sm/src/app.sh"
+commit_all "$r_sm" "edit app, no citation"
+sm_contained=$(git -C "$r_sm" commit-tree "contained^{tree}" -p contained -p "$sm_root" -m "merge an ancestor")
+out=$(run_lint --root "$r_sm" --diff-base "$sm_root" --diff-head "$sm_contained" --pr-body "$pr_empty" 2>&1); rc=$?
+if [ "$rc" -eq 1 ] && grep -qF "DEMO-01" <<<"$out"; then
+  ok "edge 17f: two-parent head with an already-merged second parent is not unwrapped"
+else
+  bad "edge 17f contained second parent (rc=$rc): $out"
+fi
+
+# 17g: octopus head; the app edit arrives through the third parent.
+git -C "$r_sm" checkout -q -b oct-lib "$sm_root"
+printf 'v2-oct\n' >"$r_sm/lib/util.sh"
+commit_all "$r_sm" "edit lib"
+git -C "$r_sm" checkout -q -b oct-app "$sm_root"
+printf 'v2-oct\n' >"$r_sm/src/app.sh"
+commit_all "$r_sm" "edit app, no citation"
+git -C "$r_sm" checkout -q -b oct-tree "$sm_root"
+printf 'v2-oct\n' >"$r_sm/lib/util.sh"
+printf 'v2-oct\n' >"$r_sm/src/app.sh"
+commit_all "$r_sm" "combined tree"
+sm_octopus=$(git -C "$r_sm" commit-tree "oct-tree^{tree}" -p "$sm_root" -p oct-lib -p oct-app -m "octopus merge")
+out=$(run_lint --root "$r_sm" --diff-base "$sm_root" --diff-head "$sm_octopus" --pr-body "$pr_empty" 2>&1); rc=$?
+if [ "$rc" -eq 1 ] && grep -qF "DEMO-01" <<<"$out"; then
+  ok "edge 17g: octopus head is not unwrapped"
+else
+  bad "edge 17g octopus head (rc=$rc): $out"
+fi
+
 # edge 18: no-common-ancestor heads reach the dedicated UsageError, not the
 # generic "git merge-base ... failed: exit 1" run_git error.
 r_orph="$TMP/r-orph"
@@ -812,6 +888,7 @@ cat >"$r_orph/docs/harness-parity.md" <<'EOF'
 EOF
 commit_all "$r_orph" "base commit"
 orph_base=$(git -C "$r_orph" rev-parse HEAD)
+orph_base_branch=$(git -C "$r_orph" branch --show-current)
 git -C "$r_orph" checkout -q --orphan orphan_br
 commit_all "$r_orph" "orphan commit"
 
@@ -825,7 +902,8 @@ fi
 
 # 18b: two-parent merge of unrelated histories -> no common ancestor between
 # the parents (exit 2).
-git -C "$r_orph" merge -q --allow-unrelated-histories -X ours -m "merge unrelated" "$orph_base"
+git -C "$r_orph" checkout -q "$orph_base_branch"
+git -C "$r_orph" merge -q --allow-unrelated-histories -X ours -m "merge unrelated" orphan_br
 orph_merge=$(git -C "$r_orph" rev-parse HEAD)
 out=$(run_lint --root "$r_orph" --diff-base "$orph_base" --diff-head "$orph_merge" --pr-body "$pr_empty" 2>&1); rc=$?
 if [ "$rc" -eq 2 ] && grep -qF "no common ancestor between the parents of merge commit $orph_merge" <<<"$out"; then
