@@ -3,9 +3,10 @@ id: TASK-641
 title: >-
   mutation-canary: an edit between backup and apply is restored away when the
   old text is still unique
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-28T15:24:00Z'
+updated_date: '2026-12-28T17:01:00Z'
 labels:
   - mutation-canary
 dependencies: []
@@ -21,5 +22,5 @@ From a later Claude re-review of merged PRs, read against main 00f4393b; not re-
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The edit survives (refuse and keep the journal), or a comment and row state why overwriting is intended
+- [x] #1 The edit survives (refuse and keep the journal), or a comment and row state why overwriting is intended
 <!-- AC:END -->

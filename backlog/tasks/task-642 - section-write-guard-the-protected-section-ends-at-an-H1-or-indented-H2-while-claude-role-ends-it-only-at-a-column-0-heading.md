@@ -3,9 +3,10 @@ id: TASK-642
 title: >-
   section-write-guard: the protected section ends at an H1 or indented H2 while
   claude-role ends it only at a column-0 ## heading
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-28T15:24:00Z'
+updated_date: '2026-12-28T17:01:00Z'
 labels:
   - section-write-guard
 dependencies: []
@@ -21,5 +22,5 @@ From a later Claude re-review of merged PRs, read against main 00f4393b; not re-
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The guard and claude-role agree on where the section ends, pinned red-first
+- [x] #1 The guard and claude-role agree on where the section ends, pinned red-first
 <!-- AC:END -->
