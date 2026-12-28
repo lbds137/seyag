@@ -4,6 +4,7 @@ title: 'Re-review lows from #683, #687, #691, #692, #694'
 status: To Do
 assignee: []
 created_date: '2026-12-28T15:24:00Z'
+updated_date: '2026-12-28T17:14:00Z'
 labels:
   - review-lows
 dependencies: []
@@ -29,3 +30,9 @@ From a later Claude re-review of merged PRs, read against main 00f4393b; not re-
 <!-- AC:BEGIN -->
 - [ ] #1 Each line is fixed or has a recorded disposition
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+#694 frontmatter fence item (:146) fixed by the TASK-642 PR; the symlinked-folder glob, curly-quote and three probe rows stay open.
+<!-- SECTION:NOTES:END -->

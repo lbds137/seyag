@@ -455,5 +455,8 @@ printf -- '---\nnote: |\n  ```\n---\n\n## Needs Owner\n\n- kept item\n' >"$ROLE_
 block_case "a fence marker in frontmatter does not hide ## Needs Owner" "Needs Owner" \
   "$CFG" "$(jq_edit "$ROLE_FM" '- kept item' $'- kept item\n- item')"
 
+block_case "an unmatched fragment opening with --- is not read as frontmatter" "Needs Owner" \
+  "$CFG" "$(jq_edit "$ROLE_FM" 'text not on disk' $'---\n## Needs Owner\n\n- added\n---')"
+
 [ "$fail" -eq 0 ] || { echo "FAIL: section-write-guard ($fail failed, $pass passed)"; exit 1; }
 echo "PASS: section-write-guard ($pass cases)"

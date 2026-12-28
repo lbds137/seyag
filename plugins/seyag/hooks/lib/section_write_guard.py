@@ -90,7 +90,7 @@ def _heading_matches(heading_text, name):
     return False
 
 
-def extract_protected_sections(text, protected_names):
+def extract_protected_sections(text, protected_names, whole_file=True):
     """Return {name: [(heading_text, normalized_body), ...]} in document order.
 
     Containment rule: a protected body holds at least everything claude-role reads
@@ -98,7 +98,8 @@ def extract_protected_sections(text, protected_names):
     H2_RE heading matching a protected name (which starts that section). An H1, an
     indented H2 or "##<TAB>x" matching no protected name is body. Lines split on
     "\\n" with one trailing "\\r" dropped; a lone "\\r" makes no new line. Closed
-    frontmatter is skipped, as claude-role skips it.
+    frontmatter is skipped, as claude-role skips it, only for a whole file: in an
+    Edit fragment a leading "---" is a rule, not frontmatter.
     """
     result = {name: [] for name in protected_names}
     if not protected_names:
@@ -111,7 +112,8 @@ def extract_protected_sections(text, protected_names):
     from next_due import fence_scan
 
     lines = [ln[:-1] if ln.endswith("\r") else ln for ln in text.split("\n")]
-    body = lines.index("---", 1) + 1 if lines[0] == "---" and "---" in lines[1:] else 0
+    skip = whole_file and lines[0] == "---" and "---" in lines[1:]
+    body = lines.index("---", 1) + 1 if skip else 0
     _, unfenced, _, _ = fence_scan((i, lines[i]) for i in range(body, len(lines)))
 
     current_matches = []
@@ -171,7 +173,7 @@ def _diff_sections(before_map, after_map, sections, is_new_file):
 
 
 def _unmatched_added_sections(new_s, sections):
-    new_map = extract_protected_sections(new_s, sections)
+    new_map = extract_protected_sections(new_s, sections, whole_file=False)
     return [
         name for name in sections
         if any(body.strip() for _, body in new_map[name])
