@@ -1041,14 +1041,45 @@ hidden44 "$R44" h mode
 deny "R52: mode-only change on a tagged file denies" "$R44" "git checkout HEAD -- mode"
 
 # R53: staged, then tagged. The file equals the index, so the tag check has
-# nothing to say: porcelain still reports the staged change (this is why index
-# equality is enough above), hence no empty-porcelain assertion here.
+# nothing to say: porcelain still reports the staged change, hence no
+# empty-porcelain assertion here.
 echo mod >> "$R44/staged"
 git -C "$R44" add staged
 git -C "$R44" update-index --assume-unchanged staged
 [ "$(git -C "$R44" ls-files -v -- staged)" = "h staged" ] && [ "$(git -C "$R44" status --porcelain -- staged)" = "M  staged" ] \
   || { echo "FAIL [setup]: R53 fixture is not a staged, tagged file"; exit 1; }
 deny "R53: a change staged before tagging denies through porcelain" "$R44" "git checkout HEAD -- staged"
+
+# R53b: an edit that keeps the length: only the content hash can tell.
+printf 'CONTENT of au\n' > "$R44/au"
+[ "$(wc -c < "$R44/au")" = "$(git -C "$R44" cat-file -s HEAD:au)" ] || { echo "FAIL [setup]: R53b edit changed the length"; exit 1; }
+hidden44 "$R44" h au
+deny "R53b: same-length edit of a tagged regular file denies" "$R44" "git checkout HEAD -- au"
+
+# R54: the file still matches its index id, but git no longer holds that blob,
+# so the working file is the only copy. R54b: a blob git never stored.
+L44="$TMP/lost44"
+mkdir -p "$L44"
+git -C "$L44" init -q -b main >/dev/null 2>&1
+echo lost > "$L44/lost"
+git -C "$L44" add lost
+"${GIT[@]}" -C "$L44" commit -q -m init-lost44
+echo unstored > "$L44/unstored"
+git -C "$L44" update-index --add --info-only unstored
+tree44=$(git -C "$L44" write-tree --missing-ok)
+git -C "$L44" update-ref HEAD "$("${GIT[@]}" -C "$L44" commit-tree "$tree44" -p HEAD -m unstored)"
+lost_oid=$(git -C "$L44" rev-parse :lost)
+mv "$L44/.git/objects/${lost_oid:0:2}/${lost_oid:2}" "$OUT44/lost-object"
+git -C "$L44" update-index --assume-unchanged lost unstored
+for p in lost unstored; do
+  if git -C "$L44" cat-file -e ":$p" 2>/dev/null || [ "$(git -C "$L44" hash-object "$p")" != "$(git -C "$L44" rev-parse "HEAD:$p")" ]; then
+    echo "FAIL [setup]: R54 $p is not an unchanged file whose blob is missing"
+    exit 1
+  fi
+  hidden44 "$L44" h "$p"
+done
+deny "R54: unchanged tagged file whose blob was lost denies" "$L44" "git checkout HEAD -- lost"
+deny "R54b: unchanged tagged file whose blob was never stored denies" "$L44" "git checkout HEAD -- unstored"
 
 # --- non-Bash, malformed, empty ---
 count=$((count + 1))
