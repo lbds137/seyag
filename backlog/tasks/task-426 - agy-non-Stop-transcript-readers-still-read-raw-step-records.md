@@ -42,7 +42,7 @@ Dispositions (2026-12-27; agy behaviour from code reading and synthesized transc
 - handback-live-task-gate: ruled out on agy. The adapter sets no agent_id and nothing maps to SubagentHandback.
 - context-size-reminder, context-block-gate, session-start compact-streak, queued-message-receipt, handback_tasks liveness: TASK-633.
 Only ask calls join PreToolUse conversion; the Stop default is otherwise unchanged.
-AC2: run.sh --harness agy --event PreToolUse --only ask-quiet-hours, median of 50, knob off vs default, 200 files in the cache dir: added 279 ms with no new bytes, 155 ms with one new step, 301 ms on a cold 5 MB transcript (about 525 ms baseline; noisy).
+AC2: run.sh --harness agy --event PreToolUse --only ask-quiet-hours, median of 50, knob off vs default, 200 files in the cache dir: added 76 ms with no new bytes, 73 ms with one new step, 73 ms on a cold 5 MB transcript (baselines 247 to 323 ms; each run checked for empty stderr and a non-empty converted copy).
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

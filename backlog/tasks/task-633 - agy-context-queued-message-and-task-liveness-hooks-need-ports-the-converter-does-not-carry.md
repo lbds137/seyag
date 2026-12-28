@@ -6,6 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-12-28T01:55:00Z'
+updated_date: '2026-12-28T02:02:00Z'
 labels:
   - hooks
   - agy
@@ -30,3 +31,9 @@ Left over from TASK-426, which recorded each non-Stop transcript reader on agy. 
 <!-- AC:BEGIN -->
 - [ ] #1 Each item has a recorded disposition: ported with a probe, or ruled out with a reason
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+On agy a USER_EXPLICIT input can be a dispatching driver's prompt (docs/tools.md, agy-extract row), so quiet hours' 'owner typed recently' may be a machine. The Completed At answer format is taken from relay-ruling and its fixtures; no local transcript holds an agy ask, so it is unverified live.
+<!-- SECTION:NOTES:END -->

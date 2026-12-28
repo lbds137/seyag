@@ -42,9 +42,9 @@ the block text) unless an escape applies:
   `lib/session_common.py` is NOT importable from `hooks/lib`.
 
 Fail-open everywhere: a payload that does not parse, an unreadable or
-unparseable transcript, a tail holding raw agy step records (any record with a
-`step_index` key), or any internal error -> (0, "", ""). Pinned by
-ask-quiet-hours.probe.sh.
+unparseable transcript, or any internal error -> (0, "", ""). A tail holding raw
+agy step records (any record with a `step_index` key) does the same while the
+recency bypass is on (minutes above 0). Pinned by ask-quiet-hours.probe.sh.
 """
 
 import hashlib
@@ -184,9 +184,9 @@ def _ask_answer(entry, ask_ids):
 
 
 def _owner_active(transcript_path):
-    """True/False, or None when the tail cannot be read or holds raw agy step
-    records (fail-open: the caller allows when owner absence cannot be
-    established)."""
+    """True/False, or None when the tail cannot be read, or holds raw agy step
+    records while the bypass is on (fail-open: the caller allows when owner
+    absence cannot be established)."""
     try:
         records = load_records(transcript_path)
     except Exception:
