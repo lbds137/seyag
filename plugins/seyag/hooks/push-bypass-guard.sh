@@ -26,6 +26,12 @@
 #   - `git push --no-verify` and its prefixes down to `--no-v` (`-n` is
 #     `--dry-run` and passes); any `git send-pack`;
 #   - `HOME=`, `XDG_CONFIG_HOME=`, `env -i` or `env -u HOME` on a push;
+#   - `--no-verify` and those env shapes on any other subcommand that is not a
+#     git builtin (an alias, a script, an external one), since it may push. One
+#     level of alias is read (`-c alias.<sub>=`, else the config of the
+#     command's directory): only a value whose first word is a builtin other
+#     than push or send-pack passes, so `git ci --no-verify` (ci = commit)
+#     does. A `!` alias, an alias of an alias and an undefined name block;
 #   - `git -c`/`--config-env` on any git subcommand, and a `git config` write
 #     (unset included), of core.hooksPath, include.path or includeIf.*; `git
 #     config --edit`; removing or renaming the core section. A read passes.
@@ -36,11 +42,15 @@
 #     `hooksPath`, `HOME=`, `GIT_CONFIG` or an `env` with an option; with
 #     `--config-env` the value is not visible, so any alias blocks;
 #   - a GIT_CONFIG_COUNT/PARAMETERS/GLOBAL/SYSTEM assignment or export only when
-#     the same command text also runs a `git push` or `git send-pack` in a repo
-#     where the guard applies;
+#     the same command text also runs a possible push in a repo where the guard
+#     applies: `git push`, `git send-pack`, or any subcommand that is not a git
+#     builtin (as above, but here no alias is read: the variable can swap the
+#     config it is in, so `git co` counts too). The builtins come from `git
+#     --list-cmds=builtins`, less the deprecated ones (git lets an alias replace
+#     those); when git does not list them, any subcommand counts;
 #   - on the same condition, an assignment or export of SYG_DIRECT_PUSH or any
 #     SYG_DIRECT_PUSH_*: the hook runs, but its direct-push check is off or
-#     judges something else. `SYG_DIRECT_PUSH=1` passes.
+#     judges something else. `SYG_DIRECT_PUSH=1`, quoted or not, passes.
 #   What leaves the hook running passes here (the outbound guards judge it in
 #   a public repo): a push argument holding `$` or a backtick, the seyag.*
 #   keys and section, `git update-ref refs/remotes/…`, any other alias.
@@ -48,13 +58,18 @@
 # WAIVER: `SYG_ALLOW_DIRECT_PUSH=1` in the command's own prefix, only on the
 #   owner's word. On another command, or only in the hook's environment, it
 #   waives nothing. It covers a GIT_CONFIG_* or SYG_DIRECT_PUSH* assignment in
-#   that same prefix; an earlier `export` of one is not covered. The two outbound guards' own waivers do not waive this guard,
-#   nor this waiver those guards.
+#   that same prefix; an earlier `export` of one is not covered. The two outbound
+#   guards' own waivers do not waive this guard, nor this waiver those guards.
 #
 # KNOWN BOUNDS:
-#   - Command-text scope only: a script or an existing alias that pushes past
-#     the hook is invisible, and so are `.git/config` or the user config.toml
-#     edited by a non-git tool and an earlier `export HOME=…`.
+#   - Command-text scope only: a script or an existing alias whose own text
+#     pushes past the hook is invisible, and so are `.git/config` or the user
+#     config.toml edited by a non-git tool and an earlier `export HOME=…`.
+#   - An alias is read as the config stands before the command, in this hook's
+#     own environment: a harmless alias that the same command redefines first,
+#     or that a swapped `HOME` defines differently, still reads as harmless.
+#   - `env -i` and `env -u HOME` are seen only when env is named without a path
+#     (not `/usr/bin/env -i git push`).
 #   - Other variables that change what the direct-push check finds are not
 #     counted, such as PATH, BASH_ENV or XDG_CACHE_HOME (its rules cache).
 #   - The variable names are matched in the whole command text, so a commit
@@ -79,7 +94,8 @@
 #
 # FAIL-OPEN / FAIL-CLOSED: no jq/python3 or unparsable JSON -> exit 0. An
 #   internal python error exits 1, which run.sh blocks on (events.json
-#   "onFailure": "block").
+#   "onFailure": "block"). Without jq only this fork path passes: event-bundle
+#   mode calls check() in-process, needs no jq and still judges.
 #
 # Fixture check: run hooks/push-bypass-guard.probe.sh after ANY edit.
 
@@ -100,7 +116,7 @@ CMD=$(jq -r '.tool_input.command // empty' <<<"$INPUT" 2>/dev/null || echo "")
 fold_cmd() { local LC_ALL=C; CMD_LC=${CMD,,}; }
 fold_cmd
 [[ "$CMD" =~ (^|[^[:alnum:]_.-])git([^[:alnum:]_-]|$) ]] || exit 0
-[[ "$CMD_LC" =~ push|send-pack|hookspath|include|alias|(^|[^[:alnum:]_-])config([^[:alnum:]_-]|$) ]] || exit 0
+[[ "$CMD_LC" =~ push|send-pack|hookspath|include|alias|git_config_|--no-v|home=|(^|[^[:alnum:]_-])(config|env)([^[:alnum:]_-]|$) ]] || exit 0
 
 # The reads and prefilter above keep python off the fork path for a call that
 # cannot hit; lib/checks/push-bypass-guard.py's check() repeats them and holds
