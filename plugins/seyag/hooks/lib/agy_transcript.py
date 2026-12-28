@@ -16,7 +16,8 @@ Shape facts the conversion rests on (measured over 1411 local transcripts):
     ERROR_MESSAGE arrives first), so the converter keeps a `pending` id queue;
   - a step's `created_at`, when a non-empty string, becomes the record's
     `timestamp` unchanged (no key otherwise), and `step_index` becomes `agyStep`;
-    an ask answer takes its `Completed At` as the timestamp.
+    the result of an ask call (mapped name AskUserQuestion) takes its
+    `Completed At` as the timestamp.
 
 Public exports:
     AGY_STEP_TYPES                          real agy step types (excluding SYSTEM_MESSAGE)
@@ -170,7 +171,8 @@ def convert_records(steps, state, mapper=None):
     """Convert parsed agy step dicts (file order) to Claude-shape records.
 
     `state` is None or a dict whose `pending` lists synthesized tool_use ids
-    still awaiting a GENERIC result, in call order. Returns (records, state).
+    still awaiting a GENERIC result, in call order, and whose `asks` lists the
+    ones that are AskUserQuestion calls. Returns (records, state).
     `mapper` maps one agy tool call to (name, input); default: the adapter's,
     imported lazily (the adapter passes its own so it never re-imports itself)."""
     if mapper is None:
@@ -178,6 +180,9 @@ def convert_records(steps, state, mapper=None):
     pending = []
     if isinstance(state, dict) and isinstance(state.get("pending"), list):
         pending = [p for p in state["pending"] if isinstance(p, str)]
+    asks = set()
+    if isinstance(state, dict) and isinstance(state.get("asks"), list):
+        asks = {p for p in state["asks"] if isinstance(p, str)}
     records = []
     for step in steps:
         if not isinstance(step, dict):
@@ -214,6 +219,10 @@ def convert_records(steps, state, mapper=None):
                     name, tool_input = mapper(tc if isinstance(tc, dict) else {})
                     tid = f"agy-{sid}-{n}"
                     ids.append(tid)
+                    if name == "AskUserQuestion":
+                        asks.add(tid)
+                    else:
+                        asks.discard(tid)
                     blocks.append(
                         {"type": "tool_use", "id": tid, "name": name, "input": tool_input}
                     )
@@ -246,14 +255,15 @@ def convert_records(steps, state, mapper=None):
             }
             _tag(rec, step)
             # An ask's answer is dated when it was given, not when the step was created.
-            answered = parse_ask_answers(content)
+            # Only an ask call's result: other output can carry the same headers.
+            answered = parse_ask_answers(content) if tid in asks else None
             if answered and _iso(answered[0]):
                 rec["timestamp"] = answered[0]
             records.append(rec)
         elif typ == "ERROR_MESSAGE":
             pending = []
         # SYSTEM_MESSAGE, CHECKPOINT and unknown types: skipped.
-    return records, {"pending": pending}
+    return records, {"pending": pending, "asks": [p for p in pending if p in asks]}
 
 
 def converted_path(conversation_id, src_ino):
@@ -354,7 +364,7 @@ def convert_file(src, out, state_path, mapper=None):
                 reuse = False
         if reuse:
             offset = state["src_offset"]
-            pending_state = {"pending": state.get("pending")}
+            pending_state = {"pending": state.get("pending"), "asks": state.get("asks")}
             skip_partial = False
         else:
             offset = max(0, st_src.st_size - TAIL_BYTES)
@@ -409,6 +419,7 @@ def convert_file(src, out, state_path, mapper=None):
             "head_sha": _head_digest(src, head_len),
             "out_size": os.path.getsize(out),
             "pending": new_state["pending"],
+            "asks": new_state["asks"],
         }
         tmp = state_path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:

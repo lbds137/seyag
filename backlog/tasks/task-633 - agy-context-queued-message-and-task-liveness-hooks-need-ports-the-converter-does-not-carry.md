@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-12-28T01:55:00Z'
-updated_date: '2026-12-28T02:02:00Z'
+updated_date: '2026-12-28T02:22:00Z'
 labels:
   - hooks
   - agy
@@ -24,7 +24,7 @@ Left over from TASK-426, which recorded each non-Stop transcript reader on agy. 
 - queued-message-receipt: the converter emits no queue records. Sample how agy delivers a mid-turn message before porting or ruling out.
 - handoff-pick-check live-task hold (lib/handback_tasks.py): agy results carry no backgroundTaskId.
 - dispatch-posture-gate: the adapter sets no agent_id, so subagent edits are not exempt (code reading).
-- ask hooks, check live: whether ask_question accepts a metadata argument (the quiet-hours urgent escape); whether the current step is on disk at PreToolUse; a child conversation's ask is not converted, so quiet hours allows it.
+- ask hooks, check live: whether ask_question accepts a metadata argument (the quiet-hours urgent escape); whether the current step is on disk at PreToolUse; how many fractional-second digits a live `created_at` carries, since an unparsable value earns no owner credit.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

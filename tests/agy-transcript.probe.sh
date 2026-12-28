@@ -452,16 +452,39 @@ bad19 = [user(0, "a"), dict(user(1, "b"), created_at=""), dict(user(2, "c"), cre
 recs19b, _ = at.convert_records(bad19, None)
 row("19. no timestamp key when created_at is absent, empty or not a string",
     len(recs19b) == 3 and not any("timestamp" in r for r in recs19b), recs19b)
+askcall19 = [{"name": "ask_question", "args": {"questions": [{"question": "Proceed?", "options": ["yes"]}]}}]
 ask19 = "Created At: 2026-01-01T00:01:00Z\nCompleted At: 2026-01-01T03:00:00Z\nA1: yes"
-recs19c, _ = at.convert_records(
-    [planner(1, calls=call19), dict(generic(2, content=ask19), created_at="2026-01-01T00:01:00Z")], None)
+res19 = dict(generic(2, content=ask19), created_at="2026-01-01T00:01:00Z")
+recs19c, _ = at.convert_records([planner(1, calls=askcall19), res19], None)
 row("19. an ask answer is dated by Completed At, not created_at",
     recs19c[-1].get("timestamp") == "2026-01-01T03:00:00Z", recs19c)
 bad19c = ask19.replace("2026-01-01T03:00:00Z", "not a time")
-recs19d, _ = at.convert_records(
-    [planner(1, calls=call19), dict(generic(2, content=bad19c), created_at="2026-01-01T00:01:00Z")], None)
+recs19d, _ = at.convert_records([planner(1, calls=askcall19), dict(res19, content=bad19c)], None)
 row("19. an unparsable Completed At keeps created_at",
     recs19d[-1].get("timestamp") == "2026-01-01T00:01:00Z", recs19d)
+recs19e, _ = at.convert_records([planner(1, calls=call19), res19], None)
+row("19. a run_command result with the ask headers keeps created_at",
+    recs19e[-1].get("timestamp") == "2026-01-01T00:01:00Z", recs19e)
+
+# The ask is converted on one call and its answer on the next, through the state file.
+src19 = os.path.join(tmp, "s19.jsonl")
+out19 = os.path.join(tmp, "s19.out")
+st19 = os.path.join(tmp, "s19.state")
+write_src(src19, [planner(1, calls=askcall19)])
+at.convert_file(src19, out19, st19)
+with open(st19, encoding="utf-8") as fh:
+    saved19 = json.load(fh)
+with open(src19, "a", encoding="utf-8") as fh:
+    fh.write(json.dumps(res19) + "\n")
+at.convert_file(src19, out19, st19)
+with open(out19, encoding="utf-8") as fh:
+    last19 = json.loads(fh.read().splitlines()[-1])
+row("19. a resumed convert still dates the answer by Completed At",
+    last19.get("timestamp") == "2026-01-01T03:00:00Z", (saved19, last19))
+# A state file holding pending ids but no record of which are asks.
+recs19f, _ = at.convert_records([res19], {"pending": ["agy-1-0"]})
+row("19. a state without ask ids pairs the result and keeps created_at",
+    len(recs19f) == 1 and recs19f[0].get("timestamp") == "2026-01-01T00:01:00Z", recs19f)
 
 sys.exit(failed)
 PYEOF
