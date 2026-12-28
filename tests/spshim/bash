@@ -1,0 +1,15 @@
+#!/bin/sh
+# Instrument (TASK-431), not for main: after a hook run on a pipe, log it if it
+# left stdin unread (it could have closed the pipe before the writer wrote).
+case "${1:-}" in
+  *.probe.sh) exec /bin/bash "$@" ;;
+  */hooks/*.sh)
+    if [ -p /dev/stdin ]; then
+      /bin/bash "$@"
+      rc=$?
+      n=$(/usr/bin/head -c 1 | /usr/bin/wc -c)
+      [ "$n" -eq 0 ] || echo "${SP_SITE:-?} -> ${1##*/} [$(/usr/bin/tr "\0" " " </proc/$PPID/cmdline)]" >>/tmp/slowpipe.log
+      exit "$rc"
+    fi ;;
+esac
+exec /bin/bash "$@"
