@@ -19,9 +19,14 @@ files (`git ls-files --cached --others --exclude-standard`) so local pre-commit
 checks work before staging. With --diff-base, drift checking compares committed
 merge-base..--diff-head snapshots and verifies that every row whose Files globs
 match changed files was either updated in the matrix or cited by Row ID in the
-PR body or commit messages. A two-parent --diff-head (a PR merge ref) unwraps
-to the PR delta merge-base(--diff-head^1, --diff-head^2)..--diff-head^2, for
-changed files, snapshots and citation text alike.
+PR body or commit messages. A --diff-head shaped like a PR merge ref (exactly
+two parents, --diff-base an ancestor of or equal to --diff-head^1, and
+--diff-head^2 not an ancestor of --diff-head^1) unwraps to the PR delta
+merge-base(--diff-head^1, --diff-head^2)..--diff-head^2, for changed files,
+snapshots and citation text alike. Any other head is checked as
+merge-base..--diff-head. A branch tip that merged its base has the merge-ref
+shape too when --diff-base is already on --diff-head^1 (the fork point, say);
+pass the base branch tip to check the branch's own changes.
 
 Options:
   --root DIR             Repository root or subdirectory inside a git repo
@@ -36,8 +41,9 @@ Options:
   --diff-base REF        Enable drift check over files changed from
                          merge-base(REF, --diff-head) to --diff-head.
   --diff-head REF        Head commit ref for drift check (default: HEAD;
-                         applies only with --diff-base; a two-parent head
-                         unwraps to its PR delta).
+                         applies only with --diff-base; a head shaped like a
+                         PR merge ref, as described above, unwraps to its PR
+                         delta).
   --pr-body FILE         File containing PR body text to scan for row IDs
                          (applies only with --diff-base; unioned with commit
                          messages over merge-base..--diff-head).
@@ -444,6 +450,20 @@ def resolve_commit(root, ref):
     if not sha:
         raise UsageError(f"cannot resolve commit ref: {ref}")
     return sha
+
+
+def is_ancestor(root, ancestor, descendant):
+    """True when ancestor is an ancestor of, or equal to, descendant."""
+    args = ["merge-base", "--is-ancestor", ancestor, descendant]
+    proc = run_git(root, args, check=False)
+    if proc.returncode not in (0, 1):
+        msg = (
+            proc.stderr.strip()
+            or proc.stdout.strip()
+            or f"exit {proc.returncode}"
+        )
+        raise UsageError(f"git {' '.join(args)} failed: {msg}")
+    return proc.returncode == 0
 
 
 def list_repo_files(root):
@@ -853,19 +873,33 @@ def lint_matrix(args):
     if args.diff_base is not None:
         base_sha = resolve_commit(root, args.diff_base)
         head_sha = resolve_commit(root, args.diff_head)
-        # A two-parent head is a PR merge ref (GitHub checks out pull/N/merge)
-        # or an equivalent test merge. The pinned PR-event base sha sits on
-        # the base branch the merge ref merges, so it is an ancestor of the
-        # merge head and merge-base(base_sha, head) degenerates to base_sha:
-        # the drift set balloons to everything merged under the open PR, and
-        # the citation log sweeps base-side messages that can mask the PR's
-        # own drift. Unwrap to the PR delta: merge-base(head^1, head^2)..head^2.
+        # A PR merge ref (GitHub checks out pull/N/merge) or an equivalent
+        # test merge has exactly two parents, base_sha on the line of ^1 and a
+        # ^2 that ^1 does not already contain. There base_sha is an ancestor of
+        # the head, so merge-base(base_sha, head) degenerates to base_sha: the
+        # drift set balloons to everything merged under the open PR, and the
+        # citation log sweeps base-side messages that can mask the PR's own
+        # drift. Unwrap to the PR delta: merge-base(head^1, head^2)..head^2.
+        # Any other head must keep its own delta, so all of these conditions
+        # have to hold. A branch tip that merged its base fails them when
+        # base_sha is the base branch tip; with base_sha already on ^1 (the
+        # fork point, say) its graph is a merge ref's and it unwraps too.
         pr_head = run_git(
             root,
             ["rev-parse", "--verify", "-q", f"{head_sha}^2"],
             check=False,
         ).stdout.strip()
-        if pr_head:
+        third_parent = run_git(
+            root,
+            ["rev-parse", "--verify", "-q", f"{head_sha}^3"],
+            check=False,
+        ).stdout.strip()
+        if (
+            pr_head
+            and not third_parent
+            and is_ancestor(root, base_sha, f"{head_sha}^1")
+            and not is_ancestor(root, pr_head, f"{head_sha}^1")
+        ):
             mb_args = ["merge-base", f"{head_sha}^1", pr_head]
             proc = run_git(root, mb_args, check=False)
             if proc.returncode not in (0, 1):
