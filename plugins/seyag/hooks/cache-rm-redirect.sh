@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse:Bash hook (seyag plugin): redirect hand-rolled cache deletion to safe-clean.
 #
 # Blocks (exit 2) a Bash command that

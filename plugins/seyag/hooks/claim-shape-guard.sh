@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse hook (matcher: Bash) — as a `git commit` is about to run, scan the
 # STAGED diff's added lines for claim-shaped assertions — "always populated",
 # "never null", "cannot happen", "guaranteed to", "only ever". (An add-chain or

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PostToolUse hook (matcher: Bash) — after a `git push` or `gh pr create`,
 # reminds the session to watch the portable `pr-ci-wait` gate (a Monitor
 # where the toolset has one, a background `pr-ci-wait` otherwise) instead

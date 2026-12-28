@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Context-size reminder (UserPromptSubmit).
 #
 # The owner carried the "should we compact?" monitoring ~10 times across four

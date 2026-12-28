@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse hook (matcher: Bash) — blocks a grep-family invocation whose
 # pattern is a DOUBLE-quoted string containing a backslash-dollar that the
 # shell will eat before any program sees it.

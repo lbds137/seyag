@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # SessionStart hook (seyag plugin) — records session launch configuration.
 #
 # TRIGGER: every SessionStart source (startup, clear, resume, compact).

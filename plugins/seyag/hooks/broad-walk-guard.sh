@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse:Bash hook (seyag plugin): block filesystem walks rooted at /, the home folder, or
 # a configured network-mount directory.
 #

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse hook (matcher: Edit|Write|MultiEdit) — OPT-IN. Nudges the main
 # loop toward dispatching implementation (the seyag `delegation` skill)
 # instead of editing project source inline. Every main-loop tool call re-bills

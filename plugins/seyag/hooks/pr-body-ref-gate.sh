@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse hook (matcher: Bash) — two rules over a PR-body write, plus
 # `--check <body-file>` preflight mode.
 #

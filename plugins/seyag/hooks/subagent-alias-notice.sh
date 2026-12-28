@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse hook (matcher: Agent): when the model a subagent will take is a
 # model alias that this session maps to a non-Claude model id, add context
 # naming the alias and the real id. Context only, never a block. Component

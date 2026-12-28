@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Stop and PreToolUse hook: a first-person admission of not having checked
 # something ("I haven't checked …", "Not verified: …", "I'm not sure whether …")
 # blocks, so the agent checks it and rewrites with the result. Stop: the

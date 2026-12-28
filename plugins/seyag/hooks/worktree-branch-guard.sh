@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse hook (matcher: Bash): deny `git worktree add` commands targeting a
 # path under `.claude/worktrees/<x>` (or under an agent root named by
 # `SYG_WORKTREE_ROOTS`) when the branch being created fails

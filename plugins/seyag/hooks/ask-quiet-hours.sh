@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse hook (matcher: AskUserQuestion, component: ask-quiet-hours): hold a
 # non-urgent AskUserQuestion inside the nightly quiet window, so an unattended
 # session cannot put a question in front of the owner at night.

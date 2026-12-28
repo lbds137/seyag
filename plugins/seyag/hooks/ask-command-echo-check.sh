@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Stop hook: when an AskUserQuestion in the current turn carried a runnable line
 # (a `!` command, a URL, or a command from a fenced block written before the ask)
 # that the closing message does not repeat in a copyable form, block the stop once

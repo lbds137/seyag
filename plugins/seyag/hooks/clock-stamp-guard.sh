@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse hook (matcher: Edit|Write|MultiEdit). Inert (exit 0) until its paths
 # file lists a glob. Blocks a write to a configured file that adds a clock stamp
 # nobody read from the clock. Two rules:

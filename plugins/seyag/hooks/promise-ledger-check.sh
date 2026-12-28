@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Stop hook: when the agent tries to end a turn whose final message makes a
 # deferred-work promise ("I'll file that later", "follow-up after this PR")
 # WITHOUT a same-turn write to a ledger file, block the stop once and remind.

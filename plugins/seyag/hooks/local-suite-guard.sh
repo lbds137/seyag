@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse:Bash hook (seyag plugin): refuse to run the full test suite on
 # the local machine in a repo that adopted cloud-first tests. The presence of
 # .claude/cloud/suite.md above the runner's repo root MEANS the repo adopted

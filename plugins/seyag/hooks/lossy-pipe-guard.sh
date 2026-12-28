@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse hook (matcher: Bash): block commands whose output MUST be read
 # whole from being piped into something that discards part of it. Ported from
 # Tzurot's .claude/hooks/lossy-pipe-guard.sh. Five rules today, each a

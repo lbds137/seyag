@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Stop hook: when the agent ends a turn on a question addressed to the user but
 # never routed that ask through the lane's formal decision surface
 # (AskUserQuestion or PushNotification; on SYG_BQ_NO_RC_LANES lanes,

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse hook (matcher: Bash): ask the owner before a git command that can
 # discard uncommitted work or move a branch (`git reset --hard`, `git restore`
 # of the working tree, `git clean`, `git checkout` of paths). Component

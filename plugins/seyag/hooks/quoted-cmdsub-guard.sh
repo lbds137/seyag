@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse hook (matcher: Bash) — blocks unescaped command substitutions
 # (backticks or $(...)) inside double-quoted message/prose arguments to
 # text-carrying CLI commands, where bash silently executes the inner command

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse hook (matcher: Bash): ask or deny a command that matches a rule in
 # the user's own command-rules file. Component `command-rules`;
 # `SYG_DISABLE=command-rules` turns it off.

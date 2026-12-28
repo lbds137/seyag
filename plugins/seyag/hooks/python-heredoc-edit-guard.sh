@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse hook (matcher: Bash) — blocks an interpreter script that EDITS a
 # file, in favor of the Edit tool or a dispatched worker (the seyag rules,
 # rules/core.md). Two script shapes are checked:

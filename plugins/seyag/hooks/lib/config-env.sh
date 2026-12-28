@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Optional config files for seyag. Sourced (by hooks/run.sh, git-hooks/pre-push
 # and the bash bins under bin/), never executed. Defines:
 #   syg_config_env <plugin_dir>   fill in unset env knobs from the config files

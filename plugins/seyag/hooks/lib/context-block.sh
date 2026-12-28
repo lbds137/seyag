@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Shared helpers for the hard context tier: context-block-gate.sh (PreToolUse)
 # and context-size-reminder.sh (UserPromptSubmit) both source this file, and
 # only after their tier-on check (the tier-off gate path stays source-free).

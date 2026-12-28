@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse hook (matcher: Bash): ask the owner before a hand-typed force push,
 # and block a push whose refspec source can expand to nothing (TASK-454).
 # Component `force-push`; `SYG_DISABLE=force-push` turns it off.

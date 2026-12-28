@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # SessionStart hook (seyag plugin) — fail-closed approved-route check.
 #
 # TRIGGER: every SessionStart source (startup, clear, resume, compact; compaction

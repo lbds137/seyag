@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse hook (matcher: Agent) — requires a dispatched implementation spec
 # to carry a checkable `## Premise ledger` section (see the seyag `delegation`
 # skill, § The spec template).

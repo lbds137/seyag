@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Mid-turn message receipt reminder (UserPromptSubmit).
 #
 # Fires when the user typed one or more messages WHILE the assistant's previous

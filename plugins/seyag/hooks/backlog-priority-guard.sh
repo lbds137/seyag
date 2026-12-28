@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse:Bash hook (seyag plugin): refuse a backlog.md create or promote that
 # would leave a To Do / In Progress task without a priority.
 #

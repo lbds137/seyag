@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse hook (matcher: SubagentHandback): refuse a subagent's hand-back
 # while background tasks it started still run. Component `handback-tasks`;
 # `SYG_DISABLE=handback-tasks` turns it off. At most SYG_HANDBACK_GATE_MAX_DENIES

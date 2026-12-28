@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse hook (matcher: Bash) — blocks a `gh` command that would make a
 # repo or gist PUBLIC until the going-public checklist has passed for that
 # exact target. The going-public skill (0.3.16) ships the checklist; this is

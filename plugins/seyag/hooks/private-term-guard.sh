@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # REPLAY-ARMED-BY: SYG_PRIVATE_TERMS_FILE
 # PreToolUse hook (matcher: Bash) — in a repo marked public, blocks outbound
 # text that holds a private term the owner listed locally: a name, a private

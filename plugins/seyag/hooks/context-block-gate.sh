@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Context block gate (PreToolUse, wired matcher-less: sees every tool call).
 #
 # The soft context-size reminder demonstrably does not self-execute at long

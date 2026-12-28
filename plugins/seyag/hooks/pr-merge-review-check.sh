@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse hook: before `gh pr merge <N>`, fetch the latest claude[bot] review
 # comment for that PR and dump its content into Claude's context. Blocks the
 # merge on first invocation per (PR, review-comment-id, its updated_at);

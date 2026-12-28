@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse hook: block a `pgrep -f` / `pkill -f` whose pattern is not the
 # bracket form.
 #

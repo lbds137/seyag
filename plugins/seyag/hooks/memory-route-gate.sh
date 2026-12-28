@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse hook (matcher: Edit|Write|MultiEdit|NotebookEdit). Write-time memory
 # routing: blocks a Write that creates a new memory file until its frontmatter says
 # why no rule, skill or doc fits, so routing happens when the fact is written instead

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse hook (matcher: Bash): block `git commit` and `git push` whose
 # target repository is not on the session's declared list of repositories.
 #

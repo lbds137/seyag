@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Stop hook: when a turn writes a handoff but the closing assistant message
 # names no next-session pick, block the stop once and remind.
 #

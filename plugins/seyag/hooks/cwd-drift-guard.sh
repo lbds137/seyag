@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse hook (matcher: Bash): block a bare `git` command whose pathspec
 # only makes sense from the repo ROOT while the shell has drifted into a
 # subdirectory. Ported from Tzurot's .claude/hooks/cwd-drift-guard.sh and

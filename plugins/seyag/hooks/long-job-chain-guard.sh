@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse hook (matcher: Bash): refuse a `long-job run NAME … && tail`
 # chain — the tail would run at once, outside the job — wherever bash would
 # run it that way: top level, inside eval, inside $( )/backticks/process

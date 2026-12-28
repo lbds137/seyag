@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse hook (matcher: Bash) — a Claude session link
 # (`https://claude.ai/code/session_<id>`) is a secret in any shared history:
 # it must not enter a commit, tag, note, PR, issue, release or gist, in any

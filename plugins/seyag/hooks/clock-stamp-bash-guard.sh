@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse hook (matcher: Bash). Inert (exit 0) until its commands file holds a
 # line. The Bash twin of clock-stamp-guard.sh: blocks a judged Bash call whose command
 # text carries a clock stamp nobody read from the clock. Two rules:

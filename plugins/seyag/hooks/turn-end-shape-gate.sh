@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Stop hook: when a turn ends with a TOOL CALL as its last content block,
 # block the stop once and ask for the closing text.
 #

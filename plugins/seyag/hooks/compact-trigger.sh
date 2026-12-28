@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreCompact hook (seyag plugin): records what started a compaction.
 #
 # SessionStart (session-start.sh, compact source) has no trigger field, and the

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse hook (matcher: Bash) — blocks a `gh` command that would SUBMIT
 # something (a PR, an issue, a comment, a review, an edit, a commented
 # close/reopen, or a write via `gh api`) to a repo the owner does not own,

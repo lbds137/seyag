@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Seyag hook dispatcher.
 #   run.sh <hook-name>          run one hook (single-hook wiring in hooks.json)
 #   run.sh --event <EventName> [--harness claude|agy] [--only <csv>] [--exclude <csv>]

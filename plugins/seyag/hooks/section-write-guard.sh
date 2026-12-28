@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse hook (matcher: Edit|Write|MultiEdit). Inert (exit 0) until its
 # config file lists at least one path glob and at least one `section:` line.
 # Enforces single-writer ownership for configured markdown H2 sections: direct

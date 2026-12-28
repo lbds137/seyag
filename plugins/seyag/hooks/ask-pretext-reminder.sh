@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PostToolUse hook (matcher: AskUserQuestion, component: ask-pretext-reminder):
 # advisory reminder after an AskUserQuestion when the assistant wrote text in
 # the SAME message before the ask that reaches SYG_ASK_PRETEXT_MIN_CHARS

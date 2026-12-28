@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse:Bash hook (seyag plugin): block recursive and mass deletes that lack the owner's
 # approval.
 #

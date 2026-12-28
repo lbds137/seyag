@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse hook (matcher: AskUserQuestion, component: ask-pretext): block an
 # AskUserQuestion that points to text outside the dialog, or that follows
 # readable earlier-message `!` commands or fenced code blocks in the current

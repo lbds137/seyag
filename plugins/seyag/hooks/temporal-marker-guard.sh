@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse hook (matcher: Bash) — blocks a `git commit` whose ADDED code-
 # comment lines carry a temporal marker: a date, a PR/issue number, a review
 # round or an epic-phase tag. Those rot the moment they are written; the

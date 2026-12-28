@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Stop and SessionEnd hook (seyag plugin): records a metered session's API spend.
 #
 # Opt-in: inert until SYG_CREDIT_LEDGER names a ledger file. Then

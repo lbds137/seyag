@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse hook (matchers: Bash, Edit|Write|MultiEdit|NotebookEdit): block
 # branch switches, stashes, commits, history/working-tree mutations, and
 # non-ignored file edits inside a live plugin checkout (a directory-source

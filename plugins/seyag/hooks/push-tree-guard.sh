@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse hook (matcher: Bash): block once a push (`git push`, `gh pr create`)
 # that runs in a different worktree of the same repo than the session's last
 # `git commit`. Component `push-tree`; `SYG_DISABLE=push-tree` turns it off.

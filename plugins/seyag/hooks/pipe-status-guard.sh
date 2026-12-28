@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse hook (matcher: Bash): block a `$?` read that gets a filter's
 # status while its label names the command upstream of the pipe.
 # Component `pipe-status`, on by default; `SYG_DISABLE=pipe-status` turns it off.

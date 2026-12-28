@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # SessionStart hook (seyag plugin).
 #
 # The core rules (rules/core.md) are NOT injected here: Claude Code shows hook

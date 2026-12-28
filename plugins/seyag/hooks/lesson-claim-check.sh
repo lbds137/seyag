@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Stop hook: when the agent tries to end a turn whose closing message claims a
 # lesson or behaviour change ("lesson learned", "next time I'll …", "I'll
 # remember to …", "won't happen again") without a same-turn write to an

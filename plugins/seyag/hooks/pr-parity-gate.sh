@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # PreToolUse hook (matcher: Bash) — runs the parity-matrix drift check on a PR
 # body file BEFORE `gh pr create` / `gh pr edit` sends it, so a missing
 # parity-row citation fails here instead of in the PR's CI `parity-drift` job

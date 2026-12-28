@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Component resolver for seyag hooks. Sourced (by run.sh and session-start.sh),
 # never executed. Defines:
 #   syg_enabled <hook-or-component> [--ignore-optin]   exit 0 = enabled, 1 = disabled

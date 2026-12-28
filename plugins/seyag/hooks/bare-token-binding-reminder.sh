@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Bare-token approval reminder (UserPromptSubmit).
 #
 # Fires when the user's whole message is a short approval / decline / selection
