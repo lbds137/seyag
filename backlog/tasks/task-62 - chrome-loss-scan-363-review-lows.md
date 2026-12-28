@@ -1,15 +1,17 @@
 ---
 id: TASK-62
 title: 'chrome-loss-scan #363 review lows'
-status: To Do
+status: Deferred
 assignee: []
 created_date: '2026-11-21T06:30:00Z'
+updated_date: '2026-12-28T12:52:00Z'
 labels:
   - chrome-loss-scan
   - review-lows
 dependencies: []
 priority: low
 ordinal: 62000
+trigger: 'touches:plugins/seyag/bin/chrome-loss-scan'
 ---
 
 ## Description
@@ -23,3 +25,9 @@ Review lows from #363. Fold at the next chrome-loss-scan touch:
 - drop the "this machine's configured value" aside in TASK-56;
 - a probe case pinning last-entrypoint-wins.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+W53 review 2026-12-28: lows still unbuilt (checked bin/chrome-loss-scan and its probe). Deferred to the next chrome-loss-scan edit.
+<!-- SECTION:NOTES:END -->

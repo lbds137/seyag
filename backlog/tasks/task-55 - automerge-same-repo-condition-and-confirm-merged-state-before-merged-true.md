@@ -4,12 +4,13 @@ title: 'automerge: same-repo condition, and confirm state MERGED before merged=t
 status: To Do
 assignee: []
 created_date: '2026-11-21T04:55:00Z'
+updated_date: '2026-12-28T12:52:00Z'
 labels:
   - ci
   - automerge
   - review-follow-up
 dependencies: []
-priority: low
+priority: medium
 ordinal: 55000
 ---
 
@@ -22,3 +23,9 @@ Older than #362; surfaced by the same outside review (relayed 2026-11-20). In .g
 
 Checked and ruled out (2026-11-20, code reading of origin/main ff338d6): "post-merge skipped when only the branch delete fails". Every failure path in the delete step warns and exits 0 (the list-PRs failure, a # or % in the name, the DELETE call itself), so the automerge job still succeeds and post-merge, gated on needs.automerge.result == 'success' plus merged == 'true', still runs. Reopen if a delete-step change adds a non-zero exit.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+W53 review 2026-12-28: both gaps still in claude-code-review.yml (automerge if: has no same-repo test; merged=true written right after gh pr merge). Raised to medium: public workflow, small fix, no natural touch trigger.
+<!-- SECTION:NOTES:END -->
