@@ -114,9 +114,11 @@ def _map_tool_call(tc):
         return "Read", {"file_path": args.get("Path", "")}
 
     if name == "ask_question":
-        return "AskUserQuestion", {
-            "questions": _normalize_questions(args.get("questions")),
-        }
+        tool_input = {"questions": _normalize_questions(args.get("questions"))}
+        # ask-quiet-hours reads metadata.source for its urgent escape.
+        if isinstance(args.get("metadata"), dict):
+            tool_input["metadata"] = args["metadata"]
+        return "AskUserQuestion", tool_input
 
     if name == "invoke_subagent":
         tool_input = {
@@ -158,7 +160,8 @@ def _resolve_session_id(data):
 
 def _transcript_events():
     """Events on which the agy transcript is converted (SYG_AGY_TRANSCRIPT_EVENTS:
-    comma-separated names, default Stop; `off` or an empty value disables)."""
+    comma-separated names, default Stop; `off` or an empty value disables).
+    While the set is non-empty, a PreToolUse ask call converts too."""
     raw = os.environ.get("SYG_AGY_TRANSCRIPT_EVENTS")
     if raw is None:
         raw = "Stop"
@@ -170,10 +173,13 @@ def _transcript_events():
 
 def _maybe_convert_transcript(data, payload, event):
     """Point payload["transcript_path"] at a Claude-shape copy of the agy
-    step-record transcript when the event, termination and conversation allow.
-    Skipping is deliberate (raw path kept, nothing printed); a conversion
+    step-record transcript when the event (a listed one, or a PreToolUse
+    AskUserQuestion call while any is listed), termination and conversation
+    allow. Skipping is deliberate (raw path kept, nothing printed); a conversion
     failure keeps the raw path and says so on stderr, never raises."""
-    if event not in _transcript_events():
+    events = _transcript_events()
+    ask_call = event == "PreToolUse" and payload.get("tool_name") == "AskUserQuestion"
+    if not events or (event not in events and not ask_call):
         return
     if event == "Stop":
         # Only a clean end of the driver's turn: a cancel, error, step limit or
@@ -198,7 +204,7 @@ def _maybe_convert_transcript(data, payload, event):
         here = os.path.dirname(os.path.realpath(__file__))
         if here not in sys.path:
             sys.path.insert(0, here)
-        import agy_transcript  # lazy: PreToolUse pays nothing
+        import agy_transcript  # lazy: a call that does not convert pays nothing
 
         out, state = agy_transcript.converted_path(
             payload["session_id"], os.stat(src).st_ino

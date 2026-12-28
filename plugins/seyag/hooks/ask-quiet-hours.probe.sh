@@ -322,6 +322,14 @@ expect_rc 2 "a record older than a shortened bypass window denies"
 run_hook "$TMP/owner.jsonl" "" SYG_ASK_QUIET_NOW="23:30" SYG_ASK_QUIET_OWNER_ACTIVE_MIN=bogus
 expect_rc 0 "a malformed bypass-minutes value falls back to the default 30"
 
+# agy records (TASK-426): raw step records mean presence is unknown; converted ones judge as usual.
+printf '%s\n' '{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"<USER_REQUEST>go</USER_REQUEST>","created_at":"2000-01-01T00:00:00Z"}' >"$TMP/agy-raw.jsonl"
+printf '%s\n' '{"agyStep":0,"type":"user","message":{"role":"user","content":[{"type":"text","text":"go"}]},"timestamp":"2000-01-01T00:00:00Z"}' >"$TMP/agy-conv.jsonl"
+run_hook "$TMP/agy-raw.jsonl" "" SYG_ASK_QUIET_NOW="23:30"
+expect_rc 0 "raw agy step records leave presence unknown: the ask passes"
+run_hook "$TMP/agy-conv.jsonl" "" SYG_ASK_QUIET_NOW="23:30"
+expect_rc 2 "converted agy records older than the bypass window deny" "QUIET HOURS"
+
 # --- 6. fail-open ---------------------------------------------------------------
 run_hook "" "" SYG_ASK_QUIET_NOW="23:30"
 expect_rc 0 "no transcript_path: ask passes (fail-open)"

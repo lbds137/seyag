@@ -178,7 +178,7 @@ def render(root):
         "The columns say what the wiring and the adapter carry for each event;"
         " tool matchers are not evaluated. They do not say whether a hook finds"
         " what it reads: for example, hooks that read the transcript outside"
-        " Stop see agy's raw format (TASK-426)."
+        " Stop and ask calls see agy's raw format (TASK-426 records each reader)."
     )
     if source is not None:
         notes += (

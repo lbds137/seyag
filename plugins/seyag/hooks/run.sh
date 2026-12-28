@@ -796,12 +796,14 @@ fi
 syg_cfg_load
 # agy transcript conversion (separate adapter step so it sees config-set
 # SYG_AGY_TRANSCRIPT_EVENTS). The bash pre-check mirrors the adapter's
-# _transcript_events() (unset = Stop, spaces stripped, off/empty disables) to
-# skip the python spawn; python stays authoritative. Any failure keeps PAYLOAD.
+# _transcript_events() (unset = Stop, spaces stripped, off/empty disables; a
+# PreToolUse payload naming AskUserQuestion passes unless disabled) to skip the
+# python spawn; python stays authoritative. Any failure keeps PAYLOAD.
 if [ "$HARNESS" = agy ] && [ -n "$EVENT" ]; then
   AGY_TEV=${SYG_AGY_TRANSCRIPT_EVENTS-Stop}
   AGY_TEV=${AGY_TEV//[[:space:]]/}
-  if [ -n "$AGY_TEV" ] && [ "${AGY_TEV,,}" != off ] && [[ ",$AGY_TEV," == *",$EVENT,"* ]]; then
+  if [ -n "$AGY_TEV" ] && [ "${AGY_TEV,,}" != off ] \
+    && { [[ ",$AGY_TEV," == *",$EVENT,"* ]] || [[ $EVENT == PreToolUse && $PAYLOAD == *AskUserQuestion* ]]; }; then
     AGY_CONV=""
     if AGY_CONV=$(jq -cn --arg raw "$AGY_RAW" --arg payload "$PAYLOAD" \
       '{raw: ($raw | fromjson), payload: ($payload | fromjson)}' 2>/dev/null \
