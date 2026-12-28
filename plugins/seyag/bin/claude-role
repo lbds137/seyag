@@ -411,7 +411,9 @@ preamble() {
 }
 
 # head_text <file>: everything the session start prints before the due lines and the role file.
-# --size, --set's cap maths and the hook's size check and output all build on it, so they cannot drift.
+# --set's cap maths builds on it. The hook measures and prints context_line and one captured preamble
+# (so the preamble's warnings show once), and --size renders from context_line and preamble_template
+# through role_head.py. Keep all three in step.
 head_text() {
     context_line
     preamble "$1"
@@ -1361,8 +1363,10 @@ fi
 file="$ROLES/$(folder_of "${cwd:-$PWD}").md"
 [ -f "$file" ] || exit 0
 due=$(due_lines "$file"; printf x); due=${due%x}
+# Rendered once, measured and printed from the same text: an unreadable template warns once.
+pre=$(preamble "$file"; printf x); pre=${pre%x}
 rendered=$(
-    { head_text "$file"; printf '%s' "$due"; cat "$file"; } \
+    { context_line; printf '%s' "$pre"; printf '%s' "$due"; cat "$file"; } \
     | python3 -I -B -c 'import sys; print(len(sys.stdin.buffer.read().decode("utf-8", "replace").encode("utf-16-le")) // 2)'
 )
 if [[ ! $rendered =~ ^[0-9]+$ ]]; then
@@ -1372,6 +1376,6 @@ elif [ "$rendered" -gt "$SESSION_START_CAP" ]; then
     echo "[Role] Your role file $file renders to $rendered/$SESSION_START_CAP characters at session start, and Claude Code replaces hook output past $SESSION_START_CAP characters with a 2 KB preview. Read it with the Read tool now, then trim it (Charter short, Handoff rewritten, not appended)."
     exit 0
 fi
-preamble "$file"
+printf '%s' "$pre"
 printf '%s' "$due"
 cat "$file"

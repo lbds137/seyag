@@ -457,6 +457,8 @@ err=$(SYG_ROLE_PREAMBLE_FILE="$home/absent.tpl" bash -c "echo '{\"source\":\"sta
 grep -qF "claude-role: SYG_ROLE_PREAMBLE_FILE $home/absent.tpl is unreadable; using the built-in text" <<< "$err" \
   && grep -q '^\[Role\] You are the "Amp & \\1 role" session' "$home/cfg3.out" \
   && ok "an unreadable template warns on stderr and falls back to the built-in text" || bad "unreadable template: err=$err out=$(head -c 120 "$home/cfg3.out")"
+n_warn=$(grep -cF 'is unreadable; using the built-in text' <<< "$err")
+[ "$n_warn" = 1 ] && ok "hook mode warns once about an unreadable template" || bad "unreadable template warned $n_warn times"
 rm "$roles/cfg.md"
 # A template holding a raw Latin-1 byte (not UTF-8): --size and --set must not crash, and --size
 # counts exactly as the hook does (it decodes with errors="replace": one unit per bad byte).

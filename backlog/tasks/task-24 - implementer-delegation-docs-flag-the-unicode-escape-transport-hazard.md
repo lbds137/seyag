@@ -10,7 +10,7 @@ labels:
 dependencies: []
 priority: low
 ordinal: 24000
-trigger: 'touches:plugins/seyag/skills/delegation'
+trigger: 'touches:seyag:plugins/seyag/skills/delegation'
 ---
 
 ## Description

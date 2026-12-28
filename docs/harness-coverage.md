@@ -11,6 +11,7 @@ The columns say what the wiring and the adapter carry for each event; tool match
 | `session-start` | session | SessionStart | yes | no | yes |
 | `route-check` | route | SessionStart | yes | no | yes |
 | `launch-record` | launch-record | SessionStart | yes | no | yes |
+| `role-start` | role-start | SessionStart | yes | no | yes |
 | `bare-token-binding-reminder` | turn-shape | UserPromptSubmit | yes | no | yes |
 | `queued-message-receipt` | turn-shape | UserPromptSubmit | yes | no | yes |
 | `context-size-reminder` | context | UserPromptSubmit | yes | no | yes |

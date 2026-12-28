@@ -11,7 +11,7 @@ labels:
 dependencies: []
 priority: low
 ordinal: 62000
-trigger: 'touches:plugins/seyag/bin/chrome-loss-scan'
+trigger: 'touches:seyag:plugins/seyag/bin/chrome-loss-scan'
 ---
 
 ## Description

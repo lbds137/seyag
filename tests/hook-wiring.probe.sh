@@ -123,7 +123,24 @@ check_root() {
       || report "hooks.json event keys [$(tr '\n' ' ' <<<"$hj_keys")] differ from events.json [$(tr '\n' ' ' <<<"$ev_keys")]"
     hj_bad_onfail=$(jq -r '.hooks[][]?.hooks[]? | select(has("onFailure") and .onFailure != "block") | "\(.command // ""):\(.onFailure)"' "$hj")
     [ -z "$hj_bad_onfail" ] || report "hooks.json has non-block onFailure value(s): $(tr '\n' ' ' <<<"$hj_bad_onfail")"
-    for ev_name in SessionStart UserPromptSubmit PreToolUse Stop; do
+    # SessionStart is two commands: the dispatcher without role-start, and role-start on its
+    # own, so the 10000-character cap on one hook's output applies to the role text alone.
+    max_to=$(jq -r '([.hooks.SessionStart[]?.hooks[]?.timeout? | select(type == "number")] | max) // 45' "$manifest")
+    if ! jq -e --argjson max_to "$max_to" '
+      (.hooks.SessionStart // null) as $g
+      | ($g | type == "array" and length == 1)
+      and (($g[0].matcher // "") == "")
+      and (($g[0].hooks | type == "array" and length == 2))
+      and ($g[0].hooks[0].type == "command")
+      and ($g[0].hooks[0].command == "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" --event SessionStart --exclude role-start")
+      and ($g[0].hooks[0].timeout | type == "number")
+      and ($g[0].hooks[0].timeout >= ($max_to + 10))
+      and ($g[0].hooks[0] | has("onFailure") | not)
+      and ($g[0].hooks[1] == {type: "command", command: "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" role-start", timeout: 60})
+    ' "$hj" >/dev/null 2>&1; then
+      report "hooks.json consolidated event SessionStart drifts from expected --event wiring"
+    fi
+    for ev_name in UserPromptSubmit PreToolUse Stop; do
       want_fc=0
       [ "$ev_name" = PreToolUse ] && want_fc=1
       max_to=$(jq -r --arg ev "$ev_name" '([.hooks[$ev][]?.hooks[]?.timeout? | select(type == "number")] | max) // 45' "$manifest")
@@ -517,7 +534,7 @@ expect tsv-unwired "components.tsv names publish-gate but events.json does not w
 mutant headless-drift; sed 's/ context-size-reminder"$/"/' "$REPO/plugins/seyag/hooks/lib/components.sh" > "$TMP/headless-drift/plugins/seyag/hooks/lib/components.sh"
 expect headless-drift "SYG_HEADLESS_OFF_HOOKS differs from the components.tsv hooks of: turn-shape context"
 
-mutant optin-fb-drift; sed 's/^SYG_OPTIN_FALLBACK="security repo-declaration"$/SYG_OPTIN_FALLBACK=""/' "$REPO/plugins/seyag/hooks/lib/components.sh" > "$TMP/optin-fb-drift/plugins/seyag/hooks/lib/components.sh"
+mutant optin-fb-drift; sed 's/^SYG_OPTIN_FALLBACK="security repo-declaration role-start"$/SYG_OPTIN_FALLBACK=""/' "$REPO/plugins/seyag/hooks/lib/components.sh" > "$TMP/optin-fb-drift/plugins/seyag/hooks/lib/components.sh"
 expect optin-fb-drift "SYG_OPTIN_FALLBACK () differs from the components.tsv @optin components"
 
 mutant optin-stub-on; sed 's/^  syg_enabled() { .*/  syg_enabled() { return 0; }/' "$REPO/plugins/seyag/hooks/session-start.sh" > "$TMP/optin-stub-on/plugins/seyag/hooks/session-start.sh"
@@ -550,6 +567,16 @@ mutant hooks-consolidated-drift
 jq '.hooks.Stop[0].hooks[0].timeout = 40' \
   "$REPO/plugins/seyag/hooks/hooks.json" > "$TMP/hooks-consolidated-drift/plugins/seyag/hooks/hooks.json"
 expect hooks-consolidated-drift "hooks.json consolidated event Stop drifts from expected --event wiring"
+
+mutant hooks-role-start-dropped
+jq 'del(.hooks.SessionStart[0].hooks[1])' \
+  "$REPO/plugins/seyag/hooks/hooks.json" > "$TMP/hooks-role-start-dropped/plugins/seyag/hooks/hooks.json"
+expect hooks-role-start-dropped "hooks.json consolidated event SessionStart drifts from expected --event wiring"
+
+mutant hooks-role-exclude-dropped
+jq '.hooks.SessionStart[0].hooks[0].command |= sub(" --exclude role-start$"; "")' \
+  "$REPO/plugins/seyag/hooks/hooks.json" > "$TMP/hooks-role-exclude-dropped/plugins/seyag/hooks/hooks.json"
+expect hooks-role-exclude-dropped "hooks.json consolidated event SessionStart drifts from expected --event wiring"
 
 mutant hooks-single-drift
 jq '.hooks.PostToolUse[0].hooks[0].timeout = 123' \

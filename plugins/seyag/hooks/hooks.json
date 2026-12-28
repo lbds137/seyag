@@ -6,8 +6,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" --event SessionStart",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" --event SessionStart --exclude role-start",
             "timeout": 615
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" role-start",
+            "timeout": 60
           }
         ]
       }
