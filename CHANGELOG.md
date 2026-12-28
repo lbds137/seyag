@@ -2,6 +2,29 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.14.0 - 2026-12-28
+
+### Breaking Changes
+- **hooks:** the new `push-bypass-guard` (on by default, `SYG_DISABLE=push-bypass` turns it off) refuses the push shapes that skip the pre-push direct-push check, such as `--no-verify` or a moved `core.hooksPath`, in private repos too (#997)
+
+### Features
+- **statusline:** opt-in `SYG_STATUSLINE_HOST_COLOR` (six hex digits) colours the host label of an unknown lane; unset, the label stays gray (#1003)
+- **role-start:** opt-in SessionStart hook that runs `claude-role`. Before enabling it, drop a hand-wired `claude-role` hook; keep a hand-wired wrapper that adds its own defaults or checks and leave this off. An unreadable preamble file now warns once (#998)
+- **relay-ruling:** `--check` says by exit status whether a quote is the owner's (0 yes, 3 no) and prints nothing for either (#1002)
+- **docs:** per-hook agy coverage, generated from the wiring (#993)
+
+### Bug Fixes
+- **hooks:** a fenced command that an ask carries now needs a closing repeat, as `!` commands and URLs do (#992)
+- **agy:** ask calls read a converted, timestamped transcript, so `ask-quiet-hours` sees that the owner has just typed (#994)
+- **hooks:** `backlog-priority-guard` judges more shell-wrapper shapes (`$SHELL -c`, `source`, `flock -c`) (#995)
+- **hooks:** `discard-guard` lets a skip-worktree or assume-unchanged file through when it equals git's copy, and denies when it differs, cannot be compared, or git does not hold its blob (#999)
+- **parity-matrix-lint:** a branch tip that merged main is no longer read as a PR merge ref (#1000)
+- **hooks:** `section-write-guard` now keeps protecting text that follows an H1 or an indented H2 inside a protected section (#1001)
+- **mutation-canary:** exits 3 and keeps the journal when a target changed before the apply, instead of overwriting the change (#1001)
+
+### Tests
+- **probes:** early-exit hooks are fed with here-strings, not pipes (#996)
+
 ## 0.13.0 - 2026-12-27
 
 ### Features

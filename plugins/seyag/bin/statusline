@@ -572,9 +572,18 @@ sep="${gray} · ${reset}"
 # as they were. Checked in the C locale (bracket ranges are locale-dependent).
 label_c=""
 is_hex6() { local LC_ALL=C; [[ $1 =~ ^[0-9A-Fa-f]{6}$ ]]; }
+# hex_fg VAR HEX6 — sets VAR to the truecolor foreground escape (literal text,
+# rendered by the final echo -e). It sets VAR, so no command substitution forks.
+hex_fg() { printf -v "$1" '%s' "\033[38;2;$((16#${2:0:2}));$((16#${2:2:2}));$((16#${2:4:2}))m"; }
 if is_hex6 "${SYG_STATUSLINE_LABEL_COLOR:-}"; then
-    _lc=${SYG_STATUSLINE_LABEL_COLOR}
-    label_c="\033[38;2;$((16#${_lc:0:2}));$((16#${_lc:2:2}));$((16#${_lc:4:2}))m"
+    hex_fg label_c "$SYG_STATUSLINE_LABEL_COLOR"
+fi
+
+# Optional host label colour (opt-in, SYG_STATUSLINE_HOST_COLOR): same shape as
+# the label colour, for an unknown lane's host label only; else gray.
+host_c=$gray
+if is_hex6 "${SYG_STATUSLINE_HOST_COLOR:-}"; then
+    hex_fg host_c "$SYG_STATUSLINE_HOST_COLOR"
 fi
 
 # Host label override (opt-in, SYG_STATUSLINE_HOST_LABEL): a non-empty value
@@ -901,7 +910,7 @@ if [ "$vendor_lane" = unknown ]; then
     # echo -e below would render escape-looking label text as a real escape; every bare
     # backslash doubles, as gradient does for the shown model name (same reason).
     lane_label=${lane_label//\\/\\\\}
-    [ -n "$lane_label" ] && output="$output${sep}${gray}${lane_label}${reset}"
+    [ -n "$lane_label" ] && output="$output${sep}${host_c}${lane_label}${reset}"
 elif [ "$vendor_lane" = anthropic ] && [ -z "$rl_5h" ] && [ -z "$rl_7d" ]; then
     # Plan lane without rate limits in the input: the label alone. It stays alone
     # even when a fresh usage cache holds a week figure, because no plan reading

@@ -28,7 +28,7 @@ fail=0
 ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
 # The one env scrub: render, lane, nr, grender and drender all expand it (env -u ...).
-scrub_env=(-u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u SYG_CREDIT_LEDGER -u SYG_CREDIT_GRANTS -u SYG_CREDIT_WHEN -u SYG_CREDIT_FORCE -u COLUMNS -u SYG_STATUSLINE_WRAP_COLUMNS -u SYG_STATUSLINE_DEBUG -u SYG_STATUSLINE_FIT_MARGIN -u ANTHROPIC_ADMIN_API_KEY -u SYG_CREDIT_ADMIN_KEY_CMD -u SYG_CREDIT_ADMIN_URL -u SYG_CREDIT_SETTLE_DAYS -u SYG_EXTRA_USAGE_BUDGET_USD -u SYG_EXTRA_USAGE_TOML -u SYG_STATUSLINE_EXTRA_USAGE -u SYG_STATUSLINE_SWEEP -u SYG_STATUSLINE_CREDIT_STALE_MIN -u SYG_STATUSLINE_LABEL_COLOR -u SYG_STATUSLINE_CRITICAL_MARK -u SYG_STATUSLINE_VERSION_MIN_COLUMNS -u SYG_STATUSLINE_WEEK_CACHE_MAX_AGE -u SYG_STATUSLINE_WEEK_SOURCE -u SYG_STATUSLINE_REUSE_MAX_AGE -u SYG_STATUSLINE_MODEL_NAMES -u SYG_STATUSLINE_HOST_LABEL)
+scrub_env=(-u ANTHROPIC_BASE_URL -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u SYG_CREDIT_LEDGER -u SYG_CREDIT_GRANTS -u SYG_CREDIT_WHEN -u SYG_CREDIT_FORCE -u COLUMNS -u SYG_STATUSLINE_WRAP_COLUMNS -u SYG_STATUSLINE_DEBUG -u SYG_STATUSLINE_FIT_MARGIN -u ANTHROPIC_ADMIN_API_KEY -u SYG_CREDIT_ADMIN_KEY_CMD -u SYG_CREDIT_ADMIN_URL -u SYG_CREDIT_SETTLE_DAYS -u SYG_EXTRA_USAGE_BUDGET_USD -u SYG_EXTRA_USAGE_TOML -u SYG_STATUSLINE_EXTRA_USAGE -u SYG_STATUSLINE_SWEEP -u SYG_STATUSLINE_CREDIT_STALE_MIN -u SYG_STATUSLINE_LABEL_COLOR -u SYG_STATUSLINE_CRITICAL_MARK -u SYG_STATUSLINE_VERSION_MIN_COLUMNS -u SYG_STATUSLINE_WEEK_CACHE_MAX_AGE -u SYG_STATUSLINE_WEEK_SOURCE -u SYG_STATUSLINE_REUSE_MAX_AGE -u SYG_STATUSLINE_MODEL_NAMES -u SYG_STATUSLINE_HOST_LABEL -u SYG_STATUSLINE_HOST_COLOR)
 # Requires a C.UTF-8 locale on the host (present on glibc/Ubuntu) so ${#1} counts codepoints.
 char_len() { local -x LC_ALL=C.UTF-8; printf '%s' "${#1}"; }
 if [ "$(char_len 'é')" != 1 ]; then
@@ -2633,6 +2633,64 @@ out_esc=$(grep -o $'\x1b\[31m' <<< "$out_raw" | wc -l)
 out=$(strip <<< "$(nr "$p" SYG_STATUSLINE_HOST_LABEL='X\cY' ANTHROPIC_BASE_URL=http://relay.example.net:8999)")
 grep -qF 'X\cY' <<< "$out" && grep -qF 'SYG:' <<< "$out" \
     && ok "host label: a label holding \c does not truncate the line" || bad "host label \\c: $out"
+
+# 80. Host label colour (opt-in, SYG_STATUSLINE_HOST_COLOR): only an unknown
+# lane's host label takes it.
+relay=http://relay.example.net:8999
+hc="${esc}[38;2;18;58;188m"
+hraw=$(lane SYG_STATUSLINE_HOST_COLOR=123abc ANTHROPIC_BASE_URL=$relay)
+grep -qF "${hc}relay.example.net${esc}[0m" <<< "$hraw" \
+    && ok "host colour: set colours an unknown lane's host" || bad "host colour set: $hraw"
+hraw=$(lane SYG_STATUSLINE_HOST_COLOR=123abc SYG_STATUSLINE_HOST_LABEL='Lab Gateway' ANTHROPIC_BASE_URL=$relay)
+grep -qF "${hc}Lab Gateway${esc}[0m" <<< "$hraw" \
+    && ok "host colour: set colours an override label" || bad "host colour override: $hraw"
+hraw=$(lane SYG_STATUSLINE_HOST_COLOR=123abc ANTHROPIC_BASE_URL=http://127.0.0.1:8080)
+grep -qF "${hc}localhost${esc}[0m" <<< "$hraw" \
+    && ok "host colour: set colours the localhost form" || bad "host colour localhost: $hraw"
+hraw=$(lane ANTHROPIC_BASE_URL=$relay); hc_unset=$hraw
+grep -qF "${esc}[90mrelay.example.net${esc}[0m" <<< "$hraw" \
+    && ok "host colour: unset leaves the host gray" || bad "host colour unset: $hraw"
+bad_hc=0
+for v in 1 zzz 12345 1234567 '#123abc' ''; do
+    hraw=$(lane SYG_STATUSLINE_HOST_COLOR="$v" ANTHROPIC_BASE_URL=$relay)
+    [ "$hraw" = "$hc_unset" ] || { bad_hc=1; echo "  value [$v] changed the bytes"; }
+done
+[ "$bad_hc" = 0 ] && ok "host colour: invalid and empty values are off (bytes identical to unset)" || bad "host colour invalid values"
+jq 'del(.env.ANTHROPIC_BASE_URL)' "$h/.claude/settings.json" > "$h/.claude/settings.json.new" && mv "$h/.claude/settings.json.new" "$h/.claude/settings.json"
+# A known lane's bytes can move between two renders (a reset arrow following the
+# clock, a detached quota refresh landing), so a differing pair renders once more.
+for _try in 1 2; do
+    ref_raw=$(lane ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic)
+    hraw=$(lane SYG_STATUSLINE_HOST_COLOR=123abc ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic)
+    [ "$hraw" = "$ref_raw" ] && break
+done
+grep -q 'z\.ai 5h:' <<< "$(strip <<< "$hraw")" && [ "$hraw" = "$ref_raw" ] \
+    && ok "host colour: the z.ai lane is unchanged" || bad "host colour z.ai lane: $hraw"
+for _try in 1 2; do
+    ref_raw=$(lane)
+    hraw=$(lane SYG_STATUSLINE_HOST_COLOR=123abc)
+    [ "$hraw" = "$ref_raw" ] && break
+done
+grep -qF 'claude.ai' <<< "$hraw" && grep -qF '5h:' <<< "$(strip <<< "$hraw")" && [ "$hraw" = "$ref_raw" ] \
+    && ok "host colour: the plan lane is unchanged" || bad "host colour plan lane: $hraw"
+# Wrap: a narrow width that wraps, then the width the plain line just fits (less
+# the 5-column fit margin), where counted escape bytes would force a second row.
+hc_w=$(char_len "$(lane ANTHROPIC_BASE_URL=$relay | strip)")
+for wc_case in "30|wraps" "$((hc_w + 5))|just fits"; do
+    cols=${wc_case%%|*}
+    ref_raw=$(PROBE_COLUMNS=$cols PROBE_WRAP=500 lane ANTHROPIC_BASE_URL=$relay | strip)
+    hraw=$(PROBE_COLUMNS=$cols PROBE_WRAP=500 lane SYG_STATUSLINE_HOST_COLOR=123abc ANTHROPIC_BASE_URL=$relay)
+    rows=$(grep -c '' <<< "$ref_raw")
+    case ${wc_case#*|} in
+        wraps) [ "$rows" -ge 2 ] ;;
+        *) [ "$rows" = 1 ] ;;
+    esac && grep -qF "$hc" <<< "$hraw" && [ "$(strip <<< "$hraw")" = "$ref_raw" ] \
+        && ok "host colour: the colour does not count toward width (line ${wc_case#*|})" \
+        || bad "host colour wrap, line ${wc_case#*|}: $hraw"
+done
+hraw=$(lane SYG_STATUSLINE_LABEL_COLOR=d0d0d0 ANTHROPIC_BASE_URL=$relay)
+grep -qF "${esc}[90mrelay.example.net${esc}[0m" <<< "$hraw" \
+    && ok "host colour: the label colour alone leaves the host gray" || bad "host colour vs label colour: $hraw"
 
 unset TZ LC_ALL
 
