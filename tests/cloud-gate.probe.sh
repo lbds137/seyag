@@ -314,7 +314,8 @@ check "R9: exit 0, the ref note on a main checkout" '[ $rc -eq 0 ] && has "cloud
 check "R9: judged test-only (the accepted edge)" 'has "cloud-gate: go week=80% stop 98%, test-only"'
 
 # --- R10: regression, off the VM the hook does nothing at all
-so=$(printf '{"session_id":"s1","hook_event_name":"SessionStart"}' | env -u CLAUDE_CODE_REMOTE bash "$GATE" --session-start 2>&1); rc=$?
+# Here-string: the hook exits without reading stdin, so a pipe writer can die of SIGPIPE (141 under pipefail).
+so=$(env -u CLAUDE_CODE_REMOTE bash "$GATE" --session-start 2>&1 <<<'{"session_id":"s1","hook_event_name":"SessionStart"}'); rc=$?
 check "R10: CLAUDE_CODE_REMOTE unset: exit 0, no output" '[ $rc -eq 0 ] && [ -z "$so" ]'
 
 # --- R11: regression, a continuing session is not judged
