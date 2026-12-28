@@ -1,10 +1,10 @@
 ---
 id: TASK-434
 title: 'discard-guard: blind-tagged files deny even when unchanged (ask instead?)'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-14T08:08:00Z'
-updated_date: '2026-12-28T08:52:00Z'
+updated_date: '2026-12-28T14:49:00Z'
 labels:
   - discard-guard
   - security
@@ -25,7 +25,7 @@ Options: (a) map blind-tag cases to ask, so the owner can approve; (b) compare t
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [x] #1 Owner's ruling on deny vs ask (or content compare) recorded here
-- [ ] #2 discard-guard probe rows pin the ruled behaviour for an unchanged assume-unchanged file and for a changed skip-worktree file, red-first
+- [x] #2 discard-guard probe rows pin the ruled behaviour for an unchanged assume-unchanged file and for a changed skip-worktree file, red-first
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -34,4 +34,6 @@ Options: (a) map blind-tag cases to ask, so the owner can approve; (b) compare t
 Owner ruling 2026-12-25 (option b, compare first): a blind-tagged file identical to git's copy passes; a different file, a failed comparison or anything unclear still denies.
 
 Build notes (engineering, not part of the ruling): "git's copy" is the version showing nothing would be lost, taken from the code per path (heal, checkout, restore from another commit), with staged changes counted. Red probe rows first: unchanged assume-unchanged file, changed skip-worktree file, failing comparison, `core.ignoreStat=true` with one changed file. It is a deletion guard: an Opus reviewer in a fresh context reads the diff before the push.
+
+Built 12-28 (discard.py _blind_differs_on_disk, rows R44-R53): raw bytes against the index, plus type and exec bit. Also denies now where it passed before: a non-UTF-8 name, and a tagged file whose parent became a regular file.
 <!-- SECTION:NOTES:END -->
