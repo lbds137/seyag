@@ -45,6 +45,7 @@ only suppress one re-fire, never crash or block.
 """
 
 import contextlib
+import datetime
 import fcntl
 import hashlib
 import json
@@ -129,6 +130,15 @@ def parse_ask_answers(content):
     if cur_k is not None:
         entries.append((cur_k, "\n".join(cur_lines).strip()))
     return completed_at, entries
+
+
+def _iso(text):
+    """True when `text` parses as an ISO timestamp (a trailing Z allowed)."""
+    try:
+        datetime.datetime.fromisoformat(text[:-1] + "+00:00" if text.endswith("Z") else text)
+    except ValueError:
+        return False
+    return True
 
 
 def _map_tool_call(tc):
@@ -237,7 +247,7 @@ def convert_records(steps, state, mapper=None):
             _tag(rec, step)
             # An ask's answer is dated when it was given, not when the step was created.
             answered = parse_ask_answers(content)
-            if answered:
+            if answered and _iso(answered[0]):
                 rec["timestamp"] = answered[0]
             records.append(rec)
         elif typ == "ERROR_MESSAGE":

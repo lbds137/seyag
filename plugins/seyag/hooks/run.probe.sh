@@ -1346,6 +1346,12 @@ agy_ask_row deny "ASK AFTER HIDDEN CODE" "ask-pretext-guard: a fenced block in a
   ag_res 2 | ag_at "$AG_NOW" | jq -c '.status="ERROR" | .error="tool call denied by pre-tool hook"'; } >"$AG/q-denied.jsonl"
 agy_ask ask-quiet-hours "$AG/q-denied.jsonl" conv-q6
 agy_ask_row deny "QUIET HOURS" "quiet hours: a denied ask just now is not owner activity, the retry is denied"
+# An ask step created 3 hours ago and answered just now opens the bypass.
+{ ag_user 0 "do it" | ag_at "$AG_OLD"
+  ag_plan 1 "" '[{"name":"ask_question","args":{"questions":[{"question":"Proceed?","options":["yes"]}]}}]' | ag_at "$AG_OLD"
+  ag_res 2 | ag_at "$AG_OLD" | jq -c --arg c "Created At: $AG_OLD"$'\n'"Completed At: $AG_NOW"$'\nA1: yes' '.content=$c'; } >"$AG/q-answered.jsonl"
+agy_ask ask-quiet-hours "$AG/q-answered.jsonl" conv-q7
+agy_ask_row allow "" "quiet hours: an ask answered just now (old step) allows the next ask"
 
 # --- 8e. the scratch folder: fallback, refusal, and the way out ----------------
 # run.sh keeps a call's files in a private folder under the temp dir. A temp dir

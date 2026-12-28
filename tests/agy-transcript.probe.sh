@@ -457,6 +457,11 @@ recs19c, _ = at.convert_records(
     [planner(1, calls=call19), dict(generic(2, content=ask19), created_at="2026-01-01T00:01:00Z")], None)
 row("19. an ask answer is dated by Completed At, not created_at",
     recs19c[-1].get("timestamp") == "2026-01-01T03:00:00Z", recs19c)
+bad19c = ask19.replace("2026-01-01T03:00:00Z", "not a time")
+recs19d, _ = at.convert_records(
+    [planner(1, calls=call19), dict(generic(2, content=bad19c), created_at="2026-01-01T00:01:00Z")], None)
+row("19. an unparsable Completed At keeps created_at",
+    recs19d[-1].get("timestamp") == "2026-01-01T00:01:00Z", recs19d)
 
 sys.exit(failed)
 PYEOF
