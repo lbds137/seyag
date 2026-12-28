@@ -32,8 +32,9 @@ in force) and bin/seyag-git-hooks status.
 
 `direct_push_applies(d)`: the pre-push's OTHER check, the direct-push one,
 runs for pushes from `d`: `active`, SYG_DIRECT_PUSH is not `0`, and a remote
-URL or pushurl holds `github.com`. It covers private repos too;
-push-bypass-guard judges by it (`direct_push_judge`, `direct_push_global`).
+URL or pushurl is a github.com repo as lib/prepush_direct.py's `github_repo`
+parses it. It covers private repos too; push-bypass-guard judges by it
+(`direct_push_judge`, `direct_push_global`).
 
 A git that answers with an error reads as "not set", so a doubt never reads as
 enforcing. A git that does not answer (a timeout, a start failure, a kill by a
@@ -159,14 +160,10 @@ def bad_aliases(d):
     return [line for line in out.splitlines() if bad_alias_value(line.partition(" ")[2])]
 
 
-def hooks_state(d):
-    state = {"repo": False, "value": "", "scope": "", "resolved": "", "active": False,
-             "public": False, "bad_aliases": [], "enforcing": False}
-    if not _repo_probe(d)[0]:
-        return state
-    state["repo"] = True
-    state["public"] = public_flag(d)
-    state["bad_aliases"] = bad_aliases(d)
+def _hooks_path(d):
+    """The `value`, `scope`, `resolved` and `active` entries of `hooks_state`
+    for `d`, a directory in a git repo."""
+    state = {"value": "", "scope": "", "resolved": "", "active": False}
     out = _git(d, "config", "--show-scope", "--type=path", "--get", "core.hooksPath")
     if not out:
         return state
@@ -183,6 +180,18 @@ def hooks_state(d):
         resolved = os.path.join(base, value)
     state["resolved"] = os.path.normpath(resolved)
     state["active"] = seyag_prepush(resolved)
+    return state
+
+
+def hooks_state(d):
+    state = {"repo": False, "value": "", "scope": "", "resolved": "", "active": False,
+             "public": False, "bad_aliases": [], "enforcing": False}
+    if not _repo_probe(d)[0]:
+        return state
+    state["repo"] = True
+    state["public"] = public_flag(d)
+    state["bad_aliases"] = bad_aliases(d)
+    state.update(_hooks_path(d))
     state["enforcing"] = state["active"] and state["public"] and not state["bad_aliases"]
     return state
 
@@ -300,10 +309,14 @@ def direct_push_on():
 
 
 def _github_remote(d):
-    """Some configured remote URL or pushurl of `d` contains `github.com`
-    (any case), the text git-hooks/pre-push tests in the URL it is given."""
+    """Some configured remote URL or pushurl of `d` parses as a github.com
+    repo by `prepush_direct.github_repo`, the parser the pre-push's direct-push
+    check itself uses: a URL it does not parse (an SSH host alias, `github.com`
+    in another host's path) is one that check does not judge. Imported here, so
+    the callers that never ask pay nothing for it."""
+    from prepush_direct import github_repo
     out = _git(d, "config", "-z", "--get-regexp", r"^remote\..*\.(push)?url$") or ""
-    return any("github.com" in entry.partition("\n")[2].lower() for entry in out.split("\0"))
+    return any(github_repo(entry.partition("\n")[2]) is not None for entry in out.split("\0"))
 
 
 _direct = {}
@@ -312,11 +325,12 @@ _direct = {}
 def direct_push_applies(d):
     """True when the pre-push's direct-push check runs for pushes from `d`:
     `direct_push_on()`, `d` is in a git repo with a github.com remote
-    (`_github_remote`), and `hooks_state(d)["active"]`. Public or private,
-    bad aliases or none: that check reads neither. Cached per directory."""
+    (`_github_remote`), and the hook is `active` there (`_hooks_path`). Public
+    or private, bad aliases or none: that check reads neither, and neither is
+    asked. Cached per directory."""
     if d not in _direct:
         _direct[d] = bool(direct_push_on() and _repo_probe(d)[0] and _github_remote(d)
-                          and hooks_state(d)["active"])
+                          and _hooks_path(d)["active"])
     return _direct[d]
 
 
