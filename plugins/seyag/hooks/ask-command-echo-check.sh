@@ -1,7 +1,8 @@
 #!/bin/bash
 # Stop hook: when an AskUserQuestion in the current turn carried a runnable line
-# (a `!` command or a URL) that the closing message does not repeat in a copyable
-# form, block the stop once and ask for the repeat.
+# (a `!` command, a URL, or a command from a fenced block written before the ask)
+# that the closing message does not repeat in a copyable form, block the stop once
+# and ask for the repeat.
 #
 # Why it matters: on a phone client, text inside an AskUserQuestion dialog cannot
 # be selected or copied, and text written before the ask is hidden. The owner
@@ -18,15 +19,22 @@
 #     of the line. A `!` whose command starts with a backtick is not detected.
 #   - a URL (http/https), unless it is a placeholder (`/i/<code>`), an RFC 2606
 #     example/test host, localhost or 127.0.0.1.
+#   - a plain command: a line of a fenced block in a main-lane assistant text of
+#     the turn written BEFORE the ask, that the ask carries in its question or an
+#     option label or description (previews are left out: they quote code to
+#     choose between). A leading `!` or `$ ` is dropped and whitespace collapsed;
+#     a line under 8 chars, without a space, or starting with `#` or `//` is
+#     skipped, as is one a listed `!` command equals or runs on from. The banner
+#     shows it without `!`.
 # Multi-word backtick spans are NOT a trigger: measured, they are mostly command
 # mentions rather than things to run.
 #
 # What satisfies it, in the closing text (the Stop envelope's
 # last_assistant_message when non-blank, else the last text block after the last
-# AskUserQuestion): a fenced code block line carrying the command (after dropping
-# a leading `!` or `$ `), or for a URL a fenced line holding it or a line that is
-# the URL alone (list bullet and surrounded by any of the marks `` ` ``, `<`,
-# `>`, `*`, `_`, balanced or not). The link taken from the ask loses a trailing
+# AskUserQuestion): a fenced code block line carrying the command, `!` or plain
+# (after dropping a leading `!` or `$ `), or for a URL a fenced line holding it or
+# a line that is the URL alone (an optional list bullet, and surrounded by any of
+# the marks `` ` ``, `<`, `>`, `*`, `_`, balanced or not). The link taken from the ask loses a trailing
 # `*` always, and trailing `_` only when a `_` stands right before the link, so a
 # real URL ending in `*`, or in `_` after such a mark, is shown without it.
 # Inline backticks and prose mentions do not count. A fenced line satisfies a URL
@@ -111,8 +119,13 @@ VERDICT=$(HOOK_LIB="$HOOK_LIB" TRANSCRIPT="$TRANSCRIPT" LAM="$LAM" PREV_IDENT="$
 import hashlib, json, os, re, sys
 
 sys.path.insert(0, os.environ["HOOK_LIB"])
-from ask_detect import ask_fields, bang_handoffs_in, commands_in  # noqa: E402
+from ask_detect import ask_fields, bang_handoffs_in, commands_in, fenced_blocks  # noqa: E402
 from turn_scan import is_signed_empty  # noqa: E402
+
+
+def norm_cmd(line):
+    """A fenced line as a command: no leading `!` or `$ `, whitespace collapsed."""
+    return re.sub(r"\s+", " ", re.sub(r"^(?:!|\$ )\s*", "", line)).strip()
 
 
 def judge():
@@ -121,6 +134,8 @@ def judge():
     path = os.environ.get("TRANSCRIPT", "")
 
     ask_inputs = []
+    ask_fenced = []  # per ask: the fenced lines written before it in this turn
+    fenced_so_far = []
     last_ask_id = ""
     text_after_ask = ""
     last_text = ""
@@ -209,12 +224,14 @@ def judge():
                             continue
                         if block.get("type") == "tool_use" and block.get("name") == "AskUserQuestion":
                             ask_inputs.append(block.get("input") or {})
+                            ask_fenced.append(list(fenced_so_far))
                             last_ask_id = block.get("id") if isinstance(block.get("id"), str) else ""
                             text_after_ask = ""
                         elif block.get("type") == "text":
                             t = block.get("text", "") or ""
                             text_after_ask = t
                             last_text = t
+                            fenced_so_far.extend(ln for blk in fenced_blocks(t) for ln in blk)
 
                 # Empty-closing disposition (TASK-262): blank LAM and a turn ending on a
                 # signed-empty thinking entry means a closing exists that the transcript
@@ -256,7 +273,7 @@ def judge():
                 continue
             url = m.group(0).rstrip(".,;:!?*")
             if text[:m.start()].endswith("_"):
-                url = url.rstrip("_")
+                url = url.rstrip("_").rstrip(".,;:!?*")
             host = re.split(r"[/?#]", url.split("://", 1)[1], maxsplit=1)[0]
             host = host.rsplit("@", 1)[-1]
             host = re.sub(r":\d*$", "", host).lower()
@@ -278,6 +295,23 @@ def judge():
                     if (kind, key) not in seen:
                         seen.add((kind, key))
                         keys.append((kind, key))
+    # P: a plain fenced line written before an ask and carried by that ask. Option
+    # previews are left out: they quote code to choose between.
+    cmd_keys = [key for kind, key in keys if kind == "C"]
+    for inp, lines_before in zip(ask_inputs, ask_fenced):
+        fields = [re.sub(r"\s+", " ", f) for f in ask_fields(inp, include_preview=False)]
+        for line in lines_before:
+            key = norm_cmd(line)
+            if len(key) < 8 or " " not in key or key.startswith(("#", "//")):
+                continue
+            # A `!` key is the same command when equal (C drops end punctuation)
+            # or when it runs on into prose; a shorter one is another command.
+            bare = key.rstrip(" .,;:?!)")
+            if ("P", key) in seen or any(c == bare or c.startswith(key + " ") for c in cmd_keys):
+                continue
+            if any(key in f for f in fields):
+                seen.add(("P", key))
+                keys.append(("P", key))
     if not keys:
         return "ok"
 
@@ -292,11 +326,10 @@ def judge():
             in_fence = not in_fence
             continue
         if in_fence:
-            norm = re.sub(r"^(?:!|\$ )\s*", "", s)
-            fenced.append(re.sub(r"\s+", " ", norm).strip())
+            fenced.append(norm_cmd(s))
 
     def satisfied(kind, key):
-        if kind == "C":
+        if kind in ("C", "P"):
             for L in fenced:
                 if not L:
                     continue
@@ -431,7 +464,7 @@ while IFS=$'\t' read -r KIND KEY; do
         printf >&2 '  ! %s\n' "$KEY"
       fi
       ;;
-    U) printf >&2 '  %s\n' "$KEY" ;;
+    P | U) printf >&2 '  %s\n' "$KEY" ;;
   esac
 done <<<"$BODY"
 if [ "${SYG_HARNESS_SHELL_ESCAPE:-}" = "0" ]; then

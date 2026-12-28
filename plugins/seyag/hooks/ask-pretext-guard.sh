@@ -42,7 +42,8 @@
 #       `text` block of main-lane assistant entries since the turn start.
 #       Finds `!` commands (`commands_in`) and fenced code blocks
 #       (`fenced_blocks`). A command inside an uncarried block is listed once,
-#       as the block. A command is carried when its key appears as a
+#       under the block: one row per command line of it, else its first line.
+#       A command is carried when its key appears as a
 #       substring of some judged ask field after whitespace normalization
 #       (runs collapsed to one space); a fenced block is carried when every one
 #       of its content lines appears in some field. Any uncarried item blocks
@@ -53,6 +54,11 @@
 #       written, rule (b) passes (never blocks without state, so retries cannot
 #       loop). When (a) and (b) both apply, (a) wins and no (b) state is
 #       written.
+#
+# What the (a) and pre-ask-code block messages say for a command the user needs:
+# put the exact line in the question or an option and repeat it fenced in the
+# closing message (ask-command-echo-check.sh holds the turn to that repeat); if
+# the user must copy it before answering, end the turn with it fenced and no ask.
 #
 # KNOWN BOUNDS:
 #   - Same-message pre-ask text is not yet on disk at PreToolUse and is

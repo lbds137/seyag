@@ -3,7 +3,9 @@
 # Asserts the exit-code table over synthetic transcripts: an AskUserQuestion in the
 # current turn carrying a `!` command or a URL (question text or any option label,
 # description or preview) blocks the stop once unless the closing message repeats
-# it in a fenced code block (a URL may instead stand alone on its own line). Prose
+# it in a fenced code block (a URL may instead stand alone on its own line). A
+# plain command from a fenced block written before the ask and carried by it
+# (not only by an option preview) is held to the same repeat. Prose
 # "! line", placeholder and example URLs, inline-backtick-only echoes, earlier-turn
 # asks, block-once-per-ask (including under stop_hook_active), a "Stop hook
 # feedback:" entry not ending the turn, and missing or garbage transcripts are
@@ -511,5 +513,73 @@ if [ "$(id -u)" != 0 ]; then
     "$TMP/bang-line.jsonl" true
   chmod 755 "$TMP/ro-state"
 fi
+
+# 25. plain command from a fenced block written before the ask and carried by it
+# (TASK-418). $1=out $2=text before the ask $3=option description $4=closing
+# $5=option preview (optional) $6=text block between the ask and the closing (optional)
+mkp() {
+  OUT="$1" PRE="$2" DESC="$3" CLOSE="$4" PREVIEW="${5:-}" MID="${6:-}" python3 -I -B - << 'PY'
+import json, os
+opt = {"label": "A", "description": os.environ["DESC"]}
+if os.environ["PREVIEW"]:
+    opt["preview"] = os.environ["PREVIEW"]
+def text(t):
+    return {"type": "assistant", "message": {"content": [{"type": "text", "text": t}]}}
+rows = [
+    {"type": "user", "isMeta": None, "message": {"content": "go"}},
+    text(os.environ["PRE"]),
+    {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "p1", "name": "AskUserQuestion",
+        "input": {"questions": [{"question": "Pick one", "options": [opt]}]}}]}},
+    {"type": "user", "message": {"content": [{"type": "tool_result", "content": "answered"}]}},
+]
+if os.environ["MID"]:
+    rows.append(text(os.environ["MID"]))
+rows.append(text(os.environ["CLOSE"]))
+with open(os.environ["OUT"], "w") as f:
+    for r in rows:
+        f.write(json.dumps(r) + "\n")
+PY
+}
+fenced() { printf '%s\n%s\n%s' "$FENCE" "$1" "$FENCE"; }
+PCMD='git push --force-with-lease origin x'
+
+mkp "$TMP/p-a.jsonl" "$(fenced "$PCMD")" "Run $PCMD yourself" "Done."
+check 2 "(a) plain fenced command carried by the ask, not repeated, is named without '!'" "$TMP/p-a.jsonl" "" \
+  'ASK-DIALOG COMMAND' "^  ${PCMD}\$" '!! git push'
+mkp "$TMP/p-a2.jsonl" "$(fenced "\$ $PCMD")" "Run $PCMD yourself" "Done."
+check 2 "(a) a '\$ ' prompt is dropped from the fenced candidate" "$TMP/p-a2.jsonl" "" "^  ${PCMD}\$"
+mkp "$TMP/p-b.jsonl" "$(fenced "$PCMD")" "Run $PCMD yourself" "Run:
+$(fenced "$PCMD")"
+check 0 "(b) plain command repeated fenced in the closing passes" "$TMP/p-b.jsonl"
+mkp "$TMP/p-b2.jsonl" "$(fenced "$PCMD")" "Run $PCMD yourself" "Run:
+$PCMD"
+check 2 "(b) plain command alone on an unfenced line does not satisfy" "$TMP/p-b2.jsonl" "" "^  ${PCMD}\$"
+mkp "$TMP/p-c.jsonl" "$(fenced "$PCMD")" "Force the push" "Done." "$PCMD"
+check 0 "(c) plain command carried only in an option preview passes" "$TMP/p-c.jsonl"
+mkp "$TMP/p-d.jsonl" "$(fenced "$PCMD")" "Force the push" "Done."
+check 0 "(d) fenced line the ask does not carry passes" "$TMP/p-d.jsonl"
+mkp "$TMP/p-e1.jsonl" "$(fenced "ls -la")" "Run ls -la now" "Done."
+check 0 "(e) fenced line shorter than 8 chars passes" "$TMP/p-e1.jsonl"
+mkp "$TMP/p-e2.jsonl" "$(fenced "deploy-everything")" "Run deploy-everything now" "Done."
+check 0 "(e) fenced line without a space passes" "$TMP/p-e2.jsonl"
+mkp "$TMP/p-e3.jsonl" "$(fenced "# restart the service
+// reload the page")" "Note: # restart the service and // reload the page" "Done."
+check 0 "(e) fenced comment lines pass" "$TMP/p-e3.jsonl"
+mkp "$TMP/p-f.jsonl" "Looking." "Run $PCMD yourself" "Done." "" "$(fenced "$PCMD")"
+check 0 "(f) a fence written only after the ask is not a candidate" "$TMP/p-f.jsonl"
+mkp "$TMP/p-g.jsonl" "$(fenced "! git push origin main")" "run ! git push origin main" "Done."
+check 2 "(g) a fenced '!' line carried by the ask is listed once" "$TMP/p-g.jsonl" "" \
+  '^  ! git push origin main$' '!^  git push origin main$'
+mkp "$TMP/p-h.jsonl" "$(fenced "ls -la /var/log")" "after ! ls
+run ls -la /var/log" "Run:
+$(fenced "! ls")"
+check 2 "(h) a short '!' command does not swallow a longer fenced one" "$TMP/p-h.jsonl" "" \
+  '^  ls -la /var/log$'
+
+# A link wrapped in underscores with punctuation inside keeps neither.
+mktx "$TMP/emphA.jsonl" "Open __${PURL}.__ and tell me." "Link:
+
+$PURL"
+check 0 "punctuation inside '__url.__' is stripped, plain URL alone on its line passes" "$TMP/emphA.jsonl"
 
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

@@ -225,6 +225,33 @@ check 2 "a ! line outside the block is still listed beside it" "$TMP/fenced-bang
   "Which fix should we run first?" "[]" "" \
   'ASK AFTER HIDDEN CODE — blocked once' '^  ! pnpm run lint-all' '  fenced block: ! pnpm run fix-all'
 
+# 7d. a block with two `!` lines -> each command line gets its own row
+mktx "$TMP/fenced-two.jsonl" "Run in the app:
+${FENCE}bash
+cd app
+! pnpm run fix-all
+! pnpm run lint-all
+${FENCE}"
+check 2 "every command line of an uncarried block is shown" "$TMP/fenced-two.jsonl" \
+  "Which fix should we run first?" "[]" "" \
+  '  fenced block: ! pnpm run fix-all' '  fenced block: ! pnpm run lint-all' '!fenced block: cd app'
+
+# 7e. both block messages say how to hand the user a command
+check 2 "pointer message says how to hand over a command" "$TMP/clean.jsonl" \
+  "Should I run the command in my message above?" "[]" "" \
+  'or end the turn with plain text and no ask\.$' \
+  '^For a command the user needs: put the exact line in the question or an$' \
+  '^option and repeat it fenced in your closing message\. If they must copy$' \
+  '^it before answering, end the turn with it fenced and no ask\.$' \
+  '!plain-text turn end'
+check 2 "hidden-code message says how to hand over a command" "$TMP/fence.jsonl" \
+  "Which suite should we run first?" "[]" "" \
+  'or end the turn with plain text and no ask\.$' \
+  '^For a command the user needs: put the exact line in the question or an$' \
+  '^option and repeat it fenced in your closing message\. If they must copy$' \
+  '^it before answering, end the turn with it fenced and no ask\.$' \
+  '!plain-text turn end'
+
 # 8. pre-ask prose without code -> pass
 mktx "$TMP/prose.jsonl" "I inspected the three modules and verified the config loader."
 check 0 "pre-ask prose without code passes" "$TMP/prose.jsonl" \
