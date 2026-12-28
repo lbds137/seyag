@@ -1,0 +1,703 @@
+run-probes: probe timeout: 3600s per probe (SYG_PROBE_TIMEOUT)
+PASS  api-credit-ledger
+PASS  ask-command-echo-check
+PASS  ask-pretext-guard
+PASS  ask-pretext-reminder
+PASS  ask-quiet-hours
+PASS  backlog-priority-guard
+PASS  bare-token-binding-reminder
+PASS  blocking-question-channel-check
+PASS  broad-walk-guard
+PASS  cache-rm-redirect
+PASS  claim-shape-guard
+PASS  classifier-ledger
+PASS  clock-stamp-bash-guard
+PASS  clock-stamp-guard
+PASS  command-rules-guard
+PASS  compact-trigger
+PASS  context-block-gate
+PASS  context-size-reminder
+PASS  cwd-drift-guard
+PASS  discard-guard
+PASS  dispatch-posture-gate
+PASS  dispatch-spec-ledger-gate
+PASS  env-print-guard
+PASS  force-push-guard
+PASS  grep-escaped-dollar-guard
+PASS  handback-live-task-gate
+PASS  handoff-pick-check
+PASS  launch-record
+PASS  lesson-claim-check
+PASS  live-checkout-guard
+PASS  local-suite-guard
+PASS  long-job-chain-guard
+PASS  lossy-pipe-guard
+PASS  memory-route-gate
+PASS  pipe-status-guard
+PASS  pr-body-ref-gate-written
+PASS  pr-body-ref-gate
+PASS  pr-merge-review-check-review
+PASS  pr-merge-review-check
+PASS  pr-monitor-reminder
+PASS  pr-parity-gate
+PASS  private-term-guard
+PASS  promise-ledger-check
+PASS  publish-gate
+PASS  push-tree-guard
+PASS  python-heredoc-edit-guard
+PASS  queued-message-receipt
+PASS  quoted-cmdsub-guard
+PASS  recursive-rm-guard
+PASS  repo-declaration-guard
+PASS  route-check
+PASS  run
+PASS  section-write-guard
+PASS  self-matching-pattern-guard
+PASS  session-start
+PASS  session-url-gate
+PASS  status-claim-cite
+PASS  subagent-alias-notice
+PASS  temporal-marker-guard
+PASS  turn-end-shape-gate
+PASS  unchecked-admission-gate
+PASS  upstream-submission-guard
+PASS  worktree-branch-guard
+PASS  zz-oldledger
+PASS  advisor-skill
+PASS  agy-adapter
+PASS  agy-extract
+PASS  agy-plugin-build
+PASS  agy-transcript
+PASS  api-credit
+PASS  backlog-lint
+PASS  backlog-md
+PASS  branch-sweep
+PASS  branch-switch
+PASS  brief-fields
+PASS  card-fate
+PASS  change-class
+PASS  changelog-format
+PASS  checkout-hold
+PASS  chrome-loss-scan
+PASS  classifier-denials
+PASS  claude-role-archive
+PASS  claude-role-escapes
+PASS  claude-role-json
+PASS  claude-role
+PASS  claude-usage
+PASS  cloud-gate
+PASS  cloud-guard
+PASS  cloud-setup
+PASS  commit-location
+PASS  config-env
+PASS  config-hermeticity
+PASS  config-reference
+PASS  context-audit
+PASS  context-block
+PASS  coupling-lint
+PASS  cpu-time
+PASS  delegation-hang-canary
+PASS  delegation-step0
+PASS  doc-lint
+PASS  docs-coverage
+PASS  driver-busy-hours
+PASS  driver-clone
+PASS  driver-retire-remote
+PASS  driver-retire-resume
+PASS  driver-retire-review
+FAIL  driver-retire (exit 1)
+      PASS  dry run: exit 0, plan id last, release: 7 only, nothing written
+      PASS  plan names the clone, archive, role file, trash and claims ref
+      PASS  plan id is 12 hex and deterministic
+      PASS  a pushed branch with no PR is listed
+      PASS  an empty archive dir is accepted
+      PASS  refuses an archive dir that is not empty
+      PASS  short name from the names table
+      PASS  without the names row the role field Zed owns no tasks
+      PASS  --ref origin/develop lists release: 12 and not 7
+      PASS  refuses --ref that does not resolve
+      PASS  a newline in --archive exits 2
+      PASS  a tab in --archive exits 2
+      PASS  a relative --archive exits 2
+      PASS  no --archive exits 2
+      PASS  --yes with --cancel exits 2
+      PASS  an uppercase lane exits 2
+      PASS  a missing clone dies naming it
+      PASS  refuses an archive inside the clone
+      PASS  refuses the release owner as the target (R1)
+      PASS  refuses a caller running inside the clone (R2)
+      PASS  that is the only refuse line: the tool does not count itself (R3)
+      PASS  refuses CLAUDE_PROJECT_DIR inside the clone (R2)
+      PASS  refuses a live process with its cwd in a worktree (R3)
+      /bin/bash: line 1: kill: (16908) - No such process
+      FAIL  a process running a program inside the clone (R3) (rc 0, want 'refuse: pid 16903 runs a program inside /tmp/driver-retire-probe.Xu947m/case-b3a/projects/widget-b'): clone: /tmp/driver-retire-probe.Xu947m/case-b3a/projects/widget-b
+      archive: /tmp/driver-retire-probe.Xu947m/case-b3a/archive/widget-b
+      role file: /tmp/driver-retire-probe.Xu947m/case-b3a/roles/widget-b.md
+      trash: /tmp/driver-retire-probe.Xu947m/case-b3a/projects/widget-b
+      claims ref: refs/remotes/origin/HEAD
+      git meta: config hooks info
+      release: 7
+      listed: main (pushed, no open PR)
+      plan id: 5ab1a0fa8339
+      FAIL  b3a more refusals: clone: /tmp/driver-retire-probe.Xu947m/case-b3a/projects/widget-b
+      archive: /tmp/driver-retire-probe.Xu947m/case-b3a/archive/widget-b
+      role file: /tmp/driver-retire-probe.Xu947m/case-b3a/roles/widget-b.md
+      trash: /tmp/driver-retire-probe.Xu947m/case-b3a/projects/widget-b
+      claims ref: refs/remotes/origin/HEAD
+      git meta: config hooks info
+      release: 7
+      listed: main (pushed, no open PR)
+      plan id: 5ab1a0fa8339
+      PASS  refuses a process naming a path inside the clone in its arguments (R3)
+      PASS  that is the only refuse line
+      PASS  a sibling name (/tmp/driver-retire-probe.Xu947m/case-b3c/projects/widget-b-2/x) in an argument is not inside the clone
+      PASS  a tool started from a parent bash that has the clone as an argument exits 0
+      PASS  refuses a worktree outside the clone (R4)
+      PASS  refuses a missing worktree directory (R4)
+      PASS  refuses tracked changes (R5)
+      PASS  refuses tracked changes in a worktree (R5)
+      PASS  refuses an untracked file (R6)
+      PASS  untracked paths: 5 listed, then 'and N more'
+      PASS  refuses stashes (R7)
+      PASS  refuses an unpushed commit (R8)
+      PASS  refuses a tag on no remote (R8)
+      PASS  refuses no origin/HEAD (R8)
+      PASS  refuses a reflog-only commit (R9)
+      PASS  refuses an open PR from a local branch (R10)
+      PASS  refuses a gh failure (R10), first stderr line only
+      PASS  gh failure shows only the first stderr line
+      PASS  refuses unparseable gh output (R10)
+      PASS  refuses an unset trash command (R11)
+      PASS  refuses claims with no claim command
+      PASS  every refusal is printed, not just the first
+      PASS  refuses a failed fetch in base
+      PASS  no role file and no names row: role file none, refused for want of a short name
+      PASS  gone-upstream (patch on origin/HEAD) and pushed branches are listed, not refused
+      PASS  refuses an open PR from a pushed branch
+      PASS  ignored regenerable paths: no refusal, not in the state set; ignored .claude/dispatch/ is
+      PASS  node_modules joins the state set once it is no longer regenerable
+      PASS  a wholly ignored .claude/ is expanded around the worktrees dir
+      PASS  --yes with the dry run's id exits 0 and prints done
+      PASS  claim release called once with the exact argv
+      PASS  trash command named the clone and the clone is gone
+      PASS  archive holds refs.bundle, refs.txt, state.tar.gz, role.md, SHA256SUMS
+      PASS  the archive's SHA256SUMS verify
+      PASS  state.tar.gz carries the ignored .claude/dispatch/s.md
+      PASS  refs.bundle verifies
+      PASS  journal has the step kinds in order
+      PASS  a finished run moves its journal to <journal>.done-<stamp>
+      PASS  a re-run after done stops at 'no lane clone' and calls no stub
+      PASS  --yes with a wrong id: plan changed, nothing written
+      PASS  a plan changed after the dry run is not executed
+      PASS  a plan carrying a refusal is not executed even with its own id
+      PASS  a failed claim release stops after 'verified', resumable
+      PASS  a corrupted archive stops a resume before any claim call
+      PASS  tr_TR: LANE bi and REPO kit-hub pass the name validation
+      driver-retire probe: 68 passed, 2 failed (9 s)
+PASS  event-bundle
+PASS  fixup-push-shapes
+PASS  fixup-push
+PASS  gate-lock
+PASS  gate-run
+PASS  gate-sandbox
+PASS  git-hooks
+PASS  harness-coverage
+PASS  homes-check
+FAIL  hook-wiring (exit 1)
+      FAIL: probe zz-oldledger.probe.sh has no zz-oldledger.sh
+      ok:   single-hook runner:python flag execs the check module (cli_runner)
+      ok:   single-hook without the runner flag runs the wrapper
+      ok:   single-hook SYG_PY_RUNNER=0 runs the wrapper despite the flag
+      ok:   single-hook python startup rc 2 passes through exec
+      ok: hooks.json carries no runner key
+      ok:   probe-hook exemption pr-body-ref-gate-written: probe file and prefix hook both present
+      ok:   probe-hook exemption pr-merge-review-check-review: probe file and prefix hook both present
+      FAIL: control trailing-flag: reported, but both parses should agree: probe zz-oldledger.probe.sh has no zz-oldledger.sh
+      ok:   control dispatch-drift: reported (run.sh --event PreToolUse runs)
+      ok:   control no-hook-probe: reported (hook publish-gate has no publish-gate.probe.sh)
+      ok:   control orphan-probe: reported (probe ghost.probe.sh has no ghost.sh)
+      ok:   control stale-probe-hook: reported (stale probe-hook exemption)
+      ok:   control unwired: reported (hook publish-gate is not wired in events.json)
+      ok:   control no-bin-probe: reported (bin tool safe-clean has no tests/safe-clean.probe.sh)
+      ok:   control missing-script: reported (events.json names publish-gate but publish-gate.sh is missing)
+      ok:   control tsv-unlisted: reported (hook publish-gate appears 0 times in components.tsv (want 1))
+      ok:   control tsv-duplicate: reported (hook publish-gate appears 2 times in components.tsv (want 1))
+      ok:   control tsv-ghost: reported (components.tsv names ghost-guard but ghost-guard.sh is missing)
+      ok:   control core-ghost: reported (rules/core.md names ghost-guard but neither hooks/ghost-guard.sh nor bin/ghost-guard exists)
+      ok:   control core-missing: reported (rules/core.md is missing or unreadable)
+      FAIL: control core-bin: a core.md name that is a bin tool should resolve: probe zz-oldledger.probe.sh has no zz-oldledger.sh
+      ok:   control tsv-missing: reported (components.tsv is missing or unreadable)
+      ok:   control tsv-off-full: reported (publish-gate uses component ghost-component, which the full profile lacks)
+      ok:   control tsv-optin-off-full: reported (components.tsv: @optin names ghost-optin, which the full profile lacks)
+      ok:   control tsv-empty-component: reported (components.tsv: publish-gate has an empty component)
+      ok:   control tsv-unwired: reported (components.tsv names publish-gate but events.json does not wire it)
+      ok:   control headless-drift: reported (SYG_HEADLESS_OFF_HOOKS differs from the components.tsv hooks of: turn-shape context)
+      ok:   control optin-fb-drift: reported (SYG_OPTIN_FALLBACK () differs from the components.tsv @optin components)
+      ok:   control optin-stub-on: reported (session-start.sh no-resolver stub does not keep @optin component security off)
+      ok:   control headless-moved: reported (SYG_HEADLESS_OFF_HOOKS differs from the components.tsv hooks of: turn-shape context)
+      ok:   control onfail-dropped: reported (events.json onFailure:block set)
+      ok:   control onfail-invalid: reported (events.json has non-block onFailure value(s))
+      ok:   control hooks-pretool-onfail-dropped: reported (hooks.json consolidated event PreToolUse drifts from expected --event wiring)
+      ok:   control hooks-headroom-tight: reported (hooks.json consolidated event PreToolUse drifts from expected --event wiring)
+      ok:   control hooks-consolidated-drift: reported (hooks.json consolidated event Stop drifts from expected --event wiring)
+      ok:   control hooks-single-drift: reported (hooks.json single-hook event PostToolUse diverges from events.json)
+      ok:   event mode: an ask hook with no reason is merged with a filled reason
+      ok:   event mode: no timeout binary -> one stderr note, the event still runs
+      ok:   syntax-ok stamp: a broken hook is skipped with the message and gets no stamp
+      ok:   syntax-ok stamp: a valid hook runs, its stamp is written, no pending write is left
+      ok:   syntax-ok stamp: a stamp newer than the hook skips bash -n (mtime set backwards)
+      ok:   syntax-ok stamp: a hook newer than its stamp is re-checked and skipped
+      ok:   syntax-ok stamp: no cache dir -> bash -n runs each call (broken skipped, valid runs)
+      ok:   relative invocation: a valid hook runs
+      ok:   event mode from a relative invocation runs its hooks
+      ok:   syntax-ok stamp: a cache dir that is a file -> broken skipped, valid runs, exact messages
+      ok:   syntax-ok stamp: a .. hook path runs and writes no stamp dir
+PASS  json-line-readers
+PASS  keep-tail
+PASS  keys
+PASS  lines-check
+PASS  lint-checks-doc
+PASS  load-gate
+PASS  long-job-chain-check
+PASS  long-job
+PASS  mem-gate
+PASS  mem-pressure-log
+PASS  mem-watch
+PASS  mining-coverage
+PASS  mutation-canary
+PASS  parity-matrix-lint
+PASS  pin-actions
+PASS  pipe-early-exit
+PASS  plugin-release-check
+PASS  pr-body-check
+PASS  pr-ci-wait
+PASS  pr-closeout
+PASS  pr-fast-forward
+PASS  pr-open
+PASS  pr-state
+PASS  prepush-direct
+PASS  prepush-pr-state
+PASS  prepush-secrets
+PASS  price-table
+PASS  probe-red-check
+PASS  probe-timeout
+PASS  proc-scan
+PASS  process-baseline
+PASS  python-isolation
+PASS  railway-ops
+PASS  relay-ruling
+PASS  release-notes-check
+PASS  removed-identifier-sweep
+PASS  replay-hook
+PASS  replay-stop-hook
+PASS  repo-preset
+PASS  resource-profile
+PASS  review-workflow-diff-fetch
+PASS  review-workflow-draft
+PASS  review-workflow-guard
+PASS  review-workflow-postmerge
+PASS  review-workflow-reviewer-guard
+PASS  review-workflow-route
+PASS  review-workflow-zai-gate
+PASS  reviewer-agent
+PASS  run-probes-runner
+PASS  safe-clean
+PASS  safe-worktree-clean-apply-hold
+PASS  safe-worktree-clean-blast-radius
+PASS  safe-worktree-clean-eligible
+PASS  safe-worktree-clean-hold-refs
+PASS  safe-worktree-clean-keep
+PASS  safe-worktree-clean-roots
+FAIL  safe-worktree-clean (exit 1)
+      ok:   porcelain shows 'locked' for a reasonless lock (positive control)
+      ok:   dry run exits 0 with holds present
+      ok:   safe: SAFE (clean tree at base)
+      ok:   dirtysame: SAFE (dirty file equal to base (criterion 4 positive))
+      ok:   untrackedsame: SAFE (untracked file equal to base's blob)
+      ok:   ignoredcache: SAFE (ignored __pycache__ is a safe-clean cache name)
+      ok:   squashed: SAFE (cherry + but base contains the branch's changes (squash merge))
+      ok:   netempty: SAFE (cherry + but net branch change is empty (added then removed))
+      ok:   lockdead: SAFE (lock pid dead)
+      ok:   detachedok: SAFE (detached HEAD reachable from base)
+      ok:   locklive: HOLD:locked-live (criterion 1)
+      ok:   locknopid: HOLD:lock-unparsable (criterion 1, fails closed)
+      ok:   livecwd: HOLD:live-cwd (criterion 2)
+      FAIL: liveexe: got 'SAFE', want 'HOLD:live-process' (criterion 2, a program run from inside the tree (exe))
+      ok:   livescript: HOLD:live-process (criterion 2, a script path inside the tree in arguments)
+      ok:   liverel: HOLD:live-process (criterion 2, the same script by a path relative to the cwd)
+      ok:   liveopt: HOLD:live-process (criterion 2, --root=<tree> in arguments)
+      ok:   livelink: HOLD:live-process (criterion 2, a path outside that is a symlink into the tree)
+      ok:   livelinkin: HOLD:live-process (criterion 2, a path inside the tree that is a symlink out of it)
+      ok:   livecwdarg: HOLD:live-cwd (criterion 2, cwd and argument inside one tree: cwd wins)
+      ok:   sib: SAFE (criterion 2, an argument naming <tree>-2 is not inside the tree)
+      ok:   livetext: SAFE (criterion 2, an argument with a newline is skipped)
+      ok:   livescript: the detail names the pid (criterion 2 arg text)
+      ok:   unmerged: HOLD:unmerged (criterion 3)
+      ok:   subjdiff: HOLD:unmerged (subject on base but content differs)
+      ok:   generic: HOLD:unmerged (generic subject that is a substring of a base message)
+      ok:   drvours: HOLD:unmerged (criterion 3, working-tree .gitattributes merge=ours driver ignored)
+      ok:   dirty: HOLD:dirty (criterion 4, worktree content)
+      ok:   stagedonly: HOLD:dirty (criterion 4, index content)
+      ok:   untrackednew: HOLD:untracked-new (criterion 4, new untracked file)
+      ok:   untrackeddiff: HOLD:untracked-differs (criterion 4, untracked differs from base)
+      ok:   ignored: HOLD:ignored (criterion 5)
+      ok:   oddbranch: HOLD:branch-name (criterion 6)
+      ok:   detachedunref: HOLD:detached-unreferenced (criterion 7)
+      ok:   oddbranch: SAFE (SYG_WORKTREE_BRANCH_RE override)
+      ok:   safe: HOLD:branch-name (the override replaces the default pattern)
+      ok:   safe: HOLD:branch-name (an invalid regex fails closed)
+      FAIL: text dry run
+      repo: /tmp/tmp.utdml88xZV/judge  base: origin/main  agent worktrees: 31  (dry run; --apply removes the SAFE ones)
+      SAFE  .claude/worktrees/detachedok  [detached]
+      SAFE  .claude/worktrees/dirtysame  [worktree-agent-dirtysame]
+      SAFE  .claude/worktrees/ignoredcache  [worktree-agent-ignoredcache]
+      SAFE  .claude/worktrees/liveexe  [worktree-agent-liveexe]
+      SAFE  .claude/worktrees/livetext  [worktree-agent-livetext]
+      SAFE  .claude/worktrees/lockdead  [worktree-agent-lockdead]
+      SAFE  .claude/worktrees/netempty  [worktree-agent-netempty]
+      SAFE  .claude/worktrees/safe  [worktree-agent-safe]
+      SAFE  .claude/worktrees/sib  [worktree-agent-sib]
+      SAFE  .claude/worktrees/squashed  [worktree-agent-squashed]
+      SAFE  .claude/worktrees/untrackedsame  [worktree-agent-untrackedsame]
+      HOLD report: 20 tree(s) left in place
+        .claude/worktrees/detachedunref  [detached]
+          HOLD:detached-unreferenced  detached HEAD 0013fd74f36c has commits on neither origin/main nor any branch
+        .claude/worktrees/dirty  [worktree-agent-dirty]
+          HOLD:dirty  a.txt differs from origin/main
+        .claude/worktrees/drvours  [worktree-agent-drvours]
+          HOLD:unmerged  1 commit(s) not on origin/main and origin/main does not provably contain the branch's changes, first: f8fb70ba045b drv
+        .claude/worktrees/generic  [worktree-agent-generic]
+          HOLD:unmerged  1 commit(s) not on origin/main and origin/main does not provably contain the branch's changes, first: 06b0dfa744d9 eco
+        .claude/worktrees/ignored  [worktree-agent-ignored]
+          HOLD:ignored  run.log is ignored and not a safe-clean cache name or a declared regenerable path
+        .claude/worktrees/livecwd  [worktree-agent-livecwd]
+          HOLD:live-cwd  pid 929 has its cwd inside the tree
+        .claude/worktrees/livecwdarg  [worktree-agent-livecwdarg]
+          HOLD:live-cwd  pid 1057 has its cwd inside the tree
+        .claude/worktrees/livelink  [worktree-agent-livelink]
+          HOLD:live-process  pid 1002 names a path inside the tree in its arguments
+        .claude/worktrees/livelinkin  [worktree-agent-livelinkin]
+          HOLD:live-process  pid 1017 names a path inside the tree in its arguments
+        .claude/worktrees/liveopt  [worktree-agent-liveopt]
+          HOLD:live-process  pid 989 names a path inside the tree in its arguments
+        .claude/worktrees/liverel  [worktree-agent-liverel]
+          HOLD:live-process  pid 979 names a path inside the tree in its arguments
+        .claude/worktrees/livescript  [worktree-agent-livescript]
+          HOLD:live-process  pid 963 names a path inside the tree in its arguments
+        .claude/worktrees/locklive  [worktree-agent-locklive]
+          HOLD:locked-live  lock pid 895 is alive
+        .claude/worktrees/locknopid  [worktree-agent-locknopid]
+          HOLD:lock-unparsable  lock reason names no pid: ''
+        .claude/worktrees/oddbranch  [feature-x]
+          HOLD:branch-name  branch feature-x does not match ^worktree-agent-
+        .claude/worktrees/stagedonly  [worktree-agent-stagedonly]
+          HOLD:dirty  a.txt (staged) differs from origin/main
+        .claude/worktrees/subjdiff  [worktree-agent-subjdiff]
+          HOLD:unmerged  1 commit(s) not on origin/main and origin/main does not provably contain the branch's changes, first: 6a4d0278a9a4 second
+        .claude/worktrees/unmerged  [worktree-agent-unmerged]
+          HOLD:unmerged  1 commit(s) not on origin/main and origin/main does not provably contain the branch's changes, first: 1608b623aa35 unique work
+        .claude/worktrees/untrackeddiff  [worktree-agent-untrackeddiff]
+          HOLD:untracked-differs  b.txt is untracked and differs from origin/main
+        .claude/worktrees/untrackednew  [worktree-agent-untrackednew]
+          HOLD:untracked-new  notes.md is untracked and not on origin/main
+        approvable with --apply-hold: .claude/worktrees/detachedunref
+        approvable with --apply-hold: .claude/worktrees/dirty
+        approvable with --apply-hold: .claude/worktrees/drvours
+        approvable with --apply-hold: .claude/worktrees/generic
+        approvable with --apply-hold: .claude/worktrees/ignored
+        approvable with --apply-hold: .claude/worktrees/oddbranch
+        approvable with --apply-hold: .claude/worktrees/stagedonly
+        approvable with --apply-hold: .claude/worktrees/subjdiff
+        approvable with --apply-hold: .claude/worktrees/unmerged
+        approvable with --apply-hold: .claude/worktrees/untrackeddiff
+        approvable with --apply-hold: .claude/worktrees/untrackednew
+      hold plan 0c02fe8ba6c2 would remove 11 tree(s): .claude/worktrees/detachedunref, .claude/worktrees/dirty, .claude/worktrees/drvours, … +8 more
+      hold plan: 0c02fe8ba6c2
+      scoped dry run first (the plan holds commit-carrying trees; the owner's yes names each): safe-worktree-clean --repo /tmp/tmp.utdml88xZV/judge --only /tmp/tmp.utdml88xZV/judge/.claude/worktrees/detachedunref --only /tmp/tmp.utdml88xZV/judge/.claude/worktrees/dirty --only /tmp/tmp.utdml88xZV/judge/.claude/worktrees/drvours --only /tmp/tmp.utdml88xZV/judge/.claude/worktrees/generic --only /tmp/tmp.utdml88xZV/judge/.claude/worktrees/ignored --only /tmp/tmp.utdml88xZV/judge/.claude/worktrees/oddbranch --only /tmp/tmp.utdml88xZV/judge/.claude/worktrees/stagedonly --only /tmp/tmp.utdml88xZV/judge/.claude/worktrees/subjdiff --only /tmp/tmp.utdml88xZV/judge/.claude/worktrees/unmerged --only /tmp/tmp.utdml88xZV/judge/.claude/worktrees/untrackeddiff --only /tmp/tmp.utdml88xZV/judge/.claude/worktrees/untrackednew
+      remove the SAFE ones: safe-worktree-clean --repo /tmp/tmp.utdml88xZV/judge --apply
+      ok:   safe: SAFE (criterion 2, the cleaner's own ancestor names the tree in its arguments)
+      ok:   infoattr: HOLD:unmerged (criterion 3, info/attributes merge=ours holds)
+      ok:   mergedefault: HOLD:unmerged (criterion 3, merge.default ours driver holds)
+      ok:   n: HOLD:no-base (no origin: fails closed)
+      ok:   merged: HOLD:unmerged (flow default: merged unmerged against origin/main)
+      ok:   dirtydev: HOLD:untracked-new (flow default: dirtydev untracked-new against origin/main)
+      ok:   regen: HOLD:unmerged,ignored (flow default: develop commits not on main, regenerable file only on develop)
+      ok:   detdev: HOLD:detached-unreferenced (flow default: detdev detached-unreferenced against origin/main)
+      ok:   merged: SAFE (flow SYG_WORKTREE_BASE: merged SAFE)
+      ok:   dirtydev: SAFE (flow SYG_WORKTREE_BASE: dirtydev SAFE)
+      ok:   regen: SAFE (flow SYG_WORKTREE_BASE: regen SAFE)
+      ok:   detdev: SAFE (flow SYG_WORKTREE_BASE: detdev SAFE)
+      ok:   merged: SAFE (flow --base: merged SAFE)
+      ok:   dirtydev: SAFE (flow --base: dirtydev SAFE)
+      ok:   regen: SAFE (flow --base: regen SAFE)
+      ok:   detdev: SAFE (flow --base: detdev SAFE)
+      ok:   merged: SAFE (flow --base= wins over SYG_WORKTREE_BASE)
+      ok:   merged: HOLD:unmerged (flow SYG_WORKTREE_BASE empty counts as unset)
+      ok:   merged: HOLD:no-base (SYG_WORKTREE_BASE unresolvable ref fails closed)
+      ok:   reason message: base ref origin/nope (from SYG_WORKTREE_BASE) does not resolve to a commit
+      ok:   merged: HOLD:no-base (--base unresolvable ref fails closed)
+      ok:   reason message: base ref origin/nope (from --base) does not resolve to a commit
+      ok:   --base --apply exits 2 (the flag is not swallowed as the ref)
+      ok:   SYG_WORKTREE_BASE=-x exits 2
+      ok:   --base as the last argument exits 2
+      ok:   --base= exits 2 with '--base needs a ref'
+      ok:   --base '' exits 2 with '--base needs a ref'
+      ok:   text mode with --base: first line contains base: origin/develop
+      ok:   --apply removes SAFE trees (locked one unlocked), deletes branches, prunes; the HOLD tree stays
+      ok:   --apply with zero SAFE trees removes nothing, exits 1, prints the HOLD report
+      ok:   --locks lists stale, fresh and non-empty locks, deletes nothing
+      ok:   --locks-apply deletes only the stale lock
+      ok:   SYG_WORKTREE_LOCK_AGE_MIN raises the age floor
+      ok:   a non-numeric SYG_WORKTREE_LOCK_AGE_MIN falls back to 10
+      ok:   a live git process in the repo holds an otherwise stale lock
+      ok:   subset: SAFE (4: base subsumes the worker's edit plus a later driver edit)
+      ok:   extrahunk: HOLD:dirty (4: a worker hunk the base lacks)
+      ok:   conflict: HOLD:dirty (4: worker and base edit the same line differently)
+      ok:   stagedsubset: SAFE (4: staged-only subset of the base)
+      ok:   stagedextra: HOLD:dirty (4: staged-only hunk the base lacks)
+      ok:   untrackedsubset: SAFE (4: untracked prefix of base's file)
+      ok:   untrackedinterleaved: SAFE (4: untracked file, base adds a line between its lines)
+      ok:   untrackedempty: SAFE (4: an empty untracked file is subsumed by base's file)
+      ok:   untrackedextra: HOLD:untracked-differs (4: untracked file with a line base lacks)
+      ok:   untrackedreorder: HOLD:untracked-differs (4: untracked file, base has the same lines reordered)
+      ok:   untrackednlok: SAFE (4: untracked prefix of a base file without a final newline)
+      ok:   untrackednl: HOLD:untracked-differs (4: base's last shared line lacks the tree's trailing newline)
+      ok:   untrackedbinary: HOLD:untracked-differs (4: untracked binary prefix of base's file)
+      ok:   deletion: HOLD:dirty (4: a deletion the base doesn't have)
+      ok:   binary: HOLD:dirty (4: the subset change in a binary file)
+      ok:   modechmod: HOLD:dirty (4: a worktree mode change the base lacks (content subsumed))
+      ok:   modestaged: HOLD:dirty (4: a staged mode change the base lacks (content subsumed))
+      ok:   modetype: HOLD:dirty (4: a staged file-to-symlink type change, blob unchanged)
+      ok:   hiddenassume: HOLD:hidden (4: an edit hidden by assume-unchanged)
+      ok:   hiddenskip: HOLD:hidden (4: an edit hidden by skip-worktree)
+      ok:   hiddenboth: HOLD:hidden (4: an edit hidden by skip-worktree and assume-unchanged)
+      ok:   reason message: f.txt is marked skip-worktree and assume-unchanged; its edits are not visible
+      ok:   untrackedexec: HOLD:untracked-differs (4: untracked file with base's bytes but the executable bit base lacks)
+      ok:   modeonly: HOLD:dirty (4: chmod +x at base, blob equal to base's)
+      ok:   modeonlystaged: HOLD:dirty (4: staged chmod +x at base, blob equal to base's)
+      ok:   modecontrol: SAFE (4: dirty and staged file equal to base's blob and mode)
+      ok:   nofile: HOLD:ignored (5: no .claude/worktree-regenerable on base: dist/ holds)
+      ok:   nofile: SAFE (5: the nofile twin once base lists dist)
+      ok:   regenok: SAFE (5: base lists dist and .husky/_ (after a malformed line))
+      ok:   regenother: HOLD:ignored (5: other/ is not listed on base (main's working copy is not read))
+      ok:   widened: HOLD:dirty,ignored (5: the tree's own widened list is not honoured)
+      ok:   envfiles: HOLD:ignored (5: files/ without the env)
+      ok:   envok: SAFE (5: .env byte-equal to base's .env.example)
+      ok:   envdiff: HOLD:ignored (5: .env differs from its template)
+      ok:   tmplmissing: HOLD:ignored (5: the declared template is absent on base)
+      ok:   5: each malformed line warns once on stderr
+      ok:   envfiles: SAFE (5: SYG_WORKTREE_REGENERABLE='files')
+      ok:   envfiles: SAFE (5: SYG_WORKTREE_REGENERABLE entries after a newline are honoured)
+      ok:   5: the template reason names paths only, never the file's content
+      ok:   5: --json for a regenerable-SAFE tree has the shape of a plain SAFE tree
+      ok:   cregensafe: SAFE (5: collapsed dist/ passes when every inner path is declared (dist/cache/))
+      ok:   cregenother: HOLD:ignored (5: collapsed dist/ holds an undeclared inner path)
+      ok:   cregenempty: SAFE (5: an empty ignored dist/ is listed collapsed but has no inner path to fail)
+      ok:   cregengen: SAFE (5: a glob naming the collapsed directory itself covers its subtree)
+      ok:   cregendeep: SAFE (5: a dir-glob covers deeper inner paths (ancestor match))
+      ok:   cregentmplsame: SAFE (5: a template key under a collapsed dir, byte-equal)
+      ok:   cregentmpldiff: HOLD:ignored (5: a template key under a collapsed dir, differing bytes)
+      ok:   cregenpycache: SAFE (5: a cache-named ancestor dir passes under a collapsed entry)
+      ok:   cregenfifo: SAFE (5: a fifo and a symlink inner path pass under a collapsed entry (files+symlinks are the content model))
+      ok:   cregennm: SAFE (5: a cache-named collapsed entry passes as a whole without enumeration (node_modules))
+      ok:   cregenfail: HOLD:gitfile (5: an unreadable inner directory holds via the whole-tree gitfile guard before check 5)
+      ok:   5: collapsed-entry hold messages name the failing inner path and its template
+      ok:   secret: HOLD:ignored (5: base lists *, .* and **: an ignored .env still holds)
+      ok:   5: each match-all glob warns once on stderr
+      ok:   secret: HOLD:ignored (5: SYG_WORKTREE_REGENERABLE='**' is refused too)
+      ok:   5: the env's match-all glob warns
+      ok:   secret: HOLD:ignored (5: '*/' is still match-all once its trailing / is dropped)
+      ok:   5: '*/' warns
+      ok:   inside: SAFE (without --all: inside agent tree judged SAFE)
+      ok:   agent-x:  (without --all: outside agent tree absent from JSON)
+      ok:   feature-y:  (without --all: outside non-agent tree absent from JSON)
+      ok:   det:  (without --all: outside detached tree absent from JSON)
+      ok:   inside: SAFE (--all: inside agent tree SAFE)
+      ok:   agent-x: SAFE (--all: outside agent tree SAFE)
+      ok:   feature-y: HOLD:branch-name (--all: outside non-agent tree HOLD:branch-name)
+      ok:   det: HOLD:detached-outside (--all: outside detached tree HOLD:detached-outside)
+      ok:   allrepo:  (--all: main checkout is never listed)
+      ok:   --all text: summary counts 4, inside relative, outside absolute
+      ok:   --all --apply removes outside SAFE agent tree and its branch; feature-y and det stay
+      ok:   pytestcache: git status --ignored=matching lists .pytest_cache/README.md individually
+      ok:   lockrapid: HOLD:lock-unparsable (lock reason 'rapid 99999' does not parse as a dead pid)
+      ok:   cachenotes: HOLD:ignored (node_modules/mine/notes.log holds (leaf is not cache name))
+      ok:   cachehand: HOLD:ignored (data/node_modules/hand-written.log holds (leaf is not cache name))
+      ok:   midrebase: HOLD:in-progress (mid-rebase worktree holds)
+      ok:   midmerge: HOLD:in-progress (mid-merge worktree holds)
+      ok:   midcherry: HOLD:in-progress (mid-cherry-pick worktree holds)
+      ok:   midseq: HOLD:in-progress (sequencer with no CHERRY_PICK_HEAD holds)
+      ok:   pytestcache: SAFE (.pytest_cache self-ignored stays SAFE)
+      ok:   cleanlinked: SAFE (main-tree rebase does not hold a linked tree)
+      ok:   midrebase: HOLD:in-progress (batched --git-path with a wrong line count falls back to the per-op loop (mid-rebase))
+      ok:   midmerge: HOLD:in-progress (batched --git-path with a wrong line count falls back to the per-op loop (mid-merge))
+      ok:   pytestcache: SAFE (batched --git-path fallback keeps a clean tree SAFE)
+      ok:   midrebase: HOLD:in-progress (batched --git-path fast path detects mid-rebase)
+      ok:   midmerge: HOLD:in-progress (batched --git-path fast path detects mid-merge)
+      ok:   pytestcache: SAFE (batched --git-path fast path keeps a clean tree SAFE)
+      ok:   batched --git-path fast path: 9 multi calls, no per-op single calls
+      ok:   midrebase: HOLD:in-progress (batched --git-path with rc 1 and absent paths falls back (mid-rebase))
+      ok:   midmerge: HOLD:in-progress (batched --git-path with rc 1 and absent paths falls back (mid-merge))
+      ok:   pytestcache: SAFE (batched --git-path rc 1 fallback keeps a clean tree SAFE)
+      ok:   wtorphan: HOLD:worktree-refs (batched for-each-ref fast path detects orphan refs/worktree)
+      ok:   wtclean: SAFE (batched for-each-ref fast path keeps a clean tree SAFE)
+      ok:   batched for-each-ref fast path: 2 multi calls, no per-namespace single calls
+      ok:   batched for-each-ref rc 1 fallback keeps verdicts
+      ok:   batched for-each-ref fallback preserves per-namespace error hold
+      ok:   lshidden: HOLD:hidden (batched ls-files -v -s fast path detects assume-unchanged)
+      ok:   lsclean: SAFE (batched ls-files -v -s fast path keeps a clean tree SAFE)
+      ok:   batched ls-files -v -s fast path: 2 vs calls, no standalone -v/-s calls
+      ok:   batched ls-files -v -s rc 1 fallback keeps verdicts
+      warning: re-init: ignored --initial-branch=main
+      ok:   subclean: SAFE (clean initialised submodule at recorded commit with remote stays SAFE)
+      ok:   subuntracked: HOLD:submodule (untracked file in initialised submodule holds)
+      ok:   subbranch: HOLD:submodule (submodule branch commit with gitlink unchanged holds)
+      ok:   substash: HOLD:submodule (stash in submodule holds)
+      ok:   subcustomref: HOLD:submodule (custom ref commit in submodule holds)
+      ok:   subreflog: HOLD:submodule (reflog-only commit in submodule holds)
+      ok:   subnogit: HOLD:submodule (populated gitlink directory with no .git holds)
+      ok:   subnested: HOLD:submodule (nested submodule stash holds)
+      ok:   subhead: HOLD:submodule (clean pushed submodule detached at different commit than gitlink holds)
+      ok:   subhead: hold reason names HEAD differs from recorded gitlink
+      ok:   subnestedhead: HOLD:submodule (nested clean pushed submodule detached at different commit than gitlink holds)
+      ok:   subnestedhead: hold reason names sub/nested HEAD differs from recorded gitlink
+      ok:   substaged: HOLD:dirty (staged submodule gitlink bump still holds as dirty via diff --cached)
+      ok:   subfile: HOLD:submodule (regular file replacing gitlink path holds)
+      ok:   subfile: hold reason names path is not a directory
+      ok:   subuntracked: HOLD:submodule (status.showUntrackedFiles=no in global config with untracked file in submodule still holds)
+      ok:   subbranch: --apply keeps trees with submodule holds while removing clean sibling
+      ok:   fsmbad: HOLD:gitfile (repointed .git with core.fsmonitor holds as gitfile)
+      ok:   fsmclean: SAFE (clean sibling alongside repointed tree is still SAFE)
+      ok:   safe-worktree-clean dry run did not fire core.fsmonitor marker
+      ok:   safe-worktree-clean --apply keeps held gitfile tree without firing core.fsmonitor and removes SAFE sibling
+      ok:   positive control: direct git -C status on repointed tree fires core.fsmonitor marker
+      ok:   fsmnestbad: HOLD:gitfile (nested real .git with core.fsmonitor holds as gitfile)
+      ok:   safe-worktree-clean dry run did not fire nested core.fsmonitor marker
+      ok:   safe-worktree-clean --apply keeps held nested-gitfile tree without firing core.fsmonitor
+      ok:   positive control: direct git -C status on staged nested repo fires core.fsmonitor marker
+      ok:   fsmplantbad: HOLD:gitfile (planted repo at sub/ (no .git) holds as gitfile)
+      ok:   safe-worktree-clean dry run did not fire planted repo core.fsmonitor marker
+      ok:   safe-worktree-clean --apply keeps held planted-repo tree without firing core.fsmonitor
+      ok:   positive control: direct git -C sub status on planted repo fires core.fsmonitor marker
+      ok:   fsmsymbad: gitlink at a symlink to a repo outside the tree holds as gitfile ('HOLD:dirty,gitfile')
+      ok:   safe-worktree-clean dry run did not fire symlinked-gitlink core.fsmonitor marker
+      ok:   safe-worktree-clean --apply keeps the held symlinked-gitlink tree without firing core.fsmonitor (rc=1)
+      ok:   positive control: direct git -C sub status through the symlink fires core.fsmonitor marker
+      ok:   fsmsymdirbad: gitlink under a symlink that resolves outside the tree holds as gitfile ('HOLD:dirty,untracked-new,gitfile')
+      ok:   safe-worktree-clean dry run did not fire symlinked-parent core.fsmonitor marker
+      ok:   safe-worktree-clean --apply keeps the held symlinked-parent tree without firing core.fsmonitor (rc=1)
+      ok:   positive control: direct git -C a/crafted status through the symlink fires core.fsmonitor marker
+      ok:   fsmsyminnerbad: gitlink at a symlink to an in-tree directory holds as gitfile ('HOLD:dirty,untracked-new,gitfile')
+      ok:   --only <tree1> dry run lists only tree1
+      ok:   --only relative path from repo root works
+      ok:   --only=<tree2> dry run lists only tree2
+      ok:   --only <nonexistent path> exits 2 with message and removes nothing
+      ok:   --only <tree1> --apply removes tree1 and its branch, tree2 and its branch still exist
+      ok:   --only <tree3> --apply on HOLD tree exits 1, keeps tree3 and branch, reports HOLD:lock-unparsable
+      ok:   two --only flags dry run lists both tree2 and tree3 as SAFE
+      ok:   --json --only <tree2> has one worktrees entry ending with /tree2 and verdict SAFE
+      ok:   --only <tree2> --locks still lists tree3's stale index.lock
+      ok:   --only <nosuch> --locks-apply exits 2 before --locks runs and leaves the lock in place
+      ok:   --only <outside-tree> without --all exits 2 with not-judged message
+      ok:   --all --only <outside-tree> dry run names outside-tree and no other tree
+      ok:   recursive-rm-guard passes: safe-worktree-clean --repo /srv/team/myrepo --apply
+      ok:   cache-rm-redirect passes: safe-worktree-clean --repo /srv/team/myrepo --apply
+      ok:   recursive-rm-guard passes: safe-worktree-clean --repo ~/src/node_modules-demo --apply
+      ok:   cache-rm-redirect passes: safe-worktree-clean --repo ~/src/node_modules-demo --apply
+      ok:   recursive-rm-guard passes: safe-worktree-clean --repo /srv/myrepo --locks-apply --apply
+      ok:   cache-rm-redirect passes: safe-worktree-clean --repo /srv/myrepo --locks-apply --apply
+      ok:   recursive-rm-guard passes: cd /srv/myrepo && safe-worktree-clean --apply --repo .
+      ok:   cache-rm-redirect passes: cd /srv/myrepo && safe-worktree-clean --apply --repo .
+      ok:   --help prints usage
+      ok:   unknown argument exits 2
+      ok:   --dry-run exits 2 with a hint and a short usage (TASK-94)
+      ok:   an unknown argument prints a short usage, not the full header (TASK-94)
+      ok:   a bare-name --only suggests the tree's absolute path (TASK-94)
+      ok:   a non-repo --repo exits 2
+      ok:   --json carries base and locks
+      ok:   batched ls-files -v -s malformed output falls back to ls-files -v -z and ls-files -u (unmerged index not approvable)
+PASS  scanner-parity
+PASS  scope-drift
+PASS  scratch-dir
+PASS  security-sweep
+PASS  session-context
+PASS  session-events
+PASS  session-extract
+PASS  session-log
+PASS  session-stalled
+PASS  seyag-git-hooks
+PASS  shell-state
+PASS  shell-syntax
+PASS  shell_quotes
+PASS  shellcheck-gate
+PASS  skill-body-cap
+PASS  skill-name-lint
+PASS  split-scout
+PASS  statusline-reuse
+PASS  statusline
+PASS  store-lint
+PASS  suite-time
+PASS  test-tiers
+PASS  tr-locale
+PASS  usage-sweep
+PASS  week-burn-window
+PASS  whitespace-only-diff
+PASS  worker-sandbox
+PASS  worker-tree-check
+PASS  worktree-backup-prune
+PASS  worktree-gitfile-check
+PASS  worktree-transfer
+PASS  zai-usage
+---
+203 passed, 3 failed (of 206)
+== slowpipe
+      1 ? -> classifier-ledger.sh [bash /home/cloudtest/cloud/repo/plugins/seyag/hooks/classifier-ledger.probe.sh ]
+      1 ? -> classifier-ledger.sh [bash /home/cloudtest/cloud/repo/plugins/seyag/hooks/zz-oldledger.probe.sh ]
+      1 ? -> launch-record.sh [bash /home/cloudtest/cloud/repo/plugins/seyag/hooks/launch-record.probe.sh ]
+      3 ? -> route-check.sh [bash /home/cloudtest/cloud/repo/plugins/seyag/hooks/route-check.probe.sh ]
+      1 backlog-priority-guard.probe.sh:297 0 106 -> backlog-priority-guard.sh [bash /home/cloudtest/cloud/repo/plugins/seyag/hooks/backlog-priority-guard.probe.sh ]
+      1 cloud-gate.probe.sh:0 317 -> cloud-gate.sh [bash /home/cloudtest/cloud/repo/tests/cloud-gate.probe.sh ]
+      1 cloud-guard.probe.sh:0 337 -> cloud-guard.sh [/bin/bash -c [ "${CLAUDE_CODE_REMOTE:-}" = true ] || exit 0; f="$CLAUDE_PROJECT_DIR/.claude/hooks/cloud-guard.sh"; [ -r "$f" ] || f="${CLOUD_GUARD_STATE:-/tmp/cloud-guard}/cloud-guard"; [ -r "$f" ] && bash "$f" --session-start || true ]
+      1 cloud-guard.probe.sh:0 337 -> cloud-guard.sh [/bin/bash -c [ "${CLAUDE_CODE_REMOTE:-}" = true ] || exit 0; f="$CLAUDE_PROJECT_DIR/.claude/hooks/cloud-guard.sh"; [ -r "$f" ] || f="${CLOUD_GUARD_STATE:-/tmp/cloud-guard}/cloud-guard"; [ -r "$f" ] && bash "$f" --user-prompt-submit || true ]
+      1 cloud-guard.probe.sh:0 337 -> cloud-guard.sh [/bin/bash -c [ "${CLAUDE_CODE_REMOTE:-}" = true ] || exit 0; f="$CLAUDE_PROJECT_DIR/.claude/hooks/cloud-guard.sh"; [ -r "$f" ] || f="${CLOUD_GUARD_STATE:-/tmp/cloud-guard}/cloud-guard"; [ -r "$f" ] || { echo "cloud-guard: missing (no .claude/hooks/cloud-guard.sh in the project and no state copy): every tool call is blocked" >&2; exit 2; }; bash "$f" --pre-tool-use || exit 2 ]
+      1 cloud-guard.probe.sh:0 467 -> cloud-guard.sh [/bin/bash -c [ "${CLAUDE_CODE_REMOTE:-}" = true ] || exit 0; f="$CLAUDE_PROJECT_DIR/.claude/hooks/cloud-guard.sh"; [ -r "$f" ] || f="${CLOUD_GUARD_STATE:-/tmp/cloud-guard}/cloud-guard"; [ -r "$f" ] || { echo "cloud-guard: missing (no .claude/hooks/cloud-guard.sh in the project and no state copy): every tool call is blocked" >&2; exit 2; }; bash "$f" --pre-tool-use || exit 2 ]
+      1 cloud-guard.probe.sh:0 470 -> cloud-guard.sh [/bin/bash -c [ "${CLAUDE_CODE_REMOTE:-}" = true ] || exit 0; f="$CLAUDE_PROJECT_DIR/.claude/hooks/cloud-guard.sh"; [ -r "$f" ] || f="${CLOUD_GUARD_STATE:-/tmp/cloud-guard}/cloud-guard"; [ -r "$f" ] && bash "$f" --user-prompt-submit || true ]
+      1 cloud-guard.probe.sh:0 50 -> cloud-guard.sh [bash /home/cloudtest/cloud/repo/tests/cloud-guard.probe.sh ]
+      1 cloud-guard.probe.sh:109 0 45 -> cloud-guard.sh [bash /home/cloudtest/cloud/repo/tests/cloud-guard.probe.sh ]
+      1 hook-wiring.probe.sh:0 316 -> ask-pretext-reminder.sh [/bin/sh /home/cloudtest/cloud/repo/tests/spshim/bash /tmp/tmp.TvxUa9NBf9/single-hook.rlH7tG/hooks/run.sh ask-pretext-reminder ]
+      1 hook-wiring.probe.sh:0 316 -> run.sh [bash /home/cloudtest/cloud/repo/tests/hook-wiring.probe.sh ]
+      1 hook-wiring.probe.sh:0 327 -> ask-pretext-reminder.sh [/bin/sh /home/cloudtest/cloud/repo/tests/spshim/bash /tmp/tmp.TvxUa9NBf9/single-hook.rlH7tG/hooks/run.sh ask-pretext-reminder ]
+      1 hook-wiring.probe.sh:0 327 -> run.sh [bash /home/cloudtest/cloud/repo/tests/hook-wiring.probe.sh ]
+      1 hook-wiring.probe.sh:0 342 -> run.sh [bash /home/cloudtest/cloud/repo/tests/hook-wiring.probe.sh ]
+      1 hook-wiring.probe.sh:0 680 -> recursive-rm-guard.sh [bash /home/cloudtest/cloud/repo/tests/hook-wiring.probe.sh ]
+      1 hook-wiring.probe.sh:0 710 -> recursive-rm-guard.sh [/bin/sh /home/cloudtest/cloud/repo/tests/spshim/bash /tmp/tmp.TvxUa9NBf9/sy-i/hooks/../hooks/run.sh recursive-rm-guard ]
+      1 hook-wiring.probe.sh:0 710 -> run.sh [bash /home/cloudtest/cloud/repo/tests/hook-wiring.probe.sh ]
+      1 hook-wiring.probe.sh:643 0 619 -> recursive-rm-guard.sh [/bin/sh /home/cloudtest/cloud/repo/tests/spshim/bash /tmp/tmp.TvxUa9NBf9/sy-b/hooks/run.sh recursive-rm-guard ]
+      1 hook-wiring.probe.sh:643 0 619 -> run.sh [bash /home/cloudtest/cloud/repo/tests/hook-wiring.probe.sh ]
+      1 hook-wiring.probe.sh:652 0 619 -> recursive-rm-guard.sh [/bin/sh /home/cloudtest/cloud/repo/tests/spshim/bash /tmp/tmp.TvxUa9NBf9/sy-c/hooks/run.sh recursive-rm-guard ]
+      1 hook-wiring.probe.sh:652 0 619 -> run.sh [bash /home/cloudtest/cloud/repo/tests/hook-wiring.probe.sh ]
+      1 hook-wiring.probe.sh:654 0 619 -> recursive-rm-guard.sh [/bin/sh /home/cloudtest/cloud/repo/tests/spshim/bash /tmp/tmp.TvxUa9NBf9/sy-c/hooks/run.sh recursive-rm-guard ]
+      1 hook-wiring.probe.sh:654 0 619 -> run.sh [bash /home/cloudtest/cloud/repo/tests/hook-wiring.probe.sh ]
+      1 hook-wiring.probe.sh:661 0 619 -> recursive-rm-guard.sh [/bin/sh /home/cloudtest/cloud/repo/tests/spshim/bash /tmp/tmp.TvxUa9NBf9/sy-d/hooks/run.sh recursive-rm-guard ]
+      1 hook-wiring.probe.sh:661 0 619 -> run.sh [bash /home/cloudtest/cloud/repo/tests/hook-wiring.probe.sh ]
+      1 hook-wiring.probe.sh:672 0 623 -> recursive-rm-guard.sh [/bin/sh /home/cloudtest/cloud/repo/tests/spshim/bash /tmp/tmp.TvxUa9NBf9/sy-e/hooks/run.sh recursive-rm-guard ]
+      1 hook-wiring.probe.sh:672 0 623 -> run.sh [bash /home/cloudtest/cloud/repo/tests/hook-wiring.probe.sh ]
+      1 hook-wiring.probe.sh:701 0 619 -> recursive-rm-guard.sh [/bin/sh /home/cloudtest/cloud/repo/tests/spshim/bash /tmp/tmp.TvxUa9NBf9/sy-h/hooks/run.sh recursive-rm-guard ]
+      1 hook-wiring.probe.sh:701 0 619 -> run.sh [bash /home/cloudtest/cloud/repo/tests/hook-wiring.probe.sh ]
+      5 replay-stop-hook.probe.sh:0 194 -> fixture-armed.sh [python3 - /tmp/tmp.Gh2d3vIgoY/proj-slug/session1.jsonl fixture-armed /tmp/tmp.Fa6o6A0hUG/plugins/seyag/hooks/fixture-armed.sh /tmp/tmp.YeobTUPCz0/window.jsonl /tmp/tmp.YeobTUPCz0/results proj-slug /tmp/tmp.YeobTUPCz0/state/proj-slug/session1 /tmp/tmp.YeobTUPCz0/runtime/proj-slug/session1 ]
+      5 replay-stop-hook.probe.sh:0 200 -> fixture-armed.sh [python3 - /tmp/tmp.Gh2d3vIgoY/proj-slug/session1.jsonl fixture-armed /tmp/tmp.Fa6o6A0hUG/plugins/seyag/hooks/fixture-armed.sh /tmp/tmp.doT8iABB16/window.jsonl /tmp/tmp.doT8iABB16/results proj-slug /tmp/tmp.doT8iABB16/state/proj-slug/session1 /tmp/tmp.doT8iABB16/runtime/proj-slug/session1 ]
+      5 replay-stop-hook.probe.sh:0 222 -> fixture-empty.sh [python3 - /tmp/tmp.Gh2d3vIgoY/proj-slug/session1.jsonl fixture-empty /tmp/tmp.dodhCBFAeU/plugins/seyag/hooks/fixture-empty.sh /tmp/tmp.8P30KbMc5C/window.jsonl /tmp/tmp.8P30KbMc5C/results proj-slug /tmp/tmp.8P30KbMc5C/state/proj-slug/session1 /tmp/tmp.8P30KbMc5C/runtime/proj-slug/session1 ]
+      5 replay-stop-hook.probe.sh:0 249 -> fixture-state.sh [python3 - /tmp/tmp.Gh2d3vIgoY/proj-slug/session1.jsonl fixture-state /tmp/tmp.WO0ZFhrwaf/plugins/seyag/hooks/fixture-state.sh /tmp/tmp.aeSH9k9SnF/window.jsonl /tmp/tmp.aeSH9k9SnF/results proj-slug /tmp/tmp.aeSH9k9SnF/state/proj-slug/session1 /tmp/tmp.aeSH9k9SnF/runtime/proj-slug/session1 ]
+      5 replay-stop-hook.probe.sh:0 256 -> fixture-state.sh [python3 - /tmp/tmp.Gh2d3vIgoY/proj-slug/session1.jsonl fixture-state /tmp/tmp.WO0ZFhrwaf/plugins/seyag/hooks/fixture-state.sh /tmp/tmp.wWKgkhfg5B/window.jsonl /tmp/tmp.wWKgkhfg5B/results proj-slug /tmp/tmp.wWKgkhfg5B/state/proj-slug/session1 /tmp/tmp.wWKgkhfg5B/runtime/proj-slug/session1 ]
+      5 replay-stop-hook.probe.sh:0 283 -> fixture-files.sh [python3 - /tmp/tmp.Gh2d3vIgoY/proj-slug/session1.jsonl fixture-files /tmp/tmp.6n1bAMXlSB/plugins/seyag/hooks/fixture-files.sh /tmp/tmp.xTsCntBVSV/window.jsonl /tmp/tmp.xTsCntBVSV/results proj-slug /tmp/tmp.xTsCntBVSV/state/proj-slug/session1 /tmp/tmp.xTsCntBVSV/runtime/proj-slug/session1 ]
+      1 run.probe.sh:155 0 49 -> fake-arg.sh [/bin/sh /home/cloudtest/cloud/repo/tests/spshim/bash /tmp/tmp.Ct3ZAIUSgr/plugin/hooks/run.sh fake-arg ]
+      1 run.probe.sh:155 0 49 -> run.sh [bash /home/cloudtest/cloud/repo/plugins/seyag/hooks/run.probe.sh ]
+      1 run.probe.sh:160 0 49 -> fake-arg.sh [/bin/sh /home/cloudtest/cloud/repo/tests/spshim/bash /tmp/tmp.Ct3ZAIUSgr/plugin/hooks/run.sh fake-arg ]
+      1 run.probe.sh:160 0 49 -> run.sh [bash /home/cloudtest/cloud/repo/plugins/seyag/hooks/run.probe.sh ]
+      1 run.probe.sh:165 0 49 -> fake-arg.sh [/bin/sh /home/cloudtest/cloud/repo/tests/spshim/bash /tmp/tmp.Ct3ZAIUSgr/plugin/hooks/run.sh fake-arg ]
+      1 run.probe.sh:165 0 49 -> run.sh [bash /home/cloudtest/cloud/repo/plugins/seyag/hooks/run.probe.sh ]
+      1 run.probe.sh:170 0 49 -> fake-arg.sh [/bin/sh /home/cloudtest/cloud/repo/tests/spshim/bash /tmp/tmp.Ct3ZAIUSgr/plugin/hooks/run.sh fake-arg ]
+      1 run.probe.sh:170 0 49 -> run.sh [bash /home/cloudtest/cloud/repo/plugins/seyag/hooks/run.probe.sh ]
+      1 run.probe.sh:175 0 49 -> fake-arg.sh [/bin/sh /home/cloudtest/cloud/repo/tests/spshim/bash /tmp/tmp.Ct3ZAIUSgr/plugin/hooks/run.sh fake-arg ]
+      1 run.probe.sh:175 0 49 -> run.sh [bash /home/cloudtest/cloud/repo/plugins/seyag/hooks/run.probe.sh ]
+== slowpipe end
