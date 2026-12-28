@@ -8,9 +8,10 @@ timeout, a start failure or a kill by a signal says nothing about the repo, and
 reading it as "nothing to check" lets an outbound command run unchecked.
 
 Each helper keeps returning what it always returned and also calls `note` for a
-call that did not answer. private-term-guard.sh and session-url-gate.sh call
-`arm(budget)` right after importing this module, collect their items, read
-`unanswered()` and block when it is not empty. Every other consumer
+call that did not answer. private-term-guard.sh, session-url-gate.sh and
+push-bypass-guard.sh call `arm(budget)` before their first git call, make their
+git calls, read `unanswered()` and block when it is not empty. Every other
+consumer
 (temporal-marker-guard, bin/seyag-git-hooks, push_tree, ...) never arms,
 ignores the record and keeps its own limits: its behaviour is unchanged.
 
@@ -52,7 +53,7 @@ _deadline = [None]  # a time.monotonic() value; None: no deadline
 def arm(budget=None):
     """Opt this process in: the knob applies, the breaker works and, given a
     `budget` (seconds from now that git work may run), one deadline caps every
-    call. Called by the two guards that block on the record."""
+    call. Called by the three guards that block on the record."""
     _armed[0] = True
     _deadline[0] = None if budget is None else time.monotonic() + budget
 

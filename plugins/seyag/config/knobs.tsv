@@ -73,7 +73,7 @@ SYG_AGY_TRANSCRIPT_EVENTS	user	session	Stop	agy events whose transcript agy_adap
 SYG_ALLOW_BROAD_WALK	command	guards	unset	Set to 1 in the command text to bypass broad-walk-guard for an intentional broad filesystem walk.	-
 SYG_ALLOW_CACHE_RM	command	guards	unset	Set to 1 in front of the deleting command to bypass cache-rm-redirect for that owner-approved cache deletion alone.	-
 SYG_ALLOW_COMMIT_BRANCH	internal	guards	unset	Example per-command bypass assignment in the command text mentioned in lib/branch_switch.py docstring; not read by a hook.	-
-SYG_ALLOW_DIRECT_PUSH	user	guards	unset	Set to 1 in the environment of a git push, on the owner's word, to bypass the pre-push direct-push check (a hook cannot tell a command prefix from an export). Environment only (not config.toml).	envonly
+SYG_ALLOW_DIRECT_PUSH	user	guards	unset	Set to 1 in a git push's environment, on the owner's word, to bypass the pre-push direct-push check, and in a command's own prefix to bypass push-bypass-guard. Environment only (not config.toml).	envonly
 SYG_ALLOW_ENV_PRINT	command	guards	unset	Set to 1 in a pipeline segment's words in the command text to bypass env-print-guard for an owner-approved dump.	-
 SYG_ALLOW_GREP_DOLLAR	command	guards	unset	Set to 1 in the command text to bypass grep-escaped-dollar-guard.	-
 SYG_ALLOW_HEREDOC_EDIT	command	guards	unset	Set to 1 in the command text — prefixing the command, or as a SYG_ALLOW_HEREDOC_EDIT=1; statement (optionally with export) before it — to bypass python-heredoc-edit-guard.	-
@@ -174,7 +174,7 @@ SYG_EXTRA_USAGE_BUDGET_CMD	user	usage	unset	Shell command printing the extra-usa
 SYG_EXTRA_USAGE_BUDGET_CMD_TIMEOUT	internal	usage	10	Timeout in seconds (positive integer) for SYG_EXTRA_USAGE_BUDGET_CMD in claude-usage.	-
 SYG_EXTRA_USAGE_BUDGET_USD	user	usage	unset	Static extra-usage budget in USD (non-negative decimal) for claude-usage and statusline.	host
 SYG_EXTRA_USAGE_TOML	user	statusline	unset	Path to a TOML file with bought_usd and optional used_usd_at_anchor read on each statusline render.	path
-SYG_FAIL_CLOSED_HOOKS	user	session	prose:hooks marked onFailure block in events.json (11 PreToolUse guards)	Whitespace- or comma-separated hook names that fail closed on timeout or crash in run.sh (empty or none disables; unset uses hooks marked onFailure block in events.json, fallback hooks.json).	host
+SYG_FAIL_CLOSED_HOOKS	user	session	prose:hooks marked onFailure block in events.json (12 PreToolUse guards)	Whitespace- or comma-separated hook names that fail closed on timeout or crash in run.sh (empty or none disables; unset uses hooks marked onFailure block in events.json, fallback hooks.json).	host
 SYG_FORCE_PUSH_ALLOW	user	guards	unset	Whitespace- or comma-separated branch name patterns (fnmatch wildcards) a project sanctions for force pushes past force-push-guard; the remote's default branch never matches.	-
 SYG_FORCE_PUSH_ALLOW_MODE	user	guards	any	With SYG_FORCE_PUSH_ALLOW set: `any` (or empty) passes every force form on allowed branches; any other value (use `lease`) passes only --force-with-lease there, and -f, --force, +refspec still ask.	-
 SYG_FP_TEMP_ROOTS_OVERRIDE	internal	guards	unset	Test seam: replaces force-push-guard's temp-root list (newline-separated; empty means none).	-
@@ -207,9 +207,9 @@ SYG_HEADLESS_OFF_HOOKS	internal	session	blocking-question-channel-check turn-end
 SYG_HOMES_CHECK	user	guards	unset	Set to 0 to make homes-check print a disabled line and exit 0 before reading any rows; any other value or unset leaves it on. The CI job reads the repository variable of the same name. Environment only (not config.toml).	envonly
 SYG_HOOK	internal	session	unset	Internal variable holding the resolved hook script path inside run.sh.	-
 SYG_OPTIN_FALLBACK	internal	session	security	Internal fallback list of @optin components kept off when components.tsv cannot be read (pinned to the registry by tests/hook-wiring.probe.sh).	-
-SYG_HOOK_GIT_TIMEOUT_SECONDS	user	guards	unset	Seconds (positive, at most 600) each git call in private-term-guard and session-url-gate may take; unset keeps its own 5-30 s. Also capped by the time left in the hook's budget; a call with none is recorded, not run.	-
+SYG_HOOK_GIT_TIMEOUT_SECONDS	user	guards	unset	Seconds (positive, at most 600) each git call in private-term-guard, session-url-gate and push-bypass-guard may take; unset keeps its own 5-30 s. Also capped by the hook's time left; a call with none is recorded only.	-
 SYG_HOOK_FAIL_CLOSED	internal	session	unset	Set by run.sh on each hook it starts: the fail-closed hook names in that process (empty when none). A check() that raises in a named hook exits 1 with the cause, and run.sh blocks.	-
-SYG_HOOK_TIMEOUT_SECONDS	internal	session	unset	run.sh event mode's per-hook timeout (events.json timeout or SYG_EVENT_HOOK_TIMEOUT, max 600); private-term-guard and session-url-gate bound below it; set only when a timeout binary runs the hook (fork and bundle alike).	-
+SYG_HOOK_TIMEOUT_SECONDS	internal	session	unset	run.sh event mode's per-hook timeout (events.json timeout or SYG_EVENT_HOOK_TIMEOUT, max 600); private-term-guard, session-url-gate and push-bypass-guard bound below it; set only when a timeout binary runs the hook.	-
 SYG_IN_PERSON_SECTION	user	session	In Person	Heading (without the ##) of the role file section claude-role --need --in-person writes and --json reads as .deck: what needs the owner physically present.	-
 SYG_KEYS_CREDS_CMD	internal	misc	systemd-creds	Test seam replacing the systemd-creds command in keys.	-
 SYG_KEYS_LEGACY_FILE	user	misc	unset	Optional read-only plaintext NAME=value fallback file consulted by keys get after the encrypted store.	path

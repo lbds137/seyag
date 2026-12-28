@@ -27,17 +27,23 @@ in force) and bin/seyag-git-hooks status.
     `env --unset HOME`, …; BAD_ALIAS_ENV): an alias that can push past the
     hook.
   - `enforcing`: `active` and `public` and no `bad_aliases`; the pre-push
-    checks only a public repo, so this is when it really guards a push.
+    text checks cover only a public repo, so this is when they really guard a
+    push.
+
+`direct_push_applies(d)`: the pre-push's OTHER check, the direct-push one,
+runs for pushes from `d`: `active`, SYG_DIRECT_PUSH is not `0`, and a remote
+URL or pushurl holds `github.com`. It covers private repos too;
+push-bypass-guard judges by it (`direct_push_judge`, `direct_push_global`).
 
 A git that answers with an error reads as "not set", so a doubt never reads as
 enforcing. A git that does not answer (a timeout, a start failure, a kill by a
 signal) also reads as "not set" here, EXCEPT that `bad_aliases` then reads as
-none, which leans toward enforcing; that is why private-term-guard.sh and
-session-url-gate.sh block on the record in lib/git_unanswered.py, which every
-other caller ignores. In those two guards SYG_HOOK_GIT_TIMEOUT_SECONDS sets
-each call's limit (10 s otherwise), also capped by the time left in the hook's
-budget. Per-directory answers are cached for the
-process (every caller is a short-lived read-only process).
+none, which leans toward enforcing; that is why private-term-guard.sh,
+session-url-gate.sh and push-bypass-guard.sh block on the record in
+lib/git_unanswered.py, which every other caller ignores. In those three guards
+SYG_HOOK_GIT_TIMEOUT_SECONDS sets each call's limit (10 s otherwise), also
+capped by the time left in the hook's budget. Per-directory answers are cached
+for the process (every caller is a short-lived read-only process).
 
 `text_owner_judge(event_cwd, terms_file)`: enforcing AND the global
 `seyag.privateTermsFile` names that terms file, so the pre-push checks
@@ -141,14 +147,16 @@ def public_flag(d):
     return _public[d]
 
 
+def bad_alias_value(value):
+    """An alias `value` (any case) that can push past the hook: it holds one
+    of BAD_ALIAS_PARTS or matches BAD_ALIAS_ENV."""
+    value = value.lower()
+    return any(part in value for part in BAD_ALIAS_PARTS) or bool(BAD_ALIAS_ENV.search(value))
+
+
 def bad_aliases(d):
     out = _git(d, "config", "--get-regexp", r"^alias\.") or ""
-    bad = []
-    for line in out.splitlines():
-        value = line.partition(" ")[2].lower()
-        if any(part in value for part in BAD_ALIAS_PARTS) or BAD_ALIAS_ENV.search(value):
-            bad.append(line)
-    return bad
+    return [line for line in out.splitlines() if bad_alias_value(line.partition(" ")[2])]
 
 
 def hooks_state(d):
@@ -282,3 +290,52 @@ def enforcing(d):
     if d not in _cache:
         _cache[d] = hooks_state(d)["enforcing"]
     return _cache[d]
+
+
+def direct_push_on():
+    """The pre-push's direct-push check is not turned off: `SYG_DIRECT_PUSH`
+    in this process's environment is anything but `0` (unset and empty count
+    as on, as git-hooks/pre-push reads it)."""
+    return os.environ.get("SYG_DIRECT_PUSH", "") != "0"
+
+
+def _github_remote(d):
+    """Some configured remote URL or pushurl of `d` contains `github.com`
+    (any case), the text git-hooks/pre-push tests in the URL it is given."""
+    out = _git(d, "config", "-z", "--get-regexp", r"^remote\..*\.(push)?url$") or ""
+    return any("github.com" in entry.partition("\n")[2].lower() for entry in out.split("\0"))
+
+
+_direct = {}
+
+
+def direct_push_applies(d):
+    """True when the pre-push's direct-push check runs for pushes from `d`:
+    `direct_push_on()`, `d` is in a git repo with a github.com remote
+    (`_github_remote`), and `hooks_state(d)["active"]`. Public or private,
+    bad aliases or none: that check reads neither. Cached per directory."""
+    if d not in _direct:
+        _direct[d] = bool(direct_push_on() and _repo_probe(d)[0] and _github_remote(d)
+                          and hooks_state(d)["active"])
+    return _direct[d]
+
+
+def direct_push_judge(event_cwd):
+    """A cached `applies(d)`: `direct_push_applies(d)`; a `d` outside any git
+    work tree is judged by `event_cwd`'s repo, as `enforcing_judge` does.
+    push-bypass-guard passes it to `prepush_bypasses`."""
+    verdicts = {}
+
+    def applies(d):
+        if d not in verdicts:
+            verdicts[d] = direct_push_applies(d if _inside(d) else event_cwd)
+        return verdicts[d]
+
+    return applies
+
+
+def direct_push_global():
+    """push-bypass-guard's judge for `git config --global|--system` writes:
+    `global_install_present()` and `direct_push_on()`, whatever the cwd and
+    its remotes."""
+    return direct_push_on() and global_install_present()

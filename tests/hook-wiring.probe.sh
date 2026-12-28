@@ -86,7 +86,7 @@ check_root() {
   fi
 
   # Fail-closed parity: every onFailure field in events.json must be "block",
-  # and the exact set of hooks carrying it must match the 11 ruled PreToolUse guards.
+  # and the exact set of hooks carrying it must match the 12 ruled PreToolUse guards.
   # A guard wired under more than one matcher counts once and carries it in each.
   local bad_onfail fc_got fc_want fc_mixed
   bad_onfail=$(jq -r '.hooks[][]?.hooks[]? | select(has("onFailure") and .onFailure != "block") | "\(.command // ""):\(.onFailure)"' "$manifest")
@@ -103,6 +103,7 @@ check_root() {
     pr-merge-review-check \
     private-term-guard \
     publish-gate \
+    push-bypass-guard \
     push-tree-guard \
     recursive-rm-guard \
     session-url-gate \
