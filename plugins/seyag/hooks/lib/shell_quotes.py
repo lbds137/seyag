@@ -96,6 +96,8 @@ import functools
 import re
 import types
 
+from wrapper_shapes import echoed_text, flock_strings, here_strings, is_shell_word, source_strings
+
 
 def _scan_events(text, bash_words=False):
     """Walk `text` once with bash's quote state machine, yielding one event per
@@ -2150,6 +2152,7 @@ def wrapped_command_strings(text):
     A shell reading its script from stdin also counts: its here-string
     (`bash <<< "…"`) and, over-arming on purpose, the arguments of an `echo` or
     `printf` piped straight into it (`echo "…" | bash`).
+    `wrapper_shapes` adds `$SHELL`/globbed `-c`, `source`/`.` and `flock -c`.
 
     PUBLIC because a second caller needs it directly: Tzurot's board-commit-branch-gate.sh
     wants the RAW, unquoted inner string rather than `executed_segments`' already
@@ -2168,7 +2171,7 @@ def _wrapped_strings(pipelines):
     """`wrapped_command_strings` over text already split by `_pipelines`, so
     a caller holding the pipelines does not tokenize the text twice."""
     found = []
-    for pipeline in pipelines:
+    for index, pipeline in enumerate(pipelines):
         upstream = None
         for raw in pipeline:
             argv, info = unwrap_runners(raw)
@@ -2192,36 +2195,20 @@ def _wrapped_strings(pipelines):
                     args = []
                 if args:
                     found.append(args[0])
-            elif name in _WRAPPER_SHELLS:
+            elif name in _WRAPPER_SHELLS or (argv and is_shell_word(argv[0], _WRAPPER_SHELLS)):
                 for j in range(1, len(argv)):
                     if _DASH_C.match(argv[j]):
                         if j + 1 < len(argv):
                             found.append(argv[j + 1])
                         break
                 if _reads_script_from_stdin(argv):
-                    found.extend(_here_strings(argv))
-                    if upstream and upstream[0].rsplit("/", 1)[-1] in ("echo", "printf"):
-                        args = upstream[1:]
-                        while args and re.match(r"^-[neE]+$", args[0]):
-                            args = args[1:]
-                        if args:
-                            found.append(" ".join(args))
+                    found.extend(here_strings(argv) + echoed_text(upstream))
+            elif name == "flock":
+                found.extend(flock_strings(argv))
+            elif argv[:1] in (["source"], ["."]):
+                following = pipelines[index + 1] if index + 1 < len(pipelines) else []
+                found.extend(source_strings(argv, upstream, following))
             upstream = argv
-    return found
-
-
-def _here_strings(argv):
-    """The text of each here-string (`<<< word`, `<<<word`) in `argv`."""
-    found = []
-    for j, word in enumerate(argv):
-        opener = re.match(r"^\d*<<<", word)
-        if not opener:
-            continue
-        if word == opener.group(0):
-            if j + 1 < len(argv):
-                found.append(argv[j + 1])
-        else:
-            found.append(word[opener.end() :])
     return found
 
 
@@ -3196,7 +3183,7 @@ def simple_commands(text):
       the span readers, so it cannot swallow the commands around it;
     - the string argument of a wrapper (`bash -c`, `sh -c`, `zsh -c`, `eval`,
       a `trap` action, `watch`'s joined arguments, also behind a runner such as `sudo`/`timeout`; a
-      here-string or an `echo … |` fed to a shell; `wrapped_command_strings`) is split as
+      here-string or an `echo … |` fed to a shell; `source`, `flock -c`; `wrapped_command_strings`) is split as
       commands in its own right, recursively to `MAX_WRAPPER_DEPTH`.
 
     An UNTERMINATED quote ends the scan where it opens (the `_words` rule):

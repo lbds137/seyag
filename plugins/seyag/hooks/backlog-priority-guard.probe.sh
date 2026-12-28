@@ -206,6 +206,21 @@ run 2 "x=\"bash\"; \$x -c $S"
 run 2 "y=\"\$(echo $S | bash)\""
 run 2 "c=\"bash -c\"; \$c $S"
 run 2 "export c='sh -c'; \$c $S"
+# TASK-429: wrappers that run a single-quoted string, each bare and behind a shell-word decoy.
+for w in "\$SHELL -c $S" "\"\${BASH}\" -c $S" "/bin/ba?h -c $S" "source /dev/stdin <<< $S" \
+  ". <(echo $S)" "echo $S | source /dev/stdin" "flock /tmp/l -c $S" "flock -w 5 /tmp/l --command $S"; do
+  run 2 "$w"
+  run 2 "echo bash; $w"
+done
+# The walker splits `<(…)` from its command; each process-substitution form, and a cd before it.
+run 2 "source <(echo $S)"
+run 2 "source /dev/stdin < <(echo $S)"
+run 2 "true && . <(printf %s $S)"
+run 0 "echo <(echo $S)"
+run 0 "[ -c $S ]"
+run 0 "flock /tmp/l grep -c $S f"
+run 0 'source ./env.sh'
+run 0 '$SHELL script.sh -c'
 # A shell word inside a double-quoted title is prose too (the real TASK-191 shape).
 run 0 "npx backlog task create \"a title about unquoted eval\" --priority low; npx backlog task edit 1 --append-notes 'x \`npx backlog task create foo\` y'"
 run 0 "npx backlog task create \"while bash runs the chain\" --priority low; npx backlog task edit 1 --append-notes 'x \`npx backlog task create foo\` y'"

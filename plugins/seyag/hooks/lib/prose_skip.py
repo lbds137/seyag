@@ -65,7 +65,7 @@ def prose_skip_safe(text):
     `$SHELL` (any form, even as literal text inside single quotes) or a `${!…}` indirection, keeps the old
     behaviour. A shell word outside a backlog argument still catches what it caught before;
     one inside a backlog argument no longer arms the catch for a wrapper the scanner does not
-    know (`source`, `flock -c`; an accepted gap in the guard's header)."""
+    know (`su -c`, `ssh`; an accepted gap in the guard's header)."""
     try:
         regions = _quoted_regions(text)
         if regions is None:

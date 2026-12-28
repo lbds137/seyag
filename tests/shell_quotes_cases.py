@@ -849,6 +849,33 @@ for _label, cmd, want in [
     ('reads watch -x as argv, not a string', "watch -x 'rm -rf x'", []),
     ('reads watch --exec as argv, not a string', "watch --exec 'rm -rf x'", []),
     ('reads watch -tx as argv, not a string', "watch -tx 'rm -rf x'", []),
+    # wrapper_shapes: shells named by a variable or glob.
+    ('returns a $SHELL -c string', "$SHELL -c 'inner cmd'", ['inner cmd']),
+    ('returns a ${BASH} -c string', '"${BASH}" -c \'inner cmd\'', ['inner cmd']),
+    ('returns a defaulted ${SHELL} -c string', '"${SHELL:-/bin/sh}" -c \'inner cmd\'', ['inner cmd']),
+    ('returns a globbed shell -c string', "/bin/ba?h -c 'inner cmd'", ['inner cmd']),
+    ('reads a bare * as no shell', "* -c 'inner cmd'", []),
+    ('reads [ as no shell', "[ -c 'inner cmd' ]", []),
+    ('reads $SHELLX as no shell', "$SHELLX -c 'inner cmd'", []),
+    ('returns nothing for a $SHELL script', '$SHELL script.sh -c', []),
+    # source and .
+    ('returns a sourced here-string', "source /dev/stdin <<< 'inner cmd'", ['inner cmd']),
+    ('returns an echo piped into .', "echo -n 'inner cmd' | . /dev/fd/0", ['inner cmd']),
+    ('returns a sourced process substitution', ". <(echo 'inner cmd')", ['inner cmd']),
+    ('returns a redirected process substitution',
+     "source /proc/self/fd/0 < <(printf 'inner cmd')", ['inner cmd']),
+    ('returns nothing for a sourced file', 'source ./env.sh', []),
+    ('returns nothing for a sourced file given a here-string', "source ./env.sh <<< 'inner cmd'", []),
+    ('returns nothing for a sourced file given a substitution', "source ./env.sh <(echo 'inner cmd')", []),
+    ('returns nothing for a sourced non-echo substitution', "source <(completion 'inner cmd')", []),
+    ('returns nothing for a sourced substitution pipeline', "source <(echo 'inner cmd' | sed s/a/b/)", []),
+    ('reads echo piped to a sourced file as data', "echo 'inner cmd' | source ./env.sh", []),
+    # flock
+    ('returns a flock -c command', "flock /tmp/l -c 'inner cmd'", ['inner cmd']),
+    ('returns a flock --command after -w', "flock -w 5 /tmp/l --command 'inner cmd'", ['inner cmd']),
+    ('returns a flock --command= value', "flock --timeout=5 /tmp/l --command='inner cmd'", ['inner cmd']),
+    ('returns a flock -c after a valued cluster', "flock -xw 5 /tmp/l -c 'inner cmd'", ['inner cmd']),
+    ('returns nothing for the -c of the locked program', "flock /tmp/l grep -c 'inner cmd' f", []),
 ]:
     check_equal('wrapped_command_strings: ' + _label, wrapped_command_strings(cmd), want)
 check_equal(

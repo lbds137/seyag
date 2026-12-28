@@ -747,7 +747,7 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
                         )
         return matched
 
-    def _run_pipeline(stages, in_worlds):
+    def _run_pipeline(stages, in_worlds, inside):
         if len(stages) == 1:
             argv = stages[0]
             matched = _take_matched(argv, in_worlds)
@@ -759,6 +759,10 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
             p_s, p_f = _dedup(p_s), _dedup(p_f)
             if depth < MAX_WRAPPER_DEPTH:
                 joined = shlex.join(argv)
+                # `. <(echo …)` runs what the command inside prints; that
+                # command is the next piece, so hand the splitter both.
+                if inside and argv[-1] == "<" and unwrap_runners(argv)[0][:1] in (["."], ["source"]):
+                    joined += f" ({shlex.join(inside)})"
                 wrap_worlds = _dedup(p_f + p_s) or [w.copy() for w in in_worlds]
                 for inner in wrapped_command_strings(joined):
                     for w in wrap_worlds:
@@ -795,7 +799,10 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
                     )
         return [w.copy() for w in acc], [w.copy() for w in acc]
 
-    for piece, op in pieces:
+    for piece_index, (piece, op) in enumerate(pieces):
+        # The words a `(` opens onto, when one command closes it again.
+        following = pieces[piece_index + 1 : piece_index + 2] if op == "(" else []
+        inside = following[0][0] if following and following[0][1] == ")" else []
         idx = 0
         while idx < len(piece) and not isinstance(piece[idx], _Op):
             w = piece[idx]
@@ -874,18 +881,18 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
         if stages:
             if list_op is None or list_op == "&&":
                 piece_worlds = [_anchor_snapshot(st) for st in S]
-                p_s, p_f = _run_pipeline(stages, S)
+                p_s, p_f = _run_pipeline(stages, S, inside)
                 S = p_s
                 F = _dedup(F + p_f)
             else:
                 if F:
                     piece_worlds = [_anchor_snapshot(st) for st in F]
-                    p_s, p_f = _run_pipeline(stages, F)
+                    p_s, p_f = _run_pipeline(stages, F, inside)
                     S = _dedup(S + p_s)
                     F = p_f
                 else:
                     piece_worlds = [_anchor_snapshot(st) for st in list_entry]
-                    _run_pipeline(stages, [st.copy() for st in list_entry])
+                    _run_pipeline(stages, [st.copy() for st in list_entry], inside)
         else:
             piece_worlds = [_anchor_snapshot(st) for st in (S or list_entry or worlds)]
         piece_records.append((piece, op, piece_worlds))
