@@ -439,6 +439,25 @@ row("18. AGY_STEP_TYPES contains the 5 real step types and excludes SYSTEM_MESSA
     and "SYSTEM_MESSAGE" not in at.AGY_STEP_TYPES,
     at.AGY_STEP_TYPES)
 
+# 19. timestamp copied from created_at on every record kind (TASK-426)
+call19 = [{"name": "run_command", "args": {"CommandLine": "true"}}]
+steps19 = [user(0, "hi"), planner(1, content="ok", calls=call19), generic(2)]
+for n, s in enumerate(steps19):
+    s["created_at"] = f"2026-01-01T00:0{n}:00Z"
+recs19, _ = at.convert_records(steps19, None)
+got19 = [r.get("timestamp") for r in recs19]
+row("19. timestamp is copied from created_at on user, assistant and result records",
+    got19 == ["2026-01-01T00:00:00Z", "2026-01-01T00:01:00Z", "2026-01-01T00:02:00Z"], got19)
+bad19 = [user(0, "a"), dict(user(1, "b"), created_at=""), dict(user(2, "c"), created_at=5)]
+recs19b, _ = at.convert_records(bad19, None)
+row("19. no timestamp key when created_at is absent, empty or not a string",
+    len(recs19b) == 3 and not any("timestamp" in r for r in recs19b), recs19b)
+ask19 = "Created At: 2026-01-01T00:01:00Z\nCompleted At: 2026-01-01T03:00:00Z\nA1: yes"
+recs19c, _ = at.convert_records(
+    [planner(1, calls=call19), dict(generic(2, content=ask19), created_at="2026-01-01T00:01:00Z")], None)
+row("19. an ask answer is dated by Completed At, not created_at",
+    recs19c[-1].get("timestamp") == "2026-01-01T03:00:00Z", recs19c)
+
 sys.exit(failed)
 PYEOF
 rc=$?

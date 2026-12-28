@@ -1,10 +1,10 @@
 ---
 id: TASK-426
 title: 'agy: non-Stop transcript readers still read raw step records'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-13T23:59:00Z'
-updated_date: '2026-12-28T00:49:00Z'
+updated_date: '2026-12-28T01:55:00Z'
 labels:
   - hooks
   - agy
@@ -25,12 +25,28 @@ Decide per reader: add its event to the default conversion set (cost: incrementa
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each listed reader has a recorded disposition (converted, ported, or ruled out with reason)
-- [ ] #2 Incremental conversion cost per PreToolUse is measured before any PreToolUse event joins the default set
+- [x] #1 Each listed reader has a recorded disposition (converted, ported, or ruled out with reason)
+- [x] #2 Incremental conversion cost per PreToolUse is measured before any PreToolUse event joins the default set
 <!-- AC:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
 Also a reader, found grounding TASK-421 (code reading, not run on agy): context-block-gate scans assistant usage rows at PreToolUse, which neither the raw agy transcript nor the converted one carries (git grep usage hooks/lib/agy_transcript.py matches nothing), so it cannot self-arm on agy even with conversion on.
+
+Dispositions (2026-12-27; agy behaviour from code reading and synthesized transcripts, not a live agy run):
+- ask-quiet-hours (missing from the card's list): converted. It denied an ask on agy just after the owner typed, converted or not, because converted records had no timestamp.
+- ask-pretext-guard: converted (PreToolUse ask calls).
+- ask-pretext-reminder: ruled out on agy. Its text is PostToolUse context, which agy does not take (docs/install.md).
+- cwd-drift-guard, dispatch-posture-gate: not transcript readers (they only strip or name transcript_path).
+- handback-live-task-gate: ruled out on agy. The adapter sets no agent_id and nothing maps to SubagentHandback.
+- context-size-reminder, context-block-gate, session-start compact-streak, queued-message-receipt, handback_tasks liveness: TASK-633.
+Only ask calls join PreToolUse conversion; the Stop default is otherwise unchanged.
+AC2: run.sh --harness agy --event PreToolUse --only ask-quiet-hours, median of 50, knob off vs default, 200 files in the cache dir: added 279 ms with no new bytes, 155 ms with one new step, 301 ms on a cold 5 MB transcript (about 525 ms baseline; noisy).
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Ask calls on agy now read a Claude-shape, timestamped transcript; every other listed reader is ruled out, not a reader, or carried to TASK-633.
+<!-- SECTION:FINAL_SUMMARY:END -->

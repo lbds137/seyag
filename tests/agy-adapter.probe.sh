@@ -811,7 +811,7 @@ else
 fi
 
 
-# --- 17. manage_task mapping (TASK-420 AC#4) and PreToolUse never converts a transcript
+# --- 17. tool mapping (manage_task, TASK-420 AC#4; ask metadata) and a non-ask PreToolUse never converts
 ADAPTER="$REAL_HOOKS/lib/agy_adapter.py"
 mt_row() { # $1 label, $2 toolCall JSON, $3 jq assertion over .payload
   local out
@@ -835,12 +835,18 @@ mt_row "manage_task status stays raw" \
 mt_row "manage_task with no args stays raw" \
   '{"name":"manage_task"}' \
   '.payload.tool_name == "manage_task" and .payload.tool_input == {}'
+mt_row "ask_question metadata dict passes through" \
+  '{"name":"ask_question","args":{"questions":[],"metadata":{"source":"urgent: x"}}}' \
+  '.payload.tool_input.metadata == {"source":"urgent: x"}'
+mt_row "ask_question non-dict metadata leaves no key" \
+  '{"name":"ask_question","args":{"questions":[],"metadata":"urgent: x"}}' \
+  '.payload.tool_input | has("metadata") | not'
 
 CONV_DIR="$TMP/conv17"
 printf '%s\n' '{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"<USER_REQUEST>hi</USER_REQUEST>"}' >"$TMP/t17.jsonl"
 RAW17='{"hookEventName":"PreToolUse","conversationId":"c17","transcriptPath":"'"$TMP/t17.jsonl"'","cwd":"'"$TMP/proj"'","toolCall":{"name":"read_file","args":{"Path":"/x"}}}'
 IN17=$(printf '%s' "$RAW17" | SYG_AGY_TRANSCRIPT_DIR="$CONV_DIR" python3 -I -B "$ADAPTER" in --event PreToolUse 2>&1)
-# `in` never converts; the separate `convert` step also skips PreToolUse (default knob: Stop only).
+# `in` never converts; the separate `convert` step also skips a non-ask PreToolUse (default knob: Stop).
 OUT17=$(jq -nc --arg raw "$RAW17" --argjson inn "$IN17" '{raw: ($raw | fromjson), payload: $inn.payload}' \
   | SYG_AGY_TRANSCRIPT_DIR="$CONV_DIR" python3 -I -B "$ADAPTER" convert --event PreToolUse 2>&1)
 OUT17="{\"payload\":$OUT17}"
@@ -848,6 +854,29 @@ if [ ! -e "$CONV_DIR" ] && printf '%s' "$OUT17" | jq -e '.payload.transcript_pat
   pass_msg "17. PreToolUse keeps the raw transcript path and never creates the converted-transcript dir"
 else
   fail_msg "17. PreToolUse conversion skip (out='$OUT17' dir-exists=$([ -e "$CONV_DIR" ] && echo yes || echo no))"
+fi
+
+# --- 18. an ask call converts on PreToolUse unless the knob is off (TASK-426)
+RAW18='{"hookEventName":"PreToolUse","conversationId":"c18","transcriptPath":"'"$TMP/t17.jsonl"'","cwd":"'"$TMP/proj"'","toolCall":{"name":"ask_question","args":{"questions":[],"metadata":{"source":"urgent: x"}}}}'
+ask_convert() { # $1 converted-copy dir, $2.. ENV=val; prints the payload after `in` + `convert`
+  local dir=$1 inn
+  shift
+  inn=$(printf '%s' "$RAW18" | python3 -I -B "$ADAPTER" in --event PreToolUse) || return 1
+  jq -nc --arg raw "$RAW18" --argjson inn "$inn" '{raw: ($raw | fromjson), payload: $inn.payload}' \
+    | env -u SYG_AGY_TRANSCRIPT_EVENTS SYG_AGY_TRANSCRIPT_DIR="$dir" "$@" python3 -I -B "$ADAPTER" convert --event PreToolUse 2>&1
+}
+OUT18=$(ask_convert "$TMP/conv18")
+if printf '%s' "$OUT18" | jq -e --arg raw "$TMP/t17.jsonl" --arg dir "$TMP/conv18/" \
+  '(.transcript_path | startswith($dir)) and .agy_transcript_path == $raw' >/dev/null 2>&1; then
+  pass_msg "18. PreToolUse ask_question is converted"
+else
+  fail_msg "18. PreToolUse ask_question conversion (out='$OUT18')"
+fi
+OUT18=$(ask_convert "$TMP/conv18off" SYG_AGY_TRANSCRIPT_EVENTS=off)
+if [ ! -e "$TMP/conv18off" ] && printf '%s' "$OUT18" | jq -e --arg raw "$TMP/t17.jsonl" '.transcript_path == $raw' >/dev/null 2>&1; then
+  pass_msg "18. SYG_AGY_TRANSCRIPT_EVENTS=off keeps an ask call unconverted"
+else
+  fail_msg "18. ask conversion with the knob off (out='$OUT18')"
 fi
 
 [ "$fail" -eq 0 ]

@@ -42,7 +42,8 @@ the block text) unless an escape applies:
   `lib/session_common.py` is NOT importable from `hooks/lib`.
 
 Fail-open everywhere: a payload that does not parse, an unreadable or
-unparseable transcript, or any internal error -> (0, "", ""). Pinned by
+unparseable transcript, a tail holding raw agy step records (any record with a
+`step_index` key), or any internal error -> (0, "", ""). Pinned by
 ask-quiet-hours.probe.sh.
 """
 
@@ -183,8 +184,9 @@ def _ask_answer(entry, ask_ids):
 
 
 def _owner_active(transcript_path):
-    """True/False, or None when the tail cannot be read (fail-open: the
-    caller allows when owner absence cannot be established)."""
+    """True/False, or None when the tail cannot be read or holds raw agy step
+    records (fail-open: the caller allows when owner absence cannot be
+    established)."""
     try:
         records = load_records(transcript_path)
     except Exception:
@@ -194,6 +196,10 @@ def _owner_active(transcript_path):
     minutes = _bypass_minutes()
     if minutes <= 0:
         return False
+    # Raw agy step records (conversion off or failed) carry no shape this
+    # classifier reads, so presence is unknown. Converted records use `agyStep`.
+    if any(isinstance(r, dict) and "step_index" in r for r in records):
+        return None
     cutoff = datetime.now(timezone.utc) - timedelta(minutes=minutes)
     ask_ids = set()
     for entry in records:

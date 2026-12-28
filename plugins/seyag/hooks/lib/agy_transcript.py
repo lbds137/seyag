@@ -3,7 +3,8 @@
 Stop hooks read Claude records (`{type: user|assistant, message: {content: [...]}}`);
 agy writes step records (`{step_index, type: USER_INPUT|PLANNER_RESPONSE|GENERIC|...,
 source, content, tool_calls}`). `hooks/lib/agy_adapter.py` calls `convert_file` on
-Stop and points `transcript_path` at the converted copy (TASK-420).
+Stop and on ask calls, and points `transcript_path` at the converted copy
+(TASK-420, TASK-426).
 
 Pure Python 3 standard library; safe in isolated mode (-I).
 
@@ -12,7 +13,10 @@ Shape facts the conversion rests on (measured over 1411 local transcripts):
     (`agy-<step_index>-<n>`, n = 0-based call position);
   - results pair positionally: a PLANNER_RESPONSE with k tool_calls is followed
     by k GENERIC steps in call order (unless the file ends mid-run or an
-    ERROR_MESSAGE arrives first), so the converter keeps a `pending` id queue.
+    ERROR_MESSAGE arrives first), so the converter keeps a `pending` id queue;
+  - a step's `created_at`, when a non-empty string, becomes the record's
+    `timestamp` unchanged (no key otherwise), and `step_index` becomes `agyStep`;
+    an ask answer takes its `Completed At` as the timestamp.
 
 Public exports:
     AGY_STEP_TYPES                          real agy step types (excluding SYSTEM_MESSAGE)
@@ -146,6 +150,9 @@ def _tag(record, step):
     idx = step.get("step_index")
     if _int(idx):
         record["agyStep"] = idx
+    created = step.get("created_at")
+    if isinstance(created, str) and created:
+        record["timestamp"] = created
     return record
 
 
@@ -227,7 +234,12 @@ def convert_records(steps, state, mapper=None):
                     ],
                 },
             }
-            records.append(_tag(rec, step))
+            _tag(rec, step)
+            # An ask's answer is dated when it was given, not when the step was created.
+            answered = parse_ask_answers(content)
+            if answered:
+                rec["timestamp"] = answered[0]
+            records.append(rec)
         elif typ == "ERROR_MESSAGE":
             pending = []
         # SYSTEM_MESSAGE, CHECKPOINT and unknown types: skipped.

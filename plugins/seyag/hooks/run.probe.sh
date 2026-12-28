@@ -1289,6 +1289,64 @@ agy_row pass empty "(h) turn-end-shape-gate: tool step then thinking-only final 
 agy_stop turn-end-shape-gate "$AG/te-content.jsonl" .
 agy_row pass empty "(i) turn-end-shape-gate: final planner with content after tool steps passes"
 
+# --- 8d2. agy ask calls: the two ask hooks read the converted transcript (TASK-426)
+# PreToolUse on `ask_question`, through `--only <hook>`. Owner recency is judged against the
+# real clock, so `created_at` is generated here; the quiet window itself is pinned.
+AG_NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+AG_OLD=$(date -u -d '3 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+ag_at() { jq -c --arg at "$1" '. + {created_at:$at}'; } # stamp a step read from stdin
+# agy_ask HOOK SRC CONV [METADATA-JSON [ENV=val ...]]: sets AGY_RC, AGY_OUT, AGY_ERR.
+agy_ask() {
+  local hook=$1 src=$2 conv=$3 meta=${4:-null} payload
+  shift $(($# >= 4 ? 4 : $#))
+  rm -rf "$AG/conv"
+  payload=$(jq -nc --arg t "$src" --arg c "$AG/proj" --arg id "$conv" --argjson m "$meta" \
+    '{hookEventName:"PreToolUse",conversationId:$id,cwd:$c,transcriptPath:$t,
+      toolCall:{name:"ask_question",args:({questions:[{question:"Proceed?",options:["yes","no"]}]}
+        + (if $m != null then {metadata:$m} else {} end))}}')
+  AGY_OUT=$(printf '%s' "$payload" | env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED -u SYG_ROLE_HEADLESS -u CLAUDE_PROJECT_DIR \
+    -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS -u SYG_AGY_TRANSCRIPT_EVENTS -u SYG_AGY_TRANSCRIPT_DIR \
+    -u SYG_ASK_QUIET_OWNER_ACTIVE_MIN -u SYG_HARNESS_SHELL_ESCAPE -u SYG_AGY_ASK \
+    SYG_ASK_QUIET_WINDOW="00:00-23:59" SYG_ASK_QUIET_NOW="12:00" \
+    HOME="$AG/home" XDG_CACHE_HOME="$AG/xdg-cache" XDG_STATE_HOME="$AG/xdg-state" XDG_CONFIG_HOME="$AG/xdg-config" \
+    SYG_AGY_TRANSCRIPT_DIR="$AG/conv" "$@" \
+    bash "$SCRIPT_DIR/run.sh" --harness agy --event PreToolUse --only "$hook" 2>"$AG/err")
+  AGY_RC=$?
+  AGY_ERR=$(cat "$AG/err")
+}
+agy_ask_row() { # $1 want (allow|deny), $2 deny-reason substring ("" for allow), $3 label
+  local decision reason
+  decision=$(jq -r '.decision // ""' <<<"$AGY_OUT" 2>/dev/null)
+  reason=$(jq -r '.reason // ""' <<<"$AGY_OUT" 2>/dev/null)
+  if [ "$AGY_RC" = 0 ] && [ "$decision" = "$1" ] && [[ "$reason" == *"$2"* ]] && [ -z "$AGY_ERR" ]; then
+    echo "ok   [$AGY_RC]: agy ask: $3"
+  else
+    echo "FAIL [rc $AGY_RC, got '$decision' want $1, reason '$reason' want '$2', stderr '$AGY_ERR']: agy ask: $3"
+    fail=1
+  fi
+}
+ag_user 0 "do it" | ag_at "$AG_NOW" >"$AG/q-now.jsonl"
+ag_user 0 "do it" | ag_at "$AG_OLD" >"$AG/q-old.jsonl"
+agy_ask ask-quiet-hours "$AG/q-now.jsonl" conv-q1
+agy_ask_row allow "" "quiet hours: owner input now allows the ask"
+agy_ask ask-quiet-hours "$AG/q-old.jsonl" conv-q2
+agy_ask_row deny "QUIET HOURS" "quiet hours: owner input 3 hours old denies the ask"
+agy_ask ask-quiet-hours "$AG/q-old.jsonl" conv-q3 '{"source":"urgent: x"}'
+agy_ask_row allow "" "quiet hours: old owner input plus metadata.source 'urgent: x' allows the ask"
+agy_ask ask-quiet-hours "$AG/q-now.jsonl" conv-q4 null SYG_AGY_TRANSCRIPT_EVENTS=off
+agy_ask_row allow "" "quiet hours: SYG_AGY_TRANSCRIPT_EVENTS=off with owner input now allows the ask"
+{ ag_user 0 "do it" | ag_at "$AG_NOW"
+  ag_plan 1 $'Run this first:\n```\nmake check\n```' '[{"name":"run_command","args":{"CommandLine":"true"}}]' | ag_at "$AG_NOW"
+  ag_res 2 | ag_at "$AG_NOW"; } >"$AG/q-pre.jsonl"
+agy_ask ask-pretext-guard "$AG/q-pre.jsonl" conv-q5
+agy_ask_row deny "ASK AFTER HIDDEN CODE" "ask-pretext-guard: a fenced block in an earlier message of the turn denies the ask"
+# A denied ask (agy records it with a string `error`) is not the owner answering.
+{ ag_user 0 "do it" | ag_at "$AG_OLD"
+  ag_plan 1 "" '[{"name":"ask_question","args":{"questions":[{"question":"Proceed?","options":["yes"]}]}}]' | ag_at "$AG_NOW"
+  ag_res 2 | ag_at "$AG_NOW" | jq -c '.status="ERROR" | .error="tool call denied by pre-tool hook"'; } >"$AG/q-denied.jsonl"
+agy_ask ask-quiet-hours "$AG/q-denied.jsonl" conv-q6
+agy_ask_row deny "QUIET HOURS" "quiet hours: a denied ask just now is not owner activity, the retry is denied"
+
 # --- 8e. the scratch folder: fallback, refusal, and the way out ----------------
 # run.sh keeps a call's files in a private folder under the temp dir. A temp dir
 # that is missing, full or read-only must neither switch the hooks off nor
