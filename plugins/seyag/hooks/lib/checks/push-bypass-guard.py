@@ -2,9 +2,10 @@
 
 `check(payload_text)` holds the whole judgment of hooks/push-bypass-guard.sh,
 whose header is the rule: the payload reads, the prefilter the wrapper also
-runs (a git word, and `push`, `send-pack` or a config-family word in any
-case), and the hook-skipping tokens and the direct-push check's own variables,
-as lib/outbound.py's `prepush_bypasses` finds them, judged by lib/prepush_state.py's `direct_push_judge` and `direct_push_global`.
+runs (a git word, and `push`, `send-pack`, `git_config_`, `--no-v`, `home=`,
+`env` or a config-family word in any case), and the hook-skipping tokens and the direct-push check's own
+variables, as lib/outbound.py's `prepush_bypasses` finds them, judged by
+lib/prepush_state.py's `direct_push_judge` and `direct_push_global`.
 A block is returned as stderr text with rc 2.
 
 FAIL-CLOSED: any Exception at import time or inside the judgment returns
@@ -27,7 +28,8 @@ import sys
 
 _GIT_RE = re.compile(r"(^|[^A-Za-z0-9_.-])git([^A-Za-z0-9_-]|$)")
 _WORD_RE = re.compile(
-    r"push|send-pack|hookspath|include|alias|(^|[^A-Za-z0-9_-])config([^A-Za-z0-9_-]|$)")
+    r"push|send-pack|hookspath|include|alias|git_config_|--no-v|home="
+    r"|(^|[^A-Za-z0-9_-])(config|env)([^A-Za-z0-9_-]|$)")
 _ASCII_LOWER = str.maketrans(
     "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 

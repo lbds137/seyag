@@ -59,7 +59,41 @@ git -C "$PUB" config seyag.publicRepo true
 # a plain push there still runs the direct-push check.
 ALIASED="$TMP/aliased"; mkrepo "$ALIASED" "git@github.com:acme/widget.git"
 git -C "$ALIASED" config alias.yeet 'push --no-verify'
+# Harmless aliases: one that pushes, one that reaches it, one that never pushes.
+ALIASP="$TMP/aliasp"; mkrepo "$ALIASP" "git@github.com:acme/widget.git"
+git -C "$ALIASP" config alias.p push
+git -C "$ALIASP" config alias.pp p
+git -C "$ALIASP" config alias.co checkout
+git -C "$ALIASP" config alias.ci commit
+git -C "$ALIASP" config alias.cc ci
+git -C "$ALIASP" config alias.cv 'commit -v'
+git -C "$ALIASP" config alias.sh '!git status'
+git -C "$ALIASP" config alias.sp send-pack
+git -C "$ALIASP" config alias.opt '-p commit'
+git -C "$ALIASP" config alias.two commit
+git -C "$ALIASP" config alias.two.command push
 PLAIN="$TMP/plain"; mkdir -p "$PLAIN"
+
+# gitshim <name> <sh case arms on "$*">: a git that answers those calls itself,
+# logs every call to <dir>/calls and hands the rest to the real git.
+gitshim() {
+  mkdir -p "$TMP/$1"
+  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s/calls"\ncase "$*" in\n%s\nesac\nexec "%s" "$@"\n' \
+    "$TMP/$1" "$2" "$(type -P git)" >"$TMP/$1/git"
+  chmod +x "$TMP/$1/git"
+}
+LISTED='printf "status\\nlog\\nwhatchanged\\npush\\n"; exit 0;;'
+gitshim depgit "*--list-cmds=builtins*) $LISTED
+*--list-cmds=deprecated*) echo whatchanged; exit 0;;"
+gitshim oldgit "*--list-cmds=builtins*) $LISTED
+*--list-cmds=deprecated*) exit 128;;"
+gitshim nolist '*--list-cmds=*) exit 129;;'
+gitshim emptylist '*--list-cmds=*) exit 0;;'
+gitshim slowlist '*--list-cmds=*) sleep 4; exit 0;;'
+gitshim slowdep "*--list-cmds=builtins*) $LISTED
+*--list-cmds=deprecated*) sleep 4; exit 0;;"
+gitshim slowalias '*alias.*) sleep 4; exit 1;;'
+DEPGIT=(PATH="$TMP/depgit:$PATH") OLDGIT=(PATH="$TMP/oldgit:$PATH")
 
 FAILURES=0
 ok() { printf 'PASS  %s\n' "$1"; }
@@ -205,6 +239,91 @@ run 0 "twin: the pushed repo is out of scope, the cwd is in scope (SYG_DIRECT_PU
   "SYG_DIRECT_PUSH=0 git -C $OTHERHOST push origin main"
 run 2 "SYG_DIRECT_PUSH=0 on a push in another repo (git -C)" "$PLAIN" -- \
   "SYG_DIRECT_PUSH=0 git -C $PRIV push origin main"
+run 0 "twin: SYG_DIRECT_PUSH=\"1\" (double quotes)" "$PRIV" -- 'SYG_DIRECT_PUSH="1" git push origin main'
+run 0 "twin: export SYG_DIRECT_PUSH='1' (single quotes)" "$PRIV" -- \
+  "export SYG_DIRECT_PUSH='1'; git push origin main"
+run 2 "private: SYG_DIRECT_PUSH=\"0\"" "$PRIV" -- 'SYG_DIRECT_PUSH="0" git push origin main'
+run 2 "private: SYG_DIRECT_PUSH=\"1\"0 is not 1" "$PRIV" -- 'SYG_DIRECT_PUSH="1"0 git push origin main'
+
+# --- the same variables beside a git command that may push by another name: any
+# --- subcommand that is not a git builtin (an alias, a script, an external one)
+run 2 "alias p=push: SYG_DIRECT_PUSH=0 git p" "$ALIASP" -- "SYG_DIRECT_PUSH=0 git p origin main"
+names "names SYG_DIRECT_PUSH (alias)" "SYG_DIRECT_PUSH"
+run 2 "alias p=push: SYG_DIRECT_PUSH_SKIP='*' git p" "$ALIASP" -- "SYG_DIRECT_PUSH_SKIP='*' git p origin main"
+run 2 "alias p=push: an exported SYG_DIRECT_PUSH=0" "$ALIASP" -- "export SYG_DIRECT_PUSH=0; git p origin main"
+run 2 "a chained alias (pp=p, p=push)" "$ALIASP" -- "SYG_DIRECT_PUSH=0 git pp origin main"
+run 2 "git -c alias.p=push p" "$PRIV" -- "SYG_DIRECT_PUSH=0 git -c alias.p=push p origin main"
+names "names only the variable (-c alias)" "SYG_DIRECT_PUSH"
+run 2 "-c options, then an alias" "$ALIASP" -- "SYG_DIRECT_PUSH=0 git -c user.name=x -c push.default=current p"
+run 2 "--config-env (space form), then an alias" "$ALIASP" -- "SYG_DIRECT_PUSH=0 git --config-env user.name=V p"
+run 2 "--config-env= form, then an alias" "$ALIASP" -- "SYG_DIRECT_PUSH=0 git --config-env=user.name=V p"
+run 2 "GIT_CONFIG_GLOBAL= on an alias (no push word in the text)" "$ALIASP" -- "GIT_CONFIG_GLOBAL=/x git p origin main"
+names "names GIT_CONFIG_GLOBAL (alias)" "GIT_CONFIG_GLOBAL"
+run 2 "GIT_CONFIG_COUNT= on an alias" "$ALIASP" -- "GIT_CONFIG_COUNT=0 git p"
+run 2 "git co (an alias that pushes nothing) counts too: no alias is resolved" "$ALIASP" -- \
+  "SYG_DIRECT_PUSH=0 git co main"
+run 2 "an external subcommand counts" "$PRIV" -- "SYG_DIRECT_PUSH=0 git acme-publish"
+run 2 "a subcommand held in a variable counts" "$PRIV" -- 'SYG_DIRECT_PUSH=0 git $SUB origin main'
+run 2 "a deprecated builtin, which git lets an alias replace, counts" "$PRIV" "${DEPGIT[@]}" -- \
+  "SYG_DIRECT_PUSH=0 git whatchanged origin main"
+run 0 "twin: a git with no deprecated list keeps it a builtin" "$PRIV" "${OLDGIT[@]}" -- \
+  "SYG_DIRECT_PUSH=0 git whatchanged origin main"
+run 0 "twin: a builtin beside SYG_DIRECT_PUSH=0" "$ALIASP" -- "SYG_DIRECT_PUSH=0 git status"
+run 0 "twin: a builtin beside GIT_CONFIG_GLOBAL=" "$ALIASP" -- "GIT_CONFIG_GLOBAL=/dev/null git config --get user.name"
+run 0 "twin: -c options, then a builtin" "$PRIV" -- "SYG_DIRECT_PUSH=0 git -c user.name=x log -1"
+run 0 "twin: --config-env (space form), then a builtin" "$PRIV" -- "SYG_DIRECT_PUSH=0 git --config-env user.name=V log -1"
+run 0 "twin: --config-env= form, then a builtin" "$PRIV" -- "SYG_DIRECT_PUSH=0 git --config-env=user.name=V log -1"
+run 0 "twin: an alias with no such variable" "$ALIASP" -- "git p origin main; git push"
+run 0 "twin: SYG_DIRECT_PUSH=1 on an alias" "$ALIASP" -- "SYG_DIRECT_PUSH=1 git p origin main"
+run 0 "twin: the alias runs in a repo out of scope" "$ALIASP" -- "SYG_DIRECT_PUSH=0 git -C $OTHERHOST p origin main"
+run 2 "an alias run in the repo from elsewhere (git -C)" "$PLAIN" -- "SYG_DIRECT_PUSH=0 git -C $ALIASP p origin main"
+
+# --- --no-verify and the push env tokens beside a subcommand that may push: one
+# --- level of alias is resolved, and only a builtin other than a push passes
+run 2 "alias p=push: git p --no-verify" "$ALIASP" -- "git p --no-verify origin main"
+names "names --no-verify (alias)" "--no-verify"
+run 2 "alias p=push: git p --no-v (shortest prefix, no push word)" "$ALIASP" -- "git p origin main --no-v"
+run 0 "twin: git p --no-thin" "$ALIASP" -- "git p --no-thin origin main"
+run 2 "alias p=push: HOME= (no push word)" "$ALIASP" -- "HOME=/tmp/acme git p origin main"
+names "names HOME= (alias)" "HOME= on a push"
+run 2 "alias p=push: XDG_CONFIG_HOME=" "$ALIASP" -- "XDG_CONFIG_HOME=/tmp/acme git p origin main"
+run 2 "alias p=push: env -i" "$ALIASP" -- "env -i git p origin main"
+run 2 "alias p=push: env -u HOME" "$ALIASP" -- "env -u HOME git p origin main"
+run 0 "known bound: env by its path, on a push" "$ALIASP" -- "/usr/bin/env -i git push origin main"
+run 0 "known bound: env by its path, on an alias" "$ALIASP" -- "/usr/bin/env -i git p origin main"
+run 0 "alias ci=commit: git ci --no-verify" "$ALIASP" -- "git ci --no-verify -m x"
+run 0 "alias ci=commit: HOME=" "$ALIASP" -- "HOME=/tmp/acme git ci -m x"
+run 0 "alias cv='commit -v' (a builtin with arguments)" "$ALIASP" -- "git cv --no-verify"
+run 2 "a chained alias (pp=p) is not resolved further" "$ALIASP" -- "git pp --no-verify origin main"
+run 2 "a chained alias of a harmless one counts too (cc=ci)" "$ALIASP" -- "git cc --no-verify"
+run 2 "a shell alias (sh='!git status')" "$ALIASP" -- "git sh --no-verify"
+run 2 "an alias of send-pack" "$ALIASP" -- "git sp --no-verify /x main"
+run 2 "an alias that starts with a git option" "$ALIASP" -- "git opt --no-verify"
+run 2 "an undefined or external subcommand" "$ALIASP" -- "git acme-publish --no-verify"
+run 2 "a subcommand held in a variable" "$ALIASP" -- 'git $SUB --no-verify'
+run 2 "both alias forms set: the .command one counts" "$ALIASP" -- "git two --no-verify"
+run 2 "-c alias.zz=push" "$PRIV" -- "git -c alias.zz=push zz --no-verify origin main"
+names "names only --no-verify (-c alias)" "--no-verify"
+run 0 "-c alias.zz=commit" "$PRIV" -- "git -c alias.zz=commit zz --no-verify -m x"
+run 2 "-c alias over a harmless configured one" "$ALIASP" -- "git -c alias.CI=push ci --no-verify"
+run 0 "twin: -c alias=commit over a configured push" "$ALIASP" -- "git -c alias.p=commit p --no-verify -m x"
+run 2 "the last -c alias wins" "$PRIV" -- "git -c alias.zz=commit -c alias.zz=push zz --no-verify"
+run 2 "-c alias.zz.command= beside a harmless alias" "$ALIASP" -- "git -c alias.ci.command=push ci --no-verify"
+run 2 "-c alias.zz with no value" "$ALIASP" -- "git -c alias.ci ci --no-verify"
+run 2 "--config-env alias over a harmless configured one" "$ALIASP" -- "git --config-env=alias.ci=V ci --no-verify"
+run 0 "twin: -c of another alias" "$ALIASP" -- "git -c alias.other=push ci --no-verify"
+run 0 "twin: an unaliased builtin: git commit --no-verify" "$ALIASP" -- "git commit --no-verify -m x"
+run 0 "twin: HOME= on a builtin (no push word)" "$ALIASP" -- "HOME=/tmp/acme git status"
+run 0 "twin: git p --no-verify in a repo out of scope" "$OTHERHOST" -- "git p --no-verify origin main"
+run 2 "the alias is read in the command's own directory" "$PLAIN" -- "git -C $ALIASP p --no-verify"
+run 0 "twin: git -C, a harmless alias there" "$PLAIN" -- "git -C $ALIASP ci --no-verify"
+run 0 "waiver on git p --no-verify" "$ALIASP" -- "SYG_ALLOW_DIRECT_PUSH=1 git p --no-verify origin main"
+run 0 "waiver on HOME= git p" "$ALIASP" -- "SYG_ALLOW_DIRECT_PUSH=1 HOME=/tmp/acme git p origin main"
+run 2 "the alias lookup does not answer: blocked" "$ALIASP" PATH="$TMP/slowalias:$PATH" SYG_HOOK_GIT_TIMEOUT_SECONDS=1 -- \
+  "git ci --no-verify"
+run 0 "waiver on the alias command" "$ALIASP" -- "SYG_ALLOW_DIRECT_PUSH=1 SYG_DIRECT_PUSH=0 git p origin main"
+run 2 "waiver on the alias does not cover an earlier export" "$ALIASP" -- \
+  "export SYG_DIRECT_PUSH=0; SYG_ALLOW_DIRECT_PUSH=1 git p origin main"
 
 # --- shapes only the public-repo guards refuse: the hook still runs ---
 run 0 "push argument holding \$" "$PRIV" -- 'B=topic; git push origin "$B"'
@@ -318,6 +437,42 @@ else
   cp "$LOGGIT/calls" "$TMP/out"
   bad "(calls)  the scope question does not read the public flag or the aliases"
 fi
+# The builtin list: asked only when a variable is there to judge, at most once,
+# and any subcommand counts when it cannot be read.
+listcalls() { # <label> <shim> <count>: `--list-cmds=builtins` calls so far
+  local n
+  n=$(grep -cF -- '--list-cmds=builtins' "$TMP/$2/calls" 2>/dev/null)
+  printf 'calls: %s\n' "${n:-0}" >"$TMP/out"
+  if [ "${n:-0}" -eq "$3" ]; then ok "(calls)  $1"; else bad "(calls)  $1"; fi
+}
+gitshim count1 ''
+run 2 "a bypass with no such variable, through a counting git" "$PRIV" PATH="$TMP/count1:$PATH" -- "$NV"
+run 0 "an alias with no such variable, through a counting git" "$ALIASP" PATH="$TMP/count1:$PATH" -- "git p; git push"
+run 2 "a literal push beside the variable, through a counting git" "$PRIV" PATH="$TMP/count1:$PATH" -- \
+  "SYG_DIRECT_PUSH=0 git push"
+listcalls "none of the three asks for the builtin list" count1 0
+run 0 "several builtins beside the variable, through a counting git" "$PRIV" PATH="$TMP/count1:$PATH" -- \
+  "SYG_DIRECT_PUSH=0 git status; git log -1; git diff"
+listcalls "one command asks for the builtin list once" count1 1
+run 0 "a builtin with --no-verify, through a counting git" "$PRIV" PATH="$TMP/count1:$PATH" -- "git commit --no-verify -m x"
+cp "$TMP/count1/calls" "$TMP/out"
+if grep -q 'alias' "$TMP/out"; then bad "(calls)  none of these looks an alias up"; else ok "(calls)  none of these looks an alias up"; fi
+run 0 "an alias with --no-verify, through a counting git" "$ALIASP" PATH="$TMP/count1:$PATH" -- "git ci --no-verify -m x"
+if grep -qF 'config --get alias.ci' "$TMP/count1/calls"; then
+  ok "(calls)  control: the alias lookup is seen"
+else
+  bad "(calls)  control: the alias lookup is seen"
+fi
+run 2 "git refuses the list: a builtin counts" "$PRIV" PATH="$TMP/nolist:$PATH" -- "SYG_DIRECT_PUSH=0 git status"
+names "names the variable (no list)" "SYG_DIRECT_PUSH"
+run 0 "twin: git refuses the list, repo out of scope" "$OTHERHOST" PATH="$TMP/nolist:$PATH" -- "SYG_DIRECT_PUSH=0 git status"
+run 2 "git prints an empty list: a builtin counts" "$PRIV" PATH="$TMP/emptylist:$PATH" -- "SYG_DIRECT_PUSH=0 git status"
+run 2 "git does not answer the list: blocked" "$PRIV" PATH="$TMP/slowlist:$PATH" SYG_HOOK_GIT_TIMEOUT_SECONDS=1 -- \
+  "SYG_DIRECT_PUSH=0 git status"
+has "says git did not answer (list)" "push-bypass-guard: git did not answer"
+run 2 "git does not answer the deprecated list: blocked" "$PRIV" PATH="$TMP/slowdep:$PATH" SYG_HOOK_GIT_TIMEOUT_SECONDS=1 -- \
+  "SYG_DIRECT_PUSH=0 git status"
+has "says git did not answer (deprecated list)" "push-bypass-guard: git did not answer"
 run 2 "no time budget: blocked" "$PRIV" SYG_HOOK_TIMEOUT_SECONDS=3 -- "$NV"
 has "says there is no budget" "push-bypass-guard: no time budget"
 
@@ -328,6 +483,7 @@ run 0 "prefilter: no git word" "$PRIV" PATH="$NOPY:$PATH" -- "digit push --no-ve
 run 0 "prefilter: git without a push or config word" "$PRIV" PATH="$NOPY:$PATH" -- "git status --short"
 run 9 "prefilter control: git push starts python" "$PRIV" PATH="$NOPY:$PATH" -- "git push"
 run 9 "prefilter control: a key in another case starts python" "$PRIV" PATH="$NOPY:$PATH" -- "git -c INCLUDE.path=/x fetch"
+run 9 "prefilter control: a GIT_CONFIG_* variable starts python" "$PRIV" PATH="$NOPY:$PATH" -- "GIT_CONFIG_GLOBAL=/x git p"
 NOJQ="$TMP/nojq"; mkdir -p "$NOJQ"
 for t in bash cat dirname python3 git timeout; do ln -s "$(type -P "$t")" "$NOJQ/$t"; done
 run 0 "no jq on PATH: passes" "$PRIV" PATH="$NOJQ" -- "$NV"

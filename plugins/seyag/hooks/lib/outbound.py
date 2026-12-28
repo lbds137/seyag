@@ -170,7 +170,7 @@ from prose_skip import executed_spans, names_shell
 import commit_diff
 import git_unanswered
 from prepush_scan import short_ref
-from prepush_state import bad_alias_value
+from prepush_state import bad_alias_value, git_alias, git_builtins
 
 Item = namedtuple("Item", "label text directory kind sha")
 
@@ -782,9 +782,10 @@ def _env_patterns(names):
 _GIT_CONFIG_PATTERNS = _env_patterns("GIT_CONFIG_(?:COUNT|PARAMETERS|GLOBAL|SYSTEM)")
 # Variables that turn the pre-push's direct-push check off or change what it
 # judges: SYG_DIRECT_PUSH and every SYG_DIRECT_PUSH_*. A plain
-# `SYG_DIRECT_PUSH=1` is the check's own default and does not match.
+# `SYG_DIRECT_PUSH=1` (or `"1"`, `'1'`) is the check's own default and does not
+# match.
 _DIRECT_PUSH_PATTERNS = _env_patterns(
-    r"(?!SYG_DIRECT_PUSH=1(?:[\s;&|)]|\Z))SYG_DIRECT_PUSH(?:_[A-Za-z0-9_]+)?")
+    r"""(?!SYG_DIRECT_PUSH=(?:1|"1"|'1')(?:[\s;&|)]|\Z))SYG_DIRECT_PUSH(?:_[A-Za-z0-9_]+)?""")
 HOOKS_PATH_KEY = "core.hookspath"
 
 
@@ -969,6 +970,42 @@ def _past_env_operands(raw, argv):
     return argv
 
 
+def _is_no_verify(w):
+    """`--no-verify`, or a prefix git push accepts for it (down to `--no-v`)."""
+    return len(w) >= len("--no-v") and "--no-verify".startswith(w)
+
+
+# The git subcommands that push by themselves.
+PUSH_SUBS = ("push", "send-pack")
+
+
+def _alias_may_push(argv, sub, directory):
+    """Could `sub`, not a git builtin, push? One level of alias is read: a
+    `-c alias.<sub>=` in `argv` (the last one, as git reads it), else the
+    config of `directory` (None: unknown). False only when the value's first
+    word is a git builtin that does not push; anything else is a possible push:
+    a `!` value, another alias, a leading option, a `--config-env` alias, an
+    `alias.<sub>.command`, an undefined or external subcommand, a lookup git
+    did not answer."""
+    key = "alias." + sub.lower()
+    value, i = None, 1
+    while i < len(argv) and argv[i].startswith("-"):
+        w = argv[i]
+        takes_value = w in GIT_VALUE_OPTS
+        setting = argv[i + 1] if takes_value and i + 1 < len(argv) else w.partition("=")[2]
+        name, _, given = setting.partition("=")
+        if w == "-c" or w.split("=", 1)[0] == "--config-env":
+            if name.lower() == key + ".command" or (name.lower() == key and w != "-c"):
+                return True
+            if name.lower() == key:
+                value = given
+        i += 2 if takes_value else 1
+    if value is None and directory is not None:
+        value = git_alias(directory, sub)
+    first = (value or "").split(maxsplit=1)[:1]
+    return not (first and first[0] not in PUSH_SUBS and first[0] in git_builtins())
+
+
 def _git_bypass_tokens(argv, prefix=()):
     """The pre-push bypass tokens in one git argv (`prefix`: its assignment
     and runner words): `-c`/`--config-env` setting a `_redirecting_key` (any
@@ -1021,7 +1058,7 @@ def _git_bypass_tokens(argv, prefix=()):
                 found.append(("a push argument holding $ or a backtick", "dir", False))
             if w == "--":
                 continue
-            if len(w) >= len("--no-v") and "--no-verify".startswith(w):
+            if _is_no_verify(w):
                 found.append(("--no-verify", "dir", True))
         found.extend((t, "dir", True) for t in _push_env_tokens(list(prefix)))
     return found
@@ -1062,11 +1099,17 @@ def prepush_bypasses(cmd, cwd, bypass_assignment=None, dir_filter=None, global_f
     `_git_bypass_tokens` marks as skipping the hook. It scans the text for
     SYG_DIRECT_PUSH and SYG_DIRECT_PUSH_* too (`_DIRECT_PUSH_PATTERNS`: the
     hook runs, but its direct-push check is off or judges something else;
-    `SYG_DIRECT_PUSH=1` passes), with the same matching and waiver as
-    GIT_CONFIG_*. Both groups count only when the text also runs a `git push`
-    or `git send-pack` whose own directory `dir_filter` accepts (the bypass on
-    that push does not stop it from counting here): such a variable on any
-    other command sends nothing."""
+    `SYG_DIRECT_PUSH=1`, quoted or not, passes), with the same matching and
+    waiver as GIT_CONFIG_*. Both groups count only when the text also runs a
+    possible push whose own directory `dir_filter` accepts (the bypass on that
+    command does not stop it from counting here): `git push`, `git send-pack`,
+    or a subcommand that is not a git builtin (lib/prepush_state.py's
+    `git_builtins`, asked only then; any subcommand when git does not list
+    them), because an alias, a script or an external subcommand may push. No
+    alias is resolved. On a builtin such a variable sends nothing.
+    `--no-verify` and the `_push_env_tokens` count on such a subcommand too,
+    unless one level of alias shows a builtin that does not push
+    (`_alias_may_push`; asked only when such a token is there)."""
     tokens = []
     base_dir = cwd or "."
     dir_exists = {}
@@ -1102,7 +1145,14 @@ def prepush_bypasses(cmd, cwd, bypass_assignment=None, dir_filter=None, global_f
 
     by_command, all_states = _states_by_command(cmd, cwd)
     bypass_raws = []  # the commands that carry the bypass in their own prefix
-    pushes = []  # (directory, state) of every git push/send-pack, bypassed too
+    git_runs = []  # (subcommand, directory, state) of every git command, bypassed too
+
+    def maybe_pushed():
+        # The literal pushes first: they need no list of builtins.
+        return (any(sub in PUSH_SUBS and counts("dir", d, st) for sub, d, st in git_runs)
+                or any(sub not in PUSH_SUBS and sub not in git_builtins() and counts("dir", d, st)
+                       for sub, d, st in git_runs))
+
     for pipeline in all_pipelines(cmd):
         for raw in pipeline:
             unwrapped, _ = unwrap_runners(raw)
@@ -1115,8 +1165,8 @@ def prepush_bypasses(cmd, cwd, bypass_assignment=None, dir_filter=None, global_f
             if hook_skipping_only and prog == "git":
                 for st in by_command.get(tuple(raw), all_states):
                     parts = git_parts(argv, st.cwd, state=st)
-                    if parts and parts[0] in ("push", "send-pack"):
-                        pushes.append((parts[2], st))
+                    if parts:
+                        git_runs.append((parts[0], parts[2], st))
             if bypassed:
                 if _carries_bypass(raw, unwrapped, argv, bypass_assignment):
                     bypass_raws.append(raw)
@@ -1130,14 +1180,21 @@ def prepush_bypasses(cmd, cwd, bypass_assignment=None, dir_filter=None, global_f
                             continue
                         if counts(scope, gdir, st):
                             tokens.append(token)
+                    if not hook_skipping_only or not parts or parts[0] in PUSH_SUBS:
+                        continue
+                    # What skips the hook on a push, on a subcommand that may be one.
+                    skipping = ["--no-verify" for w in parts[1] if _is_no_verify(w)]
+                    skipping += _push_env_tokens(list(prefix))
+                    if (skipping and parts[0] not in git_builtins() and counts("dir", gdir, st)
+                            and _alias_may_push(argv, parts[0], None if st.unknown else gdir)):
+                        tokens.extend(skipping)
     env_hits = []
     for assign, declare in ((_GIT_CONFIG_PATTERNS, _DIRECT_PUSH_PATTERNS) if hook_skipping_only
                             else (_GIT_CONFIG_PATTERNS,)):
         env_hits += [m.group(m.lastindex) for m in assign.finditer(cmd)
                      if not _in_bypassed_prefix(cmd, m, bypass_assignment, bypass_raws)]
         env_hits += [m.group(m.lastindex) for m in declare.finditer(cmd)]
-    if env_hits and (any(counts("dir", d, st) for d, st in pushes) if hook_skipping_only
-                     else counts("dir", cwd or ".")):
+    if env_hits and (maybe_pushed() if hook_skipping_only else counts("dir", cwd or ".")):
         tokens.extend(env_hits)
     return list(dict.fromkeys(tokens))
 

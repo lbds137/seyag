@@ -34,7 +34,8 @@ in force) and bin/seyag-git-hooks status.
 runs for pushes from `d`: `active`, SYG_DIRECT_PUSH is not `0`, and a remote
 URL or pushurl is a github.com repo as lib/prepush_direct.py's `github_repo`
 parses it. It covers private repos too; push-bypass-guard judges by it
-(`direct_push_judge`, `direct_push_global`).
+(`direct_push_judge`, `direct_push_global`). `git_builtins()` tells it which
+subcommands cannot be an alias, `git_alias(d, name)` what an alias holds.
 
 A git that answers with an error reads as "not set", so a doubt never reads as
 enforcing. A git that does not answer (a timeout, a start failure, a kill by a
@@ -346,6 +347,33 @@ def direct_push_judge(event_cwd):
         return verdicts[d]
 
     return applies
+
+
+_builtins = []
+
+
+def git_builtins():
+    """The subcommands git runs itself whatever the config: `git
+    --list-cmds=builtins`, less the deprecated ones, which git lets an alias
+    replace (a git that rejects the `deprecated` list has none). Empty when the
+    list cannot be read, so a caller that asks "is this a builtin" fails
+    closed. Cached per process."""
+    if not _builtins:
+        listed = _git("/", "--list-cmds=builtins") or ""
+        replaceable = (_git("/", "--list-cmds=deprecated") or "") if listed else ""
+        _builtins.append(frozenset(listed.split()) - frozenset(replaceable.split()))
+    return _builtins[0]
+
+
+def git_alias(d, name):
+    """The configured value of `alias.<name>` for a git command run in `d`, as
+    this process's environment sees the config. None when it is not set, when
+    git does not answer, or when the other form, `alias.<name>.command`, is set
+    too (which of the two git runs is not worked out)."""
+    value = _git(d, "config", "--get", "alias." + name)
+    if value is None or _git(d, "config", "--get", "alias." + name + ".command") is not None:
+        return None
+    return value
 
 
 def direct_push_global():
