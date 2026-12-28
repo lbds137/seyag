@@ -733,9 +733,9 @@ check_run() {
   shift
   (
     cd "$cwd" || exit 99
-    printf 'wrapper stdin the preflight must not consume\n' |
-      env -u SYG_OWN_OWNERS GH_CONFIG_DIR="$HOSTS_DIR" "${envs[@]}" \
-        timeout 20 "$HOOK" "$@" >"$CK_OUT" 2>"$CK_ERR"
+    # Here-string, not a pipe: the preflight leaves stdin unread, so a pipe writer can die of SIGPIPE.
+    env -u SYG_OWN_OWNERS GH_CONFIG_DIR="$HOSTS_DIR" "${envs[@]}" \
+      timeout 20 "$HOOK" "$@" >"$CK_OUT" 2>"$CK_ERR" <<<'wrapper stdin the preflight must not consume'
   )
   local actual=$? first
   first=$(head -n 1 "$CK_OUT")

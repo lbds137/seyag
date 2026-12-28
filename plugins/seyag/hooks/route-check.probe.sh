@@ -35,8 +35,9 @@ bad() { echo "FAIL: $1"; [ -n "${2:-}" ] && printf '      got: %s\n' "$2"; fail=
 # run [NAME=value ...] → OUT, RC. SRC picks the SessionStart source; the event cwd
 # is projA unless CLAUDE_PROJECT_DIR is passed.
 run() {
-  OUT=$(printf '{"session_id":"probe","source":"%s","cwd":"%s"}' "${SRC:-startup}" "$TMP/projA" \
-    | env -i PATH="$PATH" HOME="$TMP/home" "$@" "$BASH_BIN" "$HOOK" 2>/dev/null)
+  # Here-strings, not pipes: a hook that exits without reading stdin can leave a pipe writer with 141 under pipefail.
+  OUT=$(env -i PATH="$PATH" HOME="$TMP/home" "$@" "$BASH_BIN" "$HOOK" 2>/dev/null \
+    <<<"$(printf '{"session_id":"probe","source":"%s","cwd":"%s"}' "${SRC:-startup}" "$TMP/projA")")
   RC=$?
 }
 silent() { [ "$RC" = 0 ] && [ -z "$OUT" ]; }
@@ -120,10 +121,10 @@ mkdir -p "$TMP/a&b"; printf -- '---\nroute: yes\n---\n' >"$TMP/markers/a&b.md"
 expect_banner "{project} with & in the dir name" "exited 3" "$TPL" SYG_ROUTE_MARKER_FIELD=route CLAUDE_PROJECT_DIR="$TMP/a&b" "${FAILING[@]}"
 
 # --- HOME unset with a ~/ template ------------------------------------------
-OUT=$(printf '{}' | env -i PATH="$PATH" SYG_ROUTE_MARKER_FILE="~/markers/t.md" SYG_ROUTE_MARKER_FIELD=route "${FAILING[@]}" "$BASH_BIN" "$HOOK" 2>/dev/null)
+OUT=$(env -i PATH="$PATH" SYG_ROUTE_MARKER_FILE="~/markers/t.md" SYG_ROUTE_MARKER_FIELD=route "${FAILING[@]}" "$BASH_BIN" "$HOOK" 2>/dev/null <<<'{}')
 RC=$?
 banner "HOME is not set" && ok "tilde-slash template with HOME unset: misconfig banner" || bad "HOME unset: expected a misconfig banner" "$OUT"
-OUT=$(printf '{}' | env -i PATH="$PATH" HOME= SYG_ROUTE_MARKER_FILE="~/markers/t.md" SYG_ROUTE_MARKER_FIELD=route "${FAILING[@]}" "$BASH_BIN" "$HOOK" 2>/dev/null)
+OUT=$(env -i PATH="$PATH" HOME= SYG_ROUTE_MARKER_FILE="~/markers/t.md" SYG_ROUTE_MARKER_FIELD=route "${FAILING[@]}" "$BASH_BIN" "$HOOK" 2>/dev/null <<<'{}')
 RC=$?
 banner "HOME is not set" && ok "tilde-slash template with HOME empty: misconfig banner" || bad "HOME empty: expected a misconfig banner" "$OUT"
 
@@ -197,16 +198,15 @@ J="$TMP/nojq-bin"; mkdir -p "$J"
 for t in bash timeout; do
   p=$(command -v "$t") && ln -s "$p" "$J/$t"
 done
-OUT=$(printf '{"session_id":"probe","source":"startup"}' \
-  | env -i PATH="$J" HOME="$TMP/home" SYG_ROUTE_REQUIRED=1 SYG_ROUTE_CHECK_CMD="$TMP/stubs/exit3.sh" SYG_ROUTE_CHECK_OK=ok \
-    "$BASH_BIN" "$HOOK" 2>/dev/null)
+OUT=$(env -i PATH="$J" HOME="$TMP/home" SYG_ROUTE_REQUIRED=1 SYG_ROUTE_CHECK_CMD="$TMP/stubs/exit3.sh" SYG_ROUTE_CHECK_OK=ok \
+    "$BASH_BIN" "$HOOK" 2>/dev/null <<<'{"session_id":"probe","source":"startup"}')
 RC=$?
 [ "$RC" = 0 ] && [ "$(head -1 <<<"$OUT")" = "ROUTE CHECK FAILED — do not start work in this session." ] && ! grep -q '^{' <<<"$OUT" \
   && ok "no jq + failing route: plain banner on stdout" || bad "no jq: expected a plain banner" "$OUT"
-OUT=$(printf '{}' | env -i PATH="$J" HOME="$TMP/home" SYG_ROUTE_REQUIRED=1 SYG_ROUTE_CHECK_CMD="$TMP/stubs/ok.sh" SYG_ROUTE_CHECK_OK=ok "$BASH_BIN" "$HOOK" 2>/dev/null)
+OUT=$(env -i PATH="$J" HOME="$TMP/home" SYG_ROUTE_REQUIRED=1 SYG_ROUTE_CHECK_CMD="$TMP/stubs/ok.sh" SYG_ROUTE_CHECK_OK=ok "$BASH_BIN" "$HOOK" 2>/dev/null <<<'{}')
 RC=$?
 [ "$RC" = 0 ] && [ -z "$OUT" ] && ok "no jq + passing route: silent" || bad "no jq pass: expected silence" "$OUT"
-OUT=$(printf '{}' | env -i PATH="$J" HOME="$TMP/home" "$BASH_BIN" "$HOOK" 2>/dev/null)
+OUT=$(env -i PATH="$J" HOME="$TMP/home" "$BASH_BIN" "$HOOK" 2>/dev/null <<<'{}')
 RC=$?
 [ "$RC" = 0 ] && [ -z "$OUT" ] && ok "no jq + not required: silent" || bad "no jq not-required: expected silence" "$OUT"
 
