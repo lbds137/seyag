@@ -93,8 +93,9 @@
 #     non-interactive shells: documented boundary; and porcelain cannot see
 #     skip-worktree or assume-unchanged files (`git ls-files -v` marks
 #     them), so an empty status is followed by a `git ls-files -v` check
-#     over the named paths and any such file denies — the checkout would
-#     overwrite content porcelain never reports) — and whose
+#     over the named paths, and any such file that differs from git's copy or
+#     cannot be compared with it denies — the checkout would overwrite content
+#     porcelain never reports) — and whose
 #     `git status --porcelain --untracked-files=all` — plus
 #     `--ignored=matching` when the source is a ref other than HEAD or the
 #     index, which can overwrite an ignored worktree file plain porcelain

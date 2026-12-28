@@ -20,7 +20,9 @@ Excused (nothing printed):
     ref/commit — the conditions do not pin the reset's target) in a linked
     worktree whose branch matches `SYG_WORKTREE_BRANCH_RE` (default
     `^worktree-agent-`) and whose `git status --porcelain
-    --untracked-files=all` is empty; or, when the raw command carries the
+    --untracked-files=all` is empty, with no hidden change behind it (a
+    skip-worktree or assume-unchanged file on disk that differs from git's
+    copy or cannot be compared with it); or, when the raw command carries the
     delegation skill's shipped step-0 literal `WT=<abs path>` assignment AND
     the quote-stripped text carries the shipped block's structural skeleton
     before the judged `reset --hard` — the WT_REAL binding line with the
@@ -50,8 +52,8 @@ Excused (nothing printed):
     `git status --porcelain --untracked-files=all [--ignored=matching for a
     non-HEAD/index source] -- <paths>` is empty at hook time (nothing
     staged, unstaged, untracked or — for a ref source — ignored under the
-    paths). A dirty named path or a
-    directory pathspec holding one denies, with the route line (commit or
+    paths), with the same hidden-change check over the paths. A dirty named
+    path or a directory pathspec holding one denies, with the route line (commit or
     snapshot the named paths first, then retry); a variable path word, a
     `--pathspec-from-file` form or a failing git call keeps the ask;
     branch-moving forms are untouched, and a single positional is still judged
@@ -74,10 +76,12 @@ Contract:
     names, a route for a staged or unstaged named path.
 """
 
+import hashlib
 import os
 import posixpath
 import re
 import shlex
+import stat
 import subprocess
 import sys
 import tempfile
@@ -116,10 +120,11 @@ _INFO = {}  # per process: several worlds may ask for the same dir
 # off in non-interactive shells (documented boundary, not a fix target).
 # Porcelain cannot see skip-worktree or assume-unchanged files
 # (`git ls-files -v` marks them), so an empty status — the clean pass here
-# and in `step0_heal` — is followed by a `git ls-files -v` check: any `S` or
-# lowercase first tag denies, because the file's working copy holds content
-# porcelain never reports and a checkout or restore can still overwrite it.
-# Only blind-tagged files present on disk count (`_blind_tagged_on_disk`): a
+# and in `step0_heal` — is followed by a `git ls-files -v` check: a file with an
+# `S` or lowercase first tag denies when its working copy differs from git's
+# copy or cannot be compared with it, because porcelain never reports that
+# content and a checkout or restore can still overwrite it.
+# Only blind-tagged files present on disk count (`_blind_differs_on_disk`): a
 # tagged file absent from disk (a sparse-checkout entry outside the cone) has no
 # working copy, so nothing local can be lost.
 # Shared by the WT-value check (`_wt_literal`): a WT value carrying a brace or
@@ -333,27 +338,84 @@ def _read_info(d):
     return lines[0], lines[1], lines[2]
 
 
-def _blind_tagged_on_disk(cwd, paths=()):
+def _blind_differs_on_disk(cwd, paths=()):
     """True when `git ls-files -v` (over `paths`, or the whole tree when none)
     tags some file `S` or lowercase (skip-worktree / assume-unchanged) AND that
-    path exists on disk; False when none does; None when the git call fails.
+    file is on disk AND it differs from the index or cannot be compared with
+    it; False when no tagged file does; None only when the `ls-files` call
+    fails. Callers run this on an empty porcelain, which still reports a staged
+    change on a tagged file, so equal to the index means equal to HEAD.
     A blind-tagged file absent from disk holds no working copy, so the command
     can lose nothing there: that covers sparse-checkout entries outside the
     cone (with a sparse index, `ls-files` without `--sparse` expands to
-    per-file `S` entries, so no collapsed directory entry reaches here). One
-    on disk still counts. `-z` keeps paths unquoted; they are relative to `cwd`."""
-    args = ["ls-files", "-v", "-z"]
+    per-file `S` entries, so no collapsed directory entry reaches here).
+    `-z` keeps paths unquoted; they are relative to `cwd` and stay bytes, since
+    a name decoded with replacement would look absent. Any exception while
+    comparing answers True (fail closed)."""
+    args = ["ls-files", "-v", "-s", "-z"]
     if paths:
         args += ["--", *paths]
-    out = _git_out(cwd, *args)
+    out = _git_bytes(cwd, *args)
     if out is None:
         return None
-    for entry in out.split("\0"):
-        if not entry:
-            continue
-        if (entry[:1] == "S" or entry[:1].islower()) and os.path.lexists(os.path.join(cwd, entry[2:])):
-            return True
+    try:
+        root = os.path.realpath(os.fsencode(cwd))
+        algo = None
+        for entry in out.split(b"\0"):
+            if not (entry[:1] == b"S" or entry[:1].islower()):
+                continue
+            meta, _, path = entry.partition(b"\t")
+            _, mode, oid, stage = meta.split(b" ")
+            # A symlinked ancestor makes the path name a file outside the tree's
+            # own directory; a missing parent resolves to the plain path.
+            parent = os.path.join(root, os.path.dirname(path))
+            if os.path.realpath(parent) != os.path.normpath(parent):
+                return True
+            full = os.path.join(root, path)
+            try:
+                st = os.lstat(full)
+            except FileNotFoundError:
+                continue
+            if algo is None:
+                algo = (_git_bytes(cwd, "rev-parse", "--show-object-format") or b"").strip()
+                if algo not in (b"sha1", b"sha256"):
+                    return True
+            if stage != b"0" or _worktree_oid(full, st, mode, algo.decode()) != oid:
+                return True
+    except Exception:
+        return True
     return False
+
+
+def _worktree_oid(path, st, mode, algo):
+    """The blob id (hex bytes) git would give the raw content at `path`, whose
+    lstat is `st`, or None when its type or owner-exec bit does not match index
+    `mode`, or its length changed while reading. No git filters run, so a file
+    a filter rewrites counts as different. Only a regular file is ever opened:
+    a FIFO would block. A failing read raises (the caller answers "differs")."""
+    if mode == b"120000" and stat.S_ISLNK(st.st_mode):
+        target = os.readlink(path)
+        return hashlib.new(algo, b"blob %d\0" % len(target) + target).hexdigest().encode()
+    if mode not in (b"100644", b"100755") or not stat.S_ISREG(st.st_mode):
+        return None
+    if bool(st.st_mode & 0o100) != (mode == b"100755"):
+        return None
+    digest = hashlib.new(algo, b"blob %d\0" % st.st_size)
+    size = 0
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            size += len(chunk)
+            digest.update(chunk)
+    return digest.hexdigest().encode() if size == st.st_size else None
+
+
+def _git_bytes(d, *args):
+    """As `_git_out`, but undecoded: for output holding path names, which need not be UTF-8."""
+    try:
+        r = subprocess.run(["git", "-C", d, *args], capture_output=True, env=_git_env(), timeout=10)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return r.stdout if r.returncode == 0 else None
 
 
 def _git_out(d, *args):
@@ -403,13 +465,15 @@ def heal_tree_verdict(wt, wt_info):
     HEAD), its `git status --porcelain --untracked-files=all` is non-empty,
     or — when that status is empty — `git ls-files -v` (run at the toplevel)
     shows a skip-worktree
-    or assume-unchanged file (`S` or a lowercase first tag) whose content
+    or assume-unchanged file (`S` or a lowercase first tag) that differs from
+    git's copy or cannot be compared with it (`_blind_differs_on_disk`), which
     porcelain cannot report. Ask (fail
     closed to the owner, never harden a guess into a deny): the configured
     SYG_WORKTREE_BRANCH_RE fails to compile (config broken, not tree bad),
     or the `git status` or `git ls-files -v` call itself fails (tree
     unobservable). Otherwise —
-    linked, agent-branch, clean, no blind-tag files — ("allow", None)."""
+    linked, agent-branch, clean, no differing blind-tagged file —
+    ("allow", None)."""
     _, common, gitdir = wt_info
     if os.path.realpath(common) == os.path.realpath(gitdir):
         return "deny", "Cause: the WT tree is the main tree, not a linked worktree."
@@ -439,13 +503,14 @@ def heal_tree_verdict(wt, wt_info):
         return "deny", _DIRTY_CAUSE
     # `ls-files` lists only under its cwd while `reset --hard` is tree-wide, so
     # the blind check runs at the toplevel, not at a possibly-subdirectory `wt`.
-    blind = _blind_tagged_on_disk(wt_info[0])
+    blind = _blind_differs_on_disk(wt_info[0])
     if blind is None:
         return "ask", None
     if blind:
         return (
             "deny",
-            "Cause: the WT tree holds skip-worktree or assume-unchanged files its status cannot report.",
+            "Cause: the WT tree holds skip-worktree or assume-unchanged files that differ from git's copy "
+            "or could not be compared with it (git status cannot report them).",
         )
     return "allow", None
 
@@ -661,8 +726,8 @@ def wt_literal_verdict(raw, form, info, payload_cwd=""):
     judged reset in any third tree — e.g. reached through a re-pointer hidden
     inside a collapsed wrapper — keeps the ask). "deny" when the
     block shape holds but the tree the WT names fails a tree condition
-    (`heal_tree_verdict`: unresolvable as a repo, not linked, dirty,
-    blind-tagged, or a branch not matching) — the paired cause names the
+    (`heal_tree_verdict`: unresolvable as a repo, not linked, dirty, holding a
+    differing blind-tagged file, or a branch not matching) — the paired cause names the
     failing condition. The tree check runs before the reset-form count, so a
     bad WT tree denies even when a second reset form would otherwise keep the
     ask (pinned by R34). Anything else keeps ("ask", None): this matches the
@@ -763,8 +828,10 @@ def paths_verdict(eff_dir, rest, form):
     content (staged, unstaged, untracked or — for a ref source — ignored),
     or — when the porcelain status is EMPTY — when `git ls-files -v` shows a
     skip-worktree or assume-unchanged file under them (tag `S` or a lowercase
-    first letter): porcelain cannot report such a file's working-copy
-    content, and the checkout or restore would overwrite it unasked.
+    first letter) that differs from git's copy or cannot be compared with it
+    (`_blind_differs_on_disk`): porcelain cannot report such a file's
+    working-copy content, and the checkout or restore would overwrite it
+    unasked.
     Config-independent: `--untracked-files=all` so `status.showUntrackedFiles=no`
     cannot hide untracked files, plus `--ignored=matching` when the source is
     a ref other than HEAD or the index — such a ref can overwrite an ignored
@@ -792,7 +859,7 @@ def _paths_porcelain(eff_dir, rest, form):
     if status is None:
         return "opaque", None
     if status == "":
-        blind = _blind_tagged_on_disk(eff_dir, paths)
+        blind = _blind_differs_on_disk(eff_dir, paths)
         if blind is None:
             return "opaque", None
         if blind:
