@@ -1,10 +1,10 @@
 ---
 id: TASK-29
 title: carry the claude-role hooks wiring deferral and siblings
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-19T14:24:00Z'
-updated_date: '2026-12-28T12:54:00Z'
+updated_date: '2026-12-28T13:38:00Z'
 labels:
   - hooks
   - deferred
@@ -24,8 +24,8 @@ Promoted 2026-11-19 (prioritization pass): trigger fired - claude-role was touch
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 claude-role in hook mode prints the unreadable SYG_ROLE_PREAMBLE_FILE warning once, not twice (cause: head_text runs at claude-role:1307 to measure and again at :1365); pin in the probe
-- [ ] #2 claude-role's hooks are wired through the plugin hooks.json behind their own toggle
+- [x] #1 claude-role in hook mode prints the unreadable SYG_ROLE_PREAMBLE_FILE warning once, not twice (cause: head_text runs at claude-role:1307 to measure and again at :1365); pin in the probe
+- [x] #2 claude-role's hooks are wired through the plugin hooks.json behind their own toggle
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -34,4 +34,6 @@ Promoted 2026-11-19 (prioritization pass): trigger fired - claude-role was touch
 W53 review 2026-12-28: the item list is in a private ledger not found on this machine (searched .claude/dispatch and shared memory); no role hook ships in hooks/hooks.json. Waits on the Deck session recovering the list.
 
 List recovered 2026-12-28 by the Deck session from line 10 of .claude/dispatch/fold-ledgers.md in the Deck checkout (gitignored); deferred from PR #328 (0.3.176). Item 1 reproduced by Deck on 12-28; code lines checked here. Item 2 trigger was 'first adopter outside the Deck, or extraction step 7'; treated as fired, because the Pixelbook runs claude-role and had its hooks wired by hand. Item 3, a queued cross-family review of #328, is ruled out: bin/claude-role has 49 commits since 11-18, so that diff is no longer the code to review.
+
+Built 2026-12-28: claude-role renders the preamble once in hook mode; new opt-in component role-start (SYG_ENABLE=role-start) as its own SessionStart command in hooks.json. Claude Code only for the separate output allowance; agy merges it with other SessionStart output (not runtime-checked).
 <!-- SECTION:NOTES:END -->
