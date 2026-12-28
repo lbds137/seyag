@@ -1,10 +1,10 @@
 """ask-pretext-guard check module (TASK-438 event bundle).
 
-`check(payload_text)` reproduces, byte for byte, what hooks/ask-pretext-guard.sh
-printed and exited before its python judge and verdict rendering moved here.
+`check(payload_text)` holds what hooks/ask-pretext-guard.sh printed and exited
+before its python judge and verdict rendering moved here.
 The payload ARRIVES as the argument (the old fd-3 whole-payload read dies with
 the wrapper): check() parses it with plain json.loads, the old judge's read.
-`judge()` below is the old heredoc judge moved verbatim — the judged fields
+`judge()` below started as the old heredoc judge — the judged fields
 (lib/ask_detect.py's ask_fields, one by one, never joined; rule (a) leaves out
 `preview`), rule (a) the pointer regex, rule (a2) the unsupported `!` handoff under
 SYG_HARNESS_SHELL_ESCAPE=0 (read via os.environ), and rule (b) the readable
@@ -15,8 +15,8 @@ first-line==IDENT pass, the prune of regular files (symlinks never followed)
 older than 7 days (the `find -maxdepth 1 -type f -mtime +7` port, errors
 ignored), and the atomic write (mkstemp in the state dir + os.replace); a
 state dir that cannot be made or written passes — rule (b) never blocks
-without state, so retries cannot loop. The three block heredocs are byte-
-identical. Fail-open everywhere, like the old wrapper (`|| exit 0`, and its
+without state, so retries cannot loop. The three block texts started as byte
+copies of the old heredocs; their wording has changed since. Fail-open everywhere, like the old wrapper (`|| exit 0`, and its
 inner try printed "ok" on any exception): a parse failure, a missing
 transcript, or any internal error -> (0, "", ""). json_fields is imported at
 module top for the module loader's contract (cli_runner/event_bundle put
@@ -168,9 +168,10 @@ def judge(payload):
                 if hk in seen:
                     continue
                 seen.add(hk)
-                shown_ln = next((ln for ln in blk if commands_in(ln)), blk[0])
-                shown = re.sub(r"[\r\n\t]+", " ", shown_ln)[:80]
-                block_rows.append(("F", shown, hk))
+                # One row per command line, all under the block's one key.
+                for shown_ln in [ln for ln in blk if commands_in(ln)] or blk[:1]:
+                    shown = re.sub(r"[\r\n\t]+", " ", shown_ln)[:80]
+                    block_rows.append(("F", shown, hk))
                 fenced_cmds.update(commands_in("\n".join(blk)))
         cmd_rows = []  # ("C", key, hk): an uncarried `!` command outside a listed block
         for t in texts:
@@ -193,7 +194,7 @@ def judge(payload):
             turn_id = hashlib.sha1(turn_raw.encode("utf-8", "replace")).hexdigest()
 
         keys_sha1 = hashlib.sha1(
-            "\n".join(sorted(hk for _, _, hk in uncarried)).encode("utf-8", "replace")
+            "\n".join(sorted({hk for _, _, hk in uncarried})).encode("utf-8", "replace")
         ).hexdigest()
         ident = f"{turn_id}:{keys_sha1}"
 
@@ -278,8 +279,10 @@ def check(payload_text):
             "This ask refers to text outside the dialog (\"" + phrase + "\").\n" +
             "Text written before an ask is hidden on some clients, so the user\n"
             "cannot see what it points to. Put what they need inside the question\n"
-            "or option text, or end the turn with plain text and no ask (a command\n"
-            "for the user to run: plain-text turn end, no ask).\n" +
+            "or option text, or end the turn with plain text and no ask.\n"
+            "For a command the user needs: put the exact line in the question or an\n"
+            "option and repeat it fenced in your closing message. If they must copy\n"
+            "it before answering, end the turn with it fenced and no ask.\n" +
             _BAR + "\n"
         )
         return (2, "", stderr)
@@ -347,8 +350,10 @@ def check(payload_text):
         _BAR,
         "Text written before an ask is hidden on some clients, so the user",
         "cannot see what it points to. Put what they need inside the question",
-        "or option text, or end the turn with plain text and no ask (a command",
-        "for the user to run: plain-text turn end, no ask).",
+        "or option text, or end the turn with plain text and no ask.",
+        "For a command the user needs: put the exact line in the question or an",
+        "option and repeat it fenced in your closing message. If they must copy",
+        "it before answering, end the turn with it fenced and no ask.",
         "",
         "Not inside the ask:",
     ]
