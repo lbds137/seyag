@@ -20,8 +20,10 @@
 #
 # Protected H2 sections: headings matching `^ {0,3}##[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$`
 # outside fenced code blocks (``` or ~~~) where the heading text equals NAME or
-# starts with NAME followed by a space, tab, or "(". An H1 (`# `) or another H2
-# closes the open section; H3+ (`### `) stays inside it. Trailing whitespace-only
+# starts with NAME followed by a space, tab, or "(". A section closes only at an
+# unfenced line starting "## " or at another protected heading, so it holds at
+# least what claude-role reads; H1, indented H2 and H3+ lines stay inside it.
+# Trailing whitespace-only
 # lines at the end of a section body are ignored so appending an unrelated
 # section at EOF does not false-block. Creating a brand-new file with empty
 # protected section stubs is allowed.

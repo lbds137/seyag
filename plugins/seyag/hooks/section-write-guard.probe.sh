@@ -249,7 +249,7 @@ pass_case "Edit modifying frontmatter passes" \
   "$CFG" "$(jq_edit "$ROLE" 'status: active' 'status: paused')"
 pass_case "Edit appending ## Notes after protected section at EOF passes" \
   "$CFG" "$(jq_edit "$ROLE_EOF" '- waiting on sign-off' $'- waiting on sign-off\n\n## Notes\n\n- appended section')"
-pass_case "Edit modifying text after # Top Level H1 following protected H2 passes" \
+block_case "Edit modifying text after # Top Level H1 following protected H2 blocks" "In Person" \
   "$CFG" "$(jq_edit "$ROLE" '- after top level H1' '- updated after H1')"
 
 ROLE_REWRITE=$(sed 's/- handoff note one/- handoff rewritten/' "$ROLE")
@@ -261,7 +261,7 @@ pass_case "Write creating brand-new file with empty protected section stubs pass
   "$CFG" "$(jq_write "$NEW_STUB" $'# New Role\n\n## Handoff\n\n- initial\n\n## Needs Owner\n\n## In Person\n')"
 
 pass_case "MultiEdit modifying two unprotected sections passes" \
-  "$CFG" "$(jq_multi "$ROLE" '- handoff note one' '- handoff one updated' '- after top level H1' '- after H1 updated')"
+  "$CFG" "$(jq_multi "$ROLE" '- handoff note one' '- handoff one updated' '- near-miss heading note' '- near-miss heading updated')"
 
 pass_case "Edit modifying text under ## Needs Owner inside fenced code block passes" \
   "$CFG" "$(jq_edit "$ROLE" '- example bullet inside code fence' '- edited example inside code fence')"
@@ -434,6 +434,26 @@ block_case "MultiEdit CRLF file protected section blocks" "Needs Owner" \
   "$(jq -cn --arg p "$CRLF_ROLE" '{tool_name:"MultiEdit",tool_input:{file_path:$p,edits:[{old_string:"- approve crlf\n- second line",new_string:"- multi crlf\n- second line"}]}}')"
 pass_case "Edit CRLF file outside the protected section passes" "$CFG" \
   "$(jq -cn --arg p "$CRLF_ROLE" '{tool_name:"Edit",tool_input:{file_path:$p,old_string:"## Handoff\n- note",new_string:"## Handoff\n- note two"}}')"
+
+# --- 10. Section end: only an unfenced column-0 "## " (or a protected heading) ---
+ROLE_END="$TMP/roles/section-end.md"
+printf '# Role\n\n## Needs Owner\n\n- kept item\n\n## Other\n\n- other item\n' >"$ROLE_END"
+
+block_case "item added after an H1 line stays in ## Needs Owner" "Needs Owner" \
+  "$CFG" "$(jq_edit "$ROLE_END" '- kept item' $'- kept item\n\n# x\n\n- item')"
+block_case "item added after an indented H2 line stays in ## Needs Owner" "Needs Owner" \
+  "$CFG" "$(jq_edit "$ROLE_END" '- kept item' $'- kept item\n\n  ## x\n\n- item')"
+block_case "item added after a ##<TAB> line stays in ## Needs Owner" "Needs Owner" \
+  "$CFG" "$(jq_edit "$ROLE_END" '- kept item' $'- kept item\n\n##\tx\n\n- item')"
+block_case "item added after a lone-CR ## inside a line stays in ## Needs Owner" "Needs Owner" \
+  "$CFG" "$(jq_edit "$ROLE_END" '- kept item' $'- kept item\n\r## x\n- item')"
+pass_case "text added under a following column-0 ## Other passes" \
+  "$CFG" "$(jq_edit "$ROLE_END" '- other item' $'- other item\n- more other')"
+
+ROLE_FM="$TMP/roles/frontmatter-fence.md"
+printf -- '---\nnote: |\n  ```\n---\n\n## Needs Owner\n\n- kept item\n' >"$ROLE_FM"
+block_case "a fence marker in frontmatter does not hide ## Needs Owner" "Needs Owner" \
+  "$CFG" "$(jq_edit "$ROLE_FM" '- kept item' $'- kept item\n- item')"
 
 [ "$fail" -eq 0 ] || { echo "FAIL: section-write-guard ($fail failed, $pass passed)"; exit 1; }
 echo "PASS: section-write-guard ($pass cases)"

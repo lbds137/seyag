@@ -22,9 +22,7 @@ GUIDANCE = (
     " of editing the file directly."
 )
 
-OPEN_FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 H2_RE = re.compile(r"^ {0,3}##[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$")
-H1_RE = re.compile(r"^ {0,3}#[ \t]+")
 
 
 def read_text(path):
@@ -84,21 +82,6 @@ def expand_glob(glob, home):
     return glob
 
 
-def _is_closing_fence(line, fence_char, fence_len):
-    i = 0
-    n = len(line)
-    while i < n and i < 3 and line[i] == " ":
-        i += 1
-    j = i
-    while j < n and line[j] == fence_char:
-        j += 1
-    if j - i < fence_len:
-        return False
-    while j < n and line[j] in (" ", "\t"):
-        j += 1
-    return j == n
-
-
 def _heading_matches(heading_text, name):
     if heading_text == name:
         return True
@@ -108,15 +91,29 @@ def _heading_matches(heading_text, name):
 
 
 def extract_protected_sections(text, protected_names):
-    """Return {name: [(heading_text, normalized_body), ...]} in document order."""
+    """Return {name: [(heading_text, normalized_body), ...]} in document order.
+
+    Containment rule: a protected body holds at least everything claude-role reads
+    as that section. It ends only at an unfenced line starting "## ", or at an
+    H2_RE heading matching a protected name (which starts that section). An H1, an
+    indented H2 or "##<TAB>x" matching no protected name is body. Lines split on
+    "\\n" with one trailing "\\r" dropped; a lone "\\r" makes no new line. Closed
+    frontmatter is skipped, as claude-role skips it.
+    """
     result = {name: [] for name in protected_names}
     if not protected_names:
         return result
-    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
-    lines = normalized.split("\n")
+    # Imported here so that a failed import lands in main()'s fail-open handler.
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+    lib_dir = os.path.join(root, "lib")
+    if lib_dir not in sys.path:
+        sys.path.insert(0, lib_dir)
+    from next_due import fence_scan
 
-    fence_char = None
-    fence_len = 0
+    lines = [ln[:-1] if ln.endswith("\r") else ln for ln in text.split("\n")]
+    body = lines.index("---", 1) + 1 if lines[0] == "---" and "---" in lines[1:] else 0
+    _, unfenced, _, _ = fence_scan((i, lines[i]) for i in range(body, len(lines)))
+
     current_matches = []
     current_heading = ""
     current_body = []
@@ -134,39 +131,18 @@ def extract_protected_sections(text, protected_names):
         current_heading = ""
         current_body = []
 
-    for line in lines:
-        if fence_char is not None:
-            if current_matches:
-                current_body.append(line)
-            if _is_closing_fence(line, fence_char, fence_len):
-                fence_char = None
-                fence_len = 0
-            continue
-
-        fm = OPEN_FENCE_RE.match(line)
-        if fm is not None:
-            run, info = fm.group(1), fm.group(2)
-            if not (run[0] == "`" and "`" in info):
-                fence_char = run[0]
-                fence_len = len(run)
-                if current_matches:
-                    current_body.append(line)
+    for i in range(body, len(lines)):
+        line = lines[i]
+        if i in unfenced:  # not a fence line, not inside a fence
+            hm = H2_RE.match(line)
+            heading = hm.group(1).strip() if hm else ""
+            matches = [n for n in protected_names if hm and _heading_matches(heading, n)]
+            if matches or line.startswith("## "):
+                flush()
+                if matches:
+                    current_matches = matches
+                    current_heading = heading
                 continue
-
-        hm = H2_RE.match(line)
-        if hm is not None:
-            flush()
-            heading = hm.group(1).strip()
-            matches = [n for n in protected_names if _heading_matches(heading, n)]
-            if matches:
-                current_matches = matches
-                current_heading = heading
-                current_body = []
-            continue
-
-        if H1_RE.match(line) is not None:
-            flush()
-            continue
 
         if current_matches:
             current_body.append(line)

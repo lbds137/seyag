@@ -18,8 +18,8 @@
 #      or --restore / --help succeeded
 #   1  SURVIVED (probe passes under the mutation; vacuous canary)
 #   2  INCONCLUSIVE, TIMEOUT, BASELINE RED, usage error, or pre-run refusal
-#   3  restore problem (a concurrent edit was preserved during the run, or a restore
-#      refusal or verification failed; journal kept under $(git rev-parse --git-dir)/mutation-canary)
+#   3  restore problem (a concurrent edit was preserved, before the apply or during the run, or a
+#      restore refusal or verification failed; journal kept under $(git rev-parse --git-dir)/mutation-canary)
 #   130/143/129  interrupted by INT/TERM/HUP (the restore still runs unless already skipped; exit 3 wins on a restore problem)
 #
 # CMD runs with stdin from /dev/null in its own session (setsid); at exit or on
@@ -636,8 +636,8 @@ cleanup() {
   defer_signal_traps
   IN_CLEANUP=1
   kill_child
-  # KEEP_ON_EXIT: a post-backup concurrent edit detected at the apply-time recount
-  # already left the exit-3 refusal; the journal is kept for --restore to
+  # KEEP_ON_EXIT: a post-backup concurrent edit detected at the apply step (either
+  # mode) already left the exit-3 refusal; the journal is kept for --restore to
   # adjudicate, so neither the live restore nor the journal removal may run.
   if [ "$JOURNAL_ACTIVE" -eq 1 ] && [ "$RESTORED" -eq 0 ] && [ "$KEEP_ON_EXIT" -eq 0 ]; then
     restore_targets live
@@ -720,7 +720,18 @@ for tpath in "${TARGETS[@]}"; do
   idx=$((idx + 1))
 done
 
-# Apply mutation
+# Test seam (SYG_MUTATION_CANARY_PRE_APPLY_CMD, internal knob): runs after the
+# target backup and before the apply step, a window no external process
+# occupies in production runs. stdout is discarded so probe output parsing stays
+# clean; a nonzero exit fails the run.
+if [ -n "${SYG_MUTATION_CANARY_PRE_APPLY_CMD:-}" ]; then
+  seam_rc=0
+  bash -c "$SYG_MUTATION_CANARY_PRE_APPLY_CMD" >/dev/null || seam_rc=$?
+  [ "$seam_rc" -eq 0 ] || die "SYG_MUTATION_CANARY_PRE_APPLY_CMD failed (exit $seam_rc)"
+fi
+
+# Apply mutation. Both modes first compare each target with its backup; the
+# window between that comparison and the write stays open.
 if [ "$MODE" = "literal" ]; then
   tpath=${TARGETS[0]}
   # $tpath is a canonical regular-file path (no trailing slash).
@@ -729,20 +740,11 @@ if [ "$MODE" = "literal" ]; then
     *)   tdir=.; tbase=$tpath ;;
   esac
   ttmp="$tdir/.$tbase.mutation-canary.tmp"
-  # Test seam (SYG_MUTATION_CANARY_PRE_APPLY_CMD, internal knob): runs after the
-  # target backup and before the apply-time recount, a window no external process
-  # occupies in production runs. stdout is discarded so probe output parsing stays
-  # clean; a nonzero exit fails the run.
-  if [ -n "${SYG_MUTATION_CANARY_PRE_APPLY_CMD:-}" ]; then
-    seam_rc=0
-    bash -c "$SYG_MUTATION_CANARY_PRE_APPLY_CMD" >/dev/null || seam_rc=$?
-    [ "$seam_rc" -eq 0 ] || die "SYG_MUTATION_CANARY_PRE_APPLY_CMD failed (exit $seam_rc)"
-  fi
   LIVE_TTMP=$ttmp
   python3 -I -B -c '
 import os, sys
 
-target_canon, ttmp, old_kind, old_val, new_kind, new_val = sys.argv[1:7]
+target_canon, ttmp, old_kind, old_val, new_kind, new_val, orig = sys.argv[1:8]
 
 if old_kind == "file":
     with open(old_val, "rb") as f:
@@ -759,6 +761,12 @@ else:
 with open(target_canon, "rb") as f:
     data = f.read()
 
+with open(orig, "rb") as f:
+    changed = data != f.read()
+if changed:
+    sys.stderr.write(f"mutation-canary: {target_canon} changed after its backup\n")
+
+# The recount still runs on a changed file, so its message names what drifted.
 count = 0
 start = 0
 while True:
@@ -778,16 +786,18 @@ if count > 1:
         f"mutation-canary: old text occurs {count} times in {target_canon} at apply time; it changed after validation and must be unique\n"
     )
     sys.exit(4)
+if changed:
+    sys.exit(4)
 
 mutated = data.replace(old_b, new_b, 1)
 with open(ttmp, "wb") as f:
     f.write(mutated)
-' "$tpath" "$ttmp" "$OLD_KIND" "$OLD_VAL" "$NEW_KIND" "$NEW_VAL"
+' "$tpath" "$ttmp" "$OLD_KIND" "$OLD_VAL" "$NEW_KIND" "$NEW_VAL" "$JOURNAL_DIR/0.orig"
   py_rc=$?
   if [ "$py_rc" -eq 4 ]; then
     rm -f -- "$ttmp"
     LIVE_TTMP=""
-    # The recount found the target no longer matching its validation-time state.
+    # The target differs from its backup or no longer holds old exactly once.
     # If the target still equals its .orig backup, the drift predates the backup
     # and the normal exit-2 restore path applies. If it differs, an edit landed
     # in the backup-to-apply window: live restore has no mutant snapshot yet and
@@ -826,6 +836,16 @@ with open(ttmp, "wb") as f:
   install_main_traps
   [ -n "$PENDING_SIG" ] && exit "$PENDING_SIG"
 else
+  idx=0
+  for tpath in "${TARGETS[@]}"; do
+    if ! cmp -s -- "$tpath" "$JOURNAL_DIR/$idx.orig"; then
+      echo "mutation-canary: $tpath changed after its backup; not restored; original kept at $JOURNAL_DIR/$idx.orig; mutation-canary --restore --force overwrites it" >&2
+      KEEP_ON_EXIT=1
+      RESTORE_RC=3
+      exit 3
+    fi
+    idx=$((idx + 1))
+  done
   defer_signal_traps
   if ! restore_run git -C "$ROOT" apply "$PATCH_ABS"; then
     install_main_traps
@@ -857,7 +877,7 @@ for tpath in "${TARGETS[@]}"; do
 done
 
 # Gates the early-continue touch_restored on live runs so never-mutated exits
-# (no-op refusal, pre-apply signal/recount, and an atomic git apply failure,
+# (no-op refusal, pre-apply signal or changed-file refusal, and an atomic git apply failure,
 # which refuses the patch without touching the target) do not bump target
 # mtimes; any file that actually changed fails cmp -s and still takes the full
 # restore + touch_restored branch. Manual --restore ($rmode != "live") keeps
