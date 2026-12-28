@@ -174,8 +174,8 @@ def _transcript_events():
 def _maybe_convert_transcript(data, payload, event):
     """Point payload["transcript_path"] at a Claude-shape copy of the agy
     step-record transcript when the event (a listed one, or a PreToolUse
-    AskUserQuestion call while any is listed), termination and conversation
-    allow. Skipping is deliberate (raw path kept, nothing printed); a conversion
+    AskUserQuestion call while any is listed) and, on Stop, the termination and
+    conversation allow. Skipping is deliberate (raw path kept, nothing printed); a conversion
     failure keeps the raw path and says so on stderr, never raises."""
     events = _transcript_events()
     ask_call = event == "PreToolUse" and payload.get("tool_name") == "AskUserQuestion"
@@ -189,12 +189,14 @@ def _maybe_convert_transcript(data, payload, event):
         err = data.get("error")
         if err is not None and err != "":
             return
-    conv = data.get("conversationId")
-    root = data.get("rootConversationId")
-    # A child subagent's Stop is not the driver's turn end. Unmeasured whether
-    # agy sends child Stops to plugin hooks; the check is cheap insurance.
-    if root not in (None, "") and root != conv:
-        return
+        conv = data.get("conversationId")
+        root = data.get("rootConversationId")
+        # A child subagent's Stop is not the driver's turn end. Unmeasured whether
+        # agy sends child Stops to plugin hooks; the check is cheap insurance.
+        # A child's ask still converts, into its own copy, and is judged on its
+        # own records.
+        if root not in (None, "") and root != conv:
+            return
     src = payload.get("transcript_path")
     if not isinstance(src, str) or not src or not os.path.isfile(src):
         return

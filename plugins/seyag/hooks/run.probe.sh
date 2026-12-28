@@ -1296,14 +1296,16 @@ AG_NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 AG_OLD=$(date -u -d '3 hours ago' +%Y-%m-%dT%H:%M:%SZ)
 ag_at() { jq -c --arg at "$1" '. + {created_at:$at}'; } # stamp a step read from stdin
 # agy_ask HOOK SRC CONV [METADATA-JSON [ENV=val ...]]: sets AGY_RC, AGY_OUT, AGY_ERR.
+# AG_ROOT, when set, is sent as the payload's rootConversationId (a child conversation).
 agy_ask() {
   local hook=$1 src=$2 conv=$3 meta=${4:-null} payload
   shift $(($# >= 4 ? 4 : $#))
   rm -rf "$AG/conv"
-  payload=$(jq -nc --arg t "$src" --arg c "$AG/proj" --arg id "$conv" --argjson m "$meta" \
+  payload=$(jq -nc --arg t "$src" --arg c "$AG/proj" --arg id "$conv" --arg r "${AG_ROOT:-}" --argjson m "$meta" \
     '{hookEventName:"PreToolUse",conversationId:$id,cwd:$c,transcriptPath:$t,
       toolCall:{name:"ask_question",args:({questions:[{question:"Proceed?",options:["yes","no"]}]}
-        + (if $m != null then {metadata:$m} else {} end))}}')
+        + (if $m != null then {metadata:$m} else {} end))}}
+      + (if $r != "" then {rootConversationId:$r} else {} end)')
   AGY_OUT=$(printf '%s' "$payload" | env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED -u SYG_ROLE_HEADLESS -u CLAUDE_PROJECT_DIR \
     -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS -u SYG_AGY_TRANSCRIPT_EVENTS -u SYG_AGY_TRANSCRIPT_DIR \
     -u SYG_ASK_QUIET_OWNER_ACTIVE_MIN -u SYG_HARNESS_SHELL_ESCAPE -u SYG_AGY_ASK \
@@ -1333,8 +1335,10 @@ agy_ask ask-quiet-hours "$AG/q-old.jsonl" conv-q2
 agy_ask_row deny "QUIET HOURS" "quiet hours: owner input 3 hours old denies the ask"
 agy_ask ask-quiet-hours "$AG/q-old.jsonl" conv-q3 '{"source":"urgent: x"}'
 agy_ask_row allow "" "quiet hours: old owner input plus metadata.source 'urgent: x' allows the ask"
-agy_ask ask-quiet-hours "$AG/q-now.jsonl" conv-q4 null SYG_AGY_TRANSCRIPT_EVENTS=off
-agy_ask_row allow "" "quiet hours: SYG_AGY_TRANSCRIPT_EVENTS=off with owner input now allows the ask"
+agy_ask ask-quiet-hours "$AG/q-old.jsonl" conv-q4 null SYG_AGY_TRANSCRIPT_EVENTS=off
+agy_ask_row allow "" "quiet hours: SYG_AGY_TRANSCRIPT_EVENTS=off leaves raw records, presence unknown, even with 3-hour-old input"
+AG_ROOT=root-other agy_ask ask-quiet-hours "$AG/q-old.jsonl" conv-q8
+agy_ask_row deny "QUIET HOURS" "quiet hours: a child conversation's ask is converted and judged on its own records"
 { ag_user 0 "do it" | ag_at "$AG_NOW"
   ag_plan 1 $'Run this first:\n```\nmake check\n```' '[{"name":"run_command","args":{"CommandLine":"true"}}]' | ag_at "$AG_NOW"
   ag_res 2 | ag_at "$AG_NOW"; } >"$AG/q-pre.jsonl"
