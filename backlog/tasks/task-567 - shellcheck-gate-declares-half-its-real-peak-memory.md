@@ -1,10 +1,10 @@
 ---
 id: TASK-567
-title: 'shellcheck-gate declares half its real peak memory'
+title: shellcheck-gate declares half its real peak memory
 status: Done
 assignee: []
 created_date: '2026-12-23T19:32:03Z'
-updated_date: '2026-12-23T20:32:44Z'
+updated_date: '2026-12-28T16:16:00Z'
 labels:
   - tooling
   - lane-b
@@ -35,6 +35,12 @@ Fix shape: raise the default to a fresh measurement, and have the gate measure e
 - [x] #3 A run under the declared peak prints nothing
 - [x] #4 TERM, INT and HUP still reach shellcheck and leave no process behind
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+12-28, TASK-640 worker: two full runs in a unit worktree printed the over-peak note (2072 and 2113 MB against 2048); the driver's later run printed none.
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
