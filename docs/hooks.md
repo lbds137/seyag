@@ -1,6 +1,6 @@
 # Hooks
 
-Every hook seyag ships, what it does, why, and how to turn it off.
+Every hook seyag ships, what it does, why, and how to turn it off. For what reaches Antigravity (agy), hook by hook, see [harness-coverage.md](harness-coverage.md).
 
 In the last column, a `SYG_ALLOW_...=1` or `..._CHECKED=` token lets one command past a guard (see [Bypass tokens](#bypass-tokens)). `SYG_DISABLE=<name>` in a settings `env` block turns a hook or component off (see [Components and profiles](#components-and-profiles)).
 

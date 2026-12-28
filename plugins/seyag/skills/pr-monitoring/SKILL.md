@@ -71,6 +71,8 @@ cd '<toplevel>' && pr-ci-wait <N> --sha $(git rev-parse 'refs/heads/<branch>')
   bullet in `seyag:delegation` § Concurrency and economy, which bans
   hand-written `Monitor` loops.
 - **Other harnesses (without `Monitor` / `TaskStop` / `PushNotification`):**
+  under agy the `pr-monitor-reminder` output is not shown, so build the
+  command from the template above;
   run the same `pr-ci-wait` arm command as a background shell command with
   completion notification (e.g. `run_command` with async wait), stop a
   superseded watcher through the harness's background-task manager (e.g.
