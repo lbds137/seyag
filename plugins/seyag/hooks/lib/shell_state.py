@@ -120,8 +120,13 @@ def expand_vars(word, state):
     `state.vars`, else `os.environ`). A name with no value, a `vars` entry of
     None, or any other `$` form leaves `$` in the word so it stays
     unresolvable. A name in `_BASH_SET_NAMES` always stays unresolved, even
-    when `state.vars` or the environment holds a value for it."""
+    when `state.vars` or the environment holds a value for it. When
+    `state.vars_disabled` is True (after a `declare`/`typeset`/`local -n`
+    nameref), no variable is expanded and `word` is returned unchanged so
+    `$PWD`, `$OLDPWD`, `state.vars`, and `os.environ` all stay unresolvable."""
     if word is None or "$" not in word:
+        return word
+    if state.vars_disabled:
         return word
 
     def _sub(m):
@@ -161,8 +166,10 @@ class State:
     """What the shell carries from one command to the next: the directory
     (with OLDPWD, the pushd stack, `unknown` when an unresolvable cd target
     reset to `payload_cwd`, and per-command `uncertain`), tracked shell
-    variables `vars`, and the exported TRACKED_ENV values. `payload_cwd` is
-    where the text starts, the directory an unknown move resets to."""
+    variables `vars`, `vars_disabled` (set once a `declare`/`typeset`/`local -n`
+    nameref is declared, disabling all variable expansion), and the exported
+    TRACKED_ENV values. `payload_cwd` is where the text starts, the directory
+    an unknown move resets to."""
 
     def __init__(self, cwd, env=None, payload_cwd=None):
         self.cwd = cwd
@@ -171,6 +178,7 @@ class State:
         self.env = dict(env or {})
         self.payload_cwd = payload_cwd
         self.vars = {}
+        self.vars_disabled = False
         self.unknown = False
         self.uncertain = False
 
@@ -179,6 +187,7 @@ class State:
         s.oldpwd = self.oldpwd
         s.stack = list(self.stack)
         s.vars = dict(self.vars)
+        s.vars_disabled = self.vars_disabled
         s.unknown = self.unknown
         s.uncertain = self.uncertain
         return s
@@ -193,6 +202,7 @@ class State:
             tuple(self.stack),
             tuple(sorted(self.env.items())),
             tuple(sorted(self.vars.items())),
+            self.vars_disabled,
             self.unknown,
         )
 
@@ -205,7 +215,9 @@ def chdir(state, word):
     --show-toplevel` when `state.cwd` exists); None or an unresolvable word
     resets to `payload_cwd` (an unresolvable word also sets
     `state.unknown = True`, cleared by a later literal absolute or `~`
-    target). Sets `state.uncertain = True` when the target is None,
+    target). Under `state.vars_disabled`, `~`, `~/…`, `~+`, and `~-` are
+    treated as unresolvable variables (`unknown = True`, reset to
+    `payload_cwd`). Sets `state.uncertain = True` when the target is None,
     unresolvable, or not an existing directory. Returns True when the move
     happened (resolved or reset), False for a known failure that leaves the
     state as it is."""
@@ -224,6 +236,13 @@ def chdir(state, word):
             word = posixpath.join(state.cwd, word[len(prefix):])
             pwd_prefix = True
             break
+    if state.vars_disabled and word is not None:
+        if word == "~+":
+            word = "$PWD"
+        elif word == "~-":
+            word = "$OLDPWD"
+        elif word == "~" or word.startswith("~/"):
+            word = "$HOME"
     if word is not None and word.startswith("~") and word != "~" \
             and not word.startswith("~/"):
         # bash always expands `~+` to PWD and `~-` to OLDPWD; with no OLDPWD
@@ -279,12 +298,15 @@ def do_cd(state, args):
     if len(args) > 1:
         return  # too many arguments: bash errors out, the directory stays
     if not args:
-        home = os.environ.get("HOME")  # bare cd: $HOME
-        if home:
-            chdir(state, home)
-        # else: no HOME, bash's cd fails and nothing moves
+        if state.vars_disabled:
+            chdir(state, "$HOME")
+        else:
+            home = os.environ.get("HOME")  # bare cd: $HOME
+            if home:
+                chdir(state, home)
+            # else: no HOME, bash's cd fails and nothing moves
     elif args[0] == "-":
-        chdir(state, state.oldpwd)  # cd -: OLDPWD (unknown at start → reset)
+        chdir(state, "$OLDPWD" if state.vars_disabled else state.oldpwd)  # cd -: OLDPWD (unknown at start → reset)
     else:
         chdir(state, args[0])
 
@@ -305,7 +327,7 @@ def do_pushd(state, args):
     if len(args) > 1 or (args[0].startswith(("-", "+")) and args[0] != "-"):
         chdir(state, None)  # -n, +N/-N rotations: not modelled, reset
         return
-    if chdir(state, state.oldpwd if args[0] == "-" else args[0]):
+    if chdir(state, ("$OLDPWD" if state.vars_disabled else state.oldpwd) if args[0] == "-" else args[0]):
         state.stack.insert(0, before)  # a failed pushd pushes nothing
 
 
@@ -396,7 +418,7 @@ def _dedup(worlds):
 
 def _assign_word(m, state):
     name, plus, val = m.group(1), m.group(2), m.group(3)
-    if plus:
+    if plus or state.vars_disabled:
         state.vars[name] = None
         return
     val = expand_vars(val, state)
@@ -436,14 +458,21 @@ def _track_vars(argv, state):
             state.vars.pop(w, None)
             state.vars[w] = None
     elif name in ("export", "declare", "typeset", "local", "readonly"):
+        nameref = False
         i = 0
         while i < len(args) and args[i][:1] in ("-", "+") and len(args[i]) > 1:
             opt = args[i]
             i += 1
             if opt == "--":
                 break
-            if "f" in opt[1:]:
+            if "f" in opt[1:] or "F" in opt[1:] or "p" in opt[1:]:
                 return
+            if name in ("declare", "typeset", "local") and opt.startswith("-") and "n" in opt[1:]:
+                nameref = True
+        if nameref and args[i:]:
+            state.vars_disabled = True
+            for k in state.vars:
+                state.vars[k] = None
         for w in args[i:]:
             m = _ASSIGN_RE.match(w)
             if m:
@@ -584,10 +613,12 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
     the caller's replay still judges it.
 
     Outputs on `ctx`: `ctx.visited` (all visited `State.snapshot()` values),
-    `ctx.leftovers` (`(span, depth + 1)` tuples for deferred spans), and
+    `ctx.leftovers` (`(span, depth + 1)` tuples for deferred spans),
     `ctx.deferral_states` (lazily created on `ctx` if absent, mapping each
     `(span, depth + 1)` in `ctx.leftovers` to the set of
-    `(cwd, sorted-env, unknown)` anchor snapshots at deferral time).
+    `(cwd, sorted-env, unknown)` anchor snapshots at deferral time), and
+    `ctx.shell_fed` (lazily created on `ctx` if absent; `Ctx` classes using
+    `__slots__` must declare it).
 
     With `skip_single_quoted_spans=True` (the caller decides the gate on the
     top-level text, e.g. via `prose_skip_safe`, and `walk` threads the boolean
@@ -595,10 +626,11 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
     sits strictly inside a `single_quoted_regions(scan_text)` region is dropped
     from `pending` as inert prose; otherwise `pending` comes from
     `executed_spans(scan_text, ctx.shell_fed)`. `ctx.shell_fed` is decided
-    once per depth-0 walk by `names_shell` on the outermost text: when a shell
-    word appears there, single quotes hide nothing at any depth, and the span
-    fed to it is walked. A replay of `ctx.leftovers` keeps that verdict.
-    Defaults to `False` so other callers keep the fail-closed extract-everything fallback."""
+    once per depth-0 walk (or on a fresh `ctx` entered above depth 0) by
+    `names_shell` on that text: when a shell word appears there, single quotes
+    hide nothing at any depth, and the span fed to it is walked. A replay of
+    `ctx.leftovers` keeps that verdict. Defaults to `False` so other callers
+    keep the fail-closed extract-everything fallback."""
     tokens, _, scan_text, bodies_dropped = _tokens_of(text)
     if depth == 0 or not hasattr(ctx, "shell_fed"):
         ctx.shell_fed = names_shell(text)
@@ -761,6 +793,7 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
                 joined = shlex.join(argv)
                 # `. <(echo …)` runs what the command inside prints; that
                 # command is the next piece, so hand the splitter both.
+                # Single-stage only: multi-stage pipelines do not receive `inside`.
                 if inside and argv[-1] == "<" and unwrap_runners(argv)[0][:1] in (["."], ["source"]):
                     joined += f" ({shlex.join(inside)})"
                 wrap_worlds = _dedup(p_f + p_s) or [w.copy() for w in in_worlds]
@@ -933,6 +966,7 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
         state.stack = list(last.stack)
         state.env = dict(last.env)
         state.vars = dict(last.vars)
+        state.vars_disabled = last.vars_disabled
         state.unknown = last.unknown
         state.uncertain = last.uncertain
     for span in pending:

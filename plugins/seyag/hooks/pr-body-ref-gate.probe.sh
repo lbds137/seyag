@@ -340,6 +340,12 @@ unset E8_SAME_CMD_F
 # shellcheck disable=SC2016
 run_hook "$E8REPO" 'E8_SAME_CMD_F=e8-unset.txt; gh pr create --base develop --body-file "$E8_SAME_CMD_F"'
 assert_blocks "same-command VAR=val; gh pr create --body-file \"\$VAR\" reads the file it names (blocks on its dirty id)" "task-99999"
+echo "All good." >"$E8_BODY_DIR/e8-clean.txt"
+export E8_CLEAN_F="$E8_BODY_DIR/e8-clean.txt"
+# shellcheck disable=SC2016
+run_hook "$E8REPO" 'declare -n r=E8_CLEAN_F; r=e8-unset.txt; gh pr create --base develop --body-file "$E8_CLEAN_F"'
+assert_blocks "declare -n invalidates env var --body-file path (blocks fail-closed)" '"$E8_CLEAN_F"'
+unset E8_CLEAN_F
 unset E8_FVAR
 # shellcheck disable=SC2016
 run_hook "$E8REPO" 'gh pr create --base develop -F "$E8_FVAR/e8-f.txt"'

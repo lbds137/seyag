@@ -97,6 +97,7 @@ run 2 "$rep/tests/run"
 run 2 'cd sub && tests/run'
 run 2 'cd sub/deep && bash ../../tests/run'
 run 2 'OPTARG='"$plain"'; getopts a: o -a '"$rep"'; cd "$OPTARG" && tests/run'   # getopts rewrites OPTARG: the adopted repo is not hidden behind its old value
+run 2 'D='"$plain"'; declare -n r=D; r='"$rep"'; cd "$D" && tests/run'   # declare -n rewrites D via r: the adopted repo is not hidden behind its old value
 run 0 'cd '"$plain"' && tests/run'
 run 2 'tests/run >/tmp/out 2>&1'
 run 2 'tests/run 2>/dev/null'
