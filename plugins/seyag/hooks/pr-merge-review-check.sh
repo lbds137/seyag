@@ -65,7 +65,8 @@
 # fork mode; bundle mode (hooks/run.sh with runner "python") runs check()
 # directly and never sees this file. Only Python stdlib is imported there
 # (plus lib/json_fields.py, lib/shell_quotes.py, lib/outbound.py and
-# lib/pr_claim_diff.py, put on sys.path by the loaders), so -I -B writes
+# lib/pr_claim_diff.py, put on sys.path by the loaders, plus
+# plugins/seyag/lib/control_chars.py via lib/pr_claim_diff.py), so -I -B writes
 # zero bytecode.
 
 set -uo pipefail

@@ -87,6 +87,7 @@ tests/config-hermeticity.probe.sh	0.6
 tests/config-reference.probe.sh	2.3
 tests/context-audit.probe.sh	1.1
 tests/context-block.probe.sh	2.9
+tests/control-chars.probe.sh	0.1
 tests/coupling-lint.probe.sh	0.1
 tests/delegation-hang-canary.probe.sh	6.2
 tests/delegation-step0.probe.sh	1.7

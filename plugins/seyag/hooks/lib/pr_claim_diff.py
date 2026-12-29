@@ -8,18 +8,27 @@ ESC as <ESC>, any other control as <U+XXXX>, and the same for the C1 range, the 
 controls and the line and paragraph separators. CRLF becomes LF first; tabs and
 newlines stay as they are.
 
-Stdlib only. Written with \\u escapes in the source, never raw control characters.
+Stdlib only. The control and bidi character class comes from
+plugins/seyag/lib/control_chars.py (VISIBLE_RE), imported via a temporary
+sys.path entry that is removed immediately.
 """
 
-import re
+import os
 import subprocess
+import sys
 
-# C0 controls except \t (0x09) and \n (0x0a), DEL, C1 controls, the Arabic letter mark,
-# the LRM/RLM marks, the embedding and override controls, the isolate controls, and
-# the line and paragraph separators.
-_MARKED = re.compile(
-    r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]"
-)
+_PLUGIN_LIB = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "lib"))
+_ADDED_LIB = _PLUGIN_LIB not in sys.path
+if _ADDED_LIB:
+    sys.path.insert(0, _PLUGIN_LIB)
+try:
+    from control_chars import VISIBLE_RE as _MARKED
+finally:
+    if _ADDED_LIB:
+        try:
+            sys.path.remove(_PLUGIN_LIB)
+        except ValueError:
+            pass
 
 
 def _marker(match):
