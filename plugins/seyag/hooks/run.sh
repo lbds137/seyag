@@ -358,7 +358,8 @@ esac
 #   agy, its stdout is JSON with an object hookSpecificOutput.updatedInput holding a
 #   string `command`, and no permissionDecision or decision. When no other hook
 #   blocks or asks and no second hook offers one, the call goes on (exit 0) with
-#   that updatedInput and the candidate's stderr is not printed. In every other
+#   that updatedInput (and its non-empty string hookSpecificOutput.additionalContext,
+#   if any) and the candidate's stderr is not printed. In every other
 #   case it is an ordinary block. An exit-0 hook's updatedInput is never forwarded.
 # - Otherwise each exit-0 hook's additionalContext is joined into one, and so is
 #   each systemMessage and each permissionDecision "ask" reason (PreToolUse).
@@ -1013,11 +1014,15 @@ MERGED=$(jq -rn "${ARGS[@]}" '
    | select(.rc == "0" or .rc == "2" or .fc)
    | .name as $name
    | if .rc == "2" then
-       {block: (.err | chomp), notes: [],
-        cand: ((select($ev == "PreToolUse" and $harness != "agy")
-                | .out | try fromjson catch null | objects | select(has("decision") | not)
-                | .hookSpecificOutput | objects | select(has("permissionDecision") | not)
-                | .updatedInput | objects | select(.command | type == "string")) // null)}
+       ((select($ev == "PreToolUse" and $harness != "agy")
+         | .out | try fromjson catch null | objects | select(has("decision") | not)
+         | .hookSpecificOutput | objects | select(has("permissionDecision") | not)) // null) as $chso
+       | ((select($chso != null) | $chso.updatedInput | objects | select(.command | type == "string")) // null) as $cand
+       | {block: (.err | chomp), notes: [],
+          cand: $cand,
+          cand_ctx: (if $cand != null
+                     then (first($chso.additionalContext | strings | select(length > 0)) // null)
+                     else null end)}
      elif .rc != "0" then
        ((if .rc == "124" then
            "run.sh: fail-closed hook \($sq)\($name)\($sq) timed out (exit 124); blocked"
@@ -1064,10 +1069,12 @@ MERGED=$(jq -rn "${ARGS[@]}" '
   | ([.[] | select(.block == null) | .ctx | strings]) as $ctx
   | ([.[] | select(.block == null) | .ask | strings]) as $asks
   | ([.[] | .cand | objects]) as $cands
+  | ([.[] | .cand_ctx | strings]) as $cctx
   # A candidate is itself a block, so a count of 1 means no other blocker and no second candidate.
   | (if ($all | length) == 1 and ($asks | length) == 0
      then $cands[0] else null end) as $new
   | (if $new == null then $all else [] end) as $blocks
+  | (if $new != null then ($ctx + $cctx) else $ctx end) as $out_ctx
   | ([.[] | .sys | strings]) as $sys
   | ([.[] | .notes[]]) as $notes
   | ([$asks[] | select(length > 0)] | join("\n\n")) as $askr
@@ -1081,11 +1088,11 @@ MERGED=$(jq -rn "${ARGS[@]}" '
              + (if ($notes | length) > 0 then [$notes | join("\n")] else [] end)
              | join("\n\n"))}
     else
-      ((if $ctxok and ($ctx | length) > 0 then {additionalContext: ($ctx | join("\n\n"))} else {} end)
+      ((if $ctxok and ($out_ctx | length) > 0 then {additionalContext: ($out_ctx | join("\n\n"))} else {} end)
        + (if ($asks | length) > 0 then {permissionDecision: "ask", permissionDecisionReason: $askr} else {} end)
        + (if $new != null then {updatedInput: $new} else {} end)) as $hso
       | {rc: 0,
-         err: ((if ($ctxok | not) and ($ctx | length) > 0 then [$ctx | join("\n\n")] else [] end) + $notes | join("\n")),
+         err: ((if ($ctxok | not) and ($out_ctx | length) > 0 then [$out_ctx | join("\n\n")] else [] end) + $notes | join("\n")),
          out: ((if ($sys | length) > 0 then {systemMessage: ($sys | join("\n"))} else {} end)
                + (if $hso != {} then {hookSpecificOutput: ({hookEventName: $ev} + $hso)} else {} end)
                | if . == {} then "" else tojson end)}

@@ -76,9 +76,28 @@
 #   (`tempfile.gettempdir()`, honors TMPDIR) is exempt. The Fix line prints the
 #   whole corrected command.
 #
+# REWRITE (`SYG_WORKTREE_BRANCH_REWRITE`, default 1; set to 0 to block instead):
+#   When a single top-level `git worktree add` (`explicit` or `implied`, no
+#   steer deny) fails `SYG_WORKTREE_BRANCH_RE`, the hook still exits 2 with its
+#   banner on stderr AND prints on stdout
+#     {"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"...","updatedInput":{...}}}
+#   with the branch renamed (preferring `worktree-agent-<rest>` for `worktree-<rest>`
+#   when the prefix is `worktree-agent-`, else `<prefix><old>` / sanitized slug)
+#   and the whole tool_input preserved. `run.sh`'s event merge forwards both
+#   `updatedInput` and `additionalContext` when no other hook blocks, asks or
+#   rewrites; direct runs, older `run.sh`, or agy still block. Stays a plain
+#   block (empty stdout) on: `SYG_WORKTREE_BRANCH_REWRITE=0`, `SYG_WORKTREE_STEER=1`
+#   steer deny, remote-only names, >1 add or >1 `-b`/`-B`, dynamic `-b` values,
+#   existing local target branch, compound/wrapper adds, references to the old
+#   branch elsewhere in the command chain (after masking multi-segment worktree
+#   paths), non-prefix regexes with no candidate, open quotes/heredocs,
+#   NUL/lone-surrogate input, length > 100000, or failed self-verification
+#   (`hooks/lib/worktree_rewrite.py`).
+#
 # OFF SWITCH:
 #   No per-command bypass env exists by design (the fix is always a branch
-#   rename). Disable the component with `SYG_DISABLE=worktree-branch` or set
+#   rename). Disable the component with `SYG_DISABLE=worktree-branch`, set
+#   `SYG_WORKTREE_BRANCH_REWRITE=0` to block without rewriting, or set
 #   `SYG_WORKTREE_BRANCH_RE` to the pattern your branches use.
 #
 # KNOWN BOUNDS:
@@ -86,7 +105,8 @@
 #     `git fetch` in the same command brings in is allowed.
 #   - A remote whose name holds a `/`, or whose fetch refspec writes outside
 #     `refs/remotes/<one segment>/`, is not seen (the ref lookup is
-#     `refs/remotes/*/<name>`, where `*` does not cross a slash).
+#     `refs/remotes/*/<name>`, where `*` does not cross a slash). Leftover
+#     refs under `refs/remotes/` from an unconfigured remote are still seen.
 #   - Unexpanded `$VAR`, backticks, or globs in the target path or effective
 #     directory after `shell_state` expansion cannot be resolved statically and
 #     are allowed.

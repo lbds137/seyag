@@ -33,6 +33,7 @@ import sys
 import tempfile
 
 import json_fields
+import worktree_rewrite
 
 _DEFAULT_BRANCH_RE = "^worktree-agent-"
 # `[[ $b =~ $r ]]` in a bash child: $1 the branch, $2 the ERE. set -f keeps
@@ -110,7 +111,7 @@ def _extract_prefix(branch_re):
     return pfx
 
 
-def _run_judge(cmd, cwd):
+def _run_judge(cmd, cwd, rerun=False):
     """Import the judge with the command on fd 3 (read once, at import) and
     CWD in the environment, the old invocation's contract. fd 3 is a temp
     FILE, like bash's 3<<<"$CMD": a pipe would block past 64 KiB. The temp
@@ -146,7 +147,10 @@ def _run_judge(cmd, cwd):
         os.environ["CWD"] = cwd
         try:
             # hooks/lib is already on sys.path (the one-loader contract).
-            import worktree_branch  # noqa: F401 - runs the judge walk on import
+            if rerun and "worktree_branch" in sys.modules:
+                sys.modules["worktree_branch"]._main()
+            else:
+                import worktree_branch  # noqa: F401 - runs the judge walk on import
         except SystemExit as exc:
             if exc.code not in (None, 0):
                 # A nonzero judge exit is the judge's failure path (the
@@ -219,6 +223,8 @@ def check(payload_text):
     branch_re = os.environ.get("SYG_WORKTREE_BRANCH_RE") or _DEFAULT_BRANCH_RE
 
     stderr = ""
+    branch_hits = []
+    steer_count = 0
     ere_cache = {}  # (text, pattern) -> rc, THIS check() call only
     for line in result.split("\n"):
         # bash `IFS=$TAB read -r kind branch wt_path steer_main steer_base`:
@@ -265,14 +271,20 @@ def check(payload_text):
                 cand = slug if slug.startswith(pfx) else pfx + slug
 
         if branch_bad:
+            branch_hits.append((kind, branch, wt_path, steer_main, steer_base))
             if kind == "remote":
+                if steer_base.startswith("<remote>/"):
+                    remote_lead = ("several remotes have " + branch
+                                   + " (git refuses without checkout.defaultRemote, or creates that branch and ignores any -b); ")
+                else:
+                    remote_lead = "only a remote has " + branch + ", so git creates that branch and ignores any -b; "
                 if cand and _valid_ref(cand) and _ere_match(cand, branch_re, ere_cache) == 0:
-                    fix = ("only a remote has " + branch + ", so git creates that branch and ignores any -b; "
-                           "name the branch " + cand + " and start from the remote ref: git worktree add -b "
+                    fix = (remote_lead
+                           + "name the branch " + cand + " and start from the remote ref: git worktree add -b "
                            + cand + " " + wt_path + " " + steer_base)
                 else:
-                    fix = ("only a remote has " + branch + ", so git creates that branch and ignores any -b; "
-                           "use a branch name matching " + branch_re
+                    fix = (remote_lead
+                           + "use a branch name matching " + branch_re
                            + " (git worktree add -b <branch> " + wt_path + " " + steer_base + ")")
             elif cand and _valid_ref(cand) and _ere_match(cand, branch_re, ere_cache) == 0:
                 fix = "name the branch " + cand + ": git worktree add -b " + cand + " " + wt_path + " <base>"
@@ -294,6 +306,7 @@ def check(payload_text):
             )
 
         if steer_main:
+            steer_count += 1
             steer_branch = cand if cand else "<branch>"
             stderr += (
                 "WORKTREE-BRANCH GUARD — blocked: git worktree add target " + wt_path + " is outside "
@@ -306,5 +319,75 @@ def check(payload_text):
             )
 
     if stderr:
+        if (
+            os.environ.get("SYG_WORKTREE_BRANCH_REWRITE", "1") != "0"
+            and steer_count == 0
+            and len(branch_hits) == 1
+            and branch_hits[0][0] in ("explicit", "implied")
+        ):
+            rw_out = _rewrite_output(payload_text, cwd, branch_hits[0], branch_re, ere_cache)
+            if rw_out:
+                return (2, rw_out, stderr)
         return (2, "", stderr)
     return allow
+
+
+def _rewrite_output(payload_text, cwd, hit, branch_re, ere_cache):
+    """Build the rewrite candidate JSON beside a block, or "" to keep the block.
+
+    Self-verifies the rewritten command through `_run_judge` before emitting
+    `updatedInput` + `additionalContext`. Any error keeps the plain block.
+    """
+    try:
+        tool_input = json.loads(payload_text)["tool_input"]
+        command = tool_input["command"]
+        if (
+            not isinstance(command, str)
+            or json_fields.normalize_surrogates(tool_input) != tool_input
+            or json_fields.s(command) != command.rstrip("\n")
+        ):
+            return ""
+        rewritten = worktree_rewrite.rewrite_command(
+            command,
+            cwd,
+            hit,
+            branch_re,
+            lambda text, pat: _ere_match(text, pat, ere_cache),
+            _valid_ref,
+            _sanitize_slug,
+            _extract_prefix,
+        )
+        if rewritten is None:
+            return ""
+        swapped, old_branch, new_branch = rewritten
+        # Self-verify: re-judge the rewritten command; if any violation remains
+        # (or the judge fails), abort the rewrite and keep the plain block.
+        verify = _run_judge(swapped, cwd, rerun=True)
+        if verify is None:
+            return ""
+        for vline in verify.split("\n"):
+            vparts = vline.split("\t", 4)
+            vkind = vparts[0] if len(vparts) > 0 else ""
+            vbranch = vparts[1] if len(vparts) > 1 else ""
+            vpath = vparts[2] if len(vparts) > 2 else ""
+            vsteer = vparts[3] if len(vparts) > 3 else ""
+            if not vkind or not vbranch or not vpath:
+                continue
+            if vsteer:
+                return ""
+            if vkind != "none" and _ere_match(vbranch, branch_re, ere_cache) != 0:
+                return ""
+        ctx = (
+            "worktree-branch-guard: branch " + old_branch
+            + " did not match " + branch_re
+            + "; rewrote to " + new_branch
+        )
+        return json.dumps({
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "additionalContext": ctx,
+                "updatedInput": {**tool_input, "command": swapped},
+            }
+        }) + "\n"
+    except Exception:
+        return ""

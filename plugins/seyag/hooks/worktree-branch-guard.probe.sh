@@ -13,7 +13,7 @@
 
 set -uo pipefail
 export PYTHONDONTWRITEBYTECODE=1
-unset SYG_WORKTREE_BRANCH_RE SYG_WORKTREE_ROOTS SYG_WORKTREE_STEER
+unset SYG_WORKTREE_BRANCH_RE SYG_WORKTREE_BRANCH_REWRITE SYG_WORKTREE_ROOTS SYG_WORKTREE_STEER
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO_ROOT=$(cd "$SCRIPT_DIR/../../.." && pwd)
@@ -48,7 +48,7 @@ run_hook() {
       IFS= read -r -d '' LAST_OUT
     } < <(
       {
-        out=$(printf '%s' "$payload" | SYG_WORKTREE_BRANCH_RE="$re_val" \
+        out=$(printf '%s' "$payload" | SYG_WORKTREE_BRANCH_REWRITE=0 SYG_WORKTREE_BRANCH_RE="$re_val" \
           bash "$HOOK" 2>&3)
         rc=$?
         printf '\0%s\0%s\0' "$rc" "$out"
@@ -61,7 +61,7 @@ run_hook() {
       IFS= read -r -d '' LAST_OUT
     } < <(
       {
-        out=$(printf '%s' "$payload" | env -u SYG_WORKTREE_BRANCH_RE \
+        out=$(printf '%s' "$payload" | env -u SYG_WORKTREE_BRANCH_RE SYG_WORKTREE_BRANCH_REWRITE=0 \
           bash "$HOOK" 2>&3)
         rc=$?
         printf '\0%s\0%s\0' "$rc" "$out"
@@ -552,12 +552,18 @@ unset SYG_WORKTREE_STEER TMPDIR
 
 # --- 8. A name only a remote has: git creates that branch, -b or not ----------
 # Refs are written straight into the fixture (no fetch): all at HEAD.
+# Configure real remotes so ref lookup matches git's own layout (#942(1)).
+git -C "$REPO" config remote.origin.url https://example.invalid/origin.git
+git -C "$REPO" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+git -C "$REPO" config remote.second.url https://example.invalid/second.git
+git -C "$REPO" config remote.second.fetch '+refs/heads/*:refs/remotes/second/*'
 for ref in refs/remotes/origin/rfeat refs/remotes/origin/a/rdeep refs/remotes/origin/rboth \
   refs/remotes/second/rboth refs/remotes/origin/worktree-agent-r refs/remotes/origin/rlocal \
-  refs/remotes/origin/rtag; do
+  refs/remotes/origin/rtag refs/remotes/origin/rshort; do
   git -C "$REPO" update-ref "$ref" HEAD
 done
 git -C "$REPO" branch rlocal HEAD
+git -C "$REPO" branch origin/rshort HEAD
 git -C "$REPO" tag rtag HEAD
 
 check_deny "remote-only name without -b denies" \
@@ -583,7 +589,17 @@ check_deny "remote-only name with a slash denies" \
   "branch a/rdeep for " "origin/a/rdeep"
 check_deny "name two remotes have denies with a placeholder start point" \
   "git worktree add .claude/worktrees/r10 rboth" "$REPO" \
-  "branch rboth for " "<remote>/rboth"
+  "several remotes have rboth" "<remote>/rboth"
+check_deny "remote-only name with local branch named origin/<name> prints origin/<name>, not remotes/origin/<name> (#942(4))" \
+  "git worktree add .claude/worktrees/r15 rshort" "$REPO" \
+  "origin/rshort" "only a remote has rshort"
+count=$((count + 1))
+if grep -qF "remotes/origin/rshort" <<<"$LAST_ERR"; then
+  echo "FAIL [rshort]: printed remotes/origin/rshort instead of origin/rshort: $LAST_ERR"
+  fail=1
+else
+  echo "ok   [rshort]: no remotes/ prefix when local branch origin/rshort exists"
+fi
 check_deny "tracked variable as the remote-only name denies" \
   'B=rfeat; git worktree add .claude/worktrees/r3 "$B"' "$REPO" \
   "branch rfeat for " "only a remote has rfeat"
@@ -628,6 +644,176 @@ check_deny "issue-69 shape: real-position implied add passes (foo exists), cap-d
   "does not match SYG_WORKTREE_BRANCH_RE (^worktree-agent-)"
 check_pass "issue-69 dedup pin: same argv in the same dir is still deduped" \
   "git worktree add .claude/worktrees/foo; "'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(git worktree add .claude/worktrees/foo)\\\\\\\"\\\"\""' "$REPO"
+
+# --- 9. Branch rewrite (SYG_WORKTREE_BRANCH_REWRITE, default 1) ---------------
+# check_rw <label> <cmd> <cwd> <want_cmd> <want_ctx_needle> [ENV=V...]
+check_rw() {
+  local label="$1" cmd="$2" cwd="$3" want_cmd="$4" want_ctx="$5" payload out err rc
+  shift 5
+  payload=$(printf '%s\0%s' "$cmd" "$cwd" | jq -Rsc 'split("\u0000") | {tool_name:"Bash",tool_input:{command:.[0],description:"d",timeout:5},cwd:.[1]}')
+  {
+    IFS= read -r -d '' err
+    IFS= read -r -d '' rc
+    IFS= read -r -d '' out
+  } < <(
+    {
+      o=$(printf '%s' "$payload" | env -u SYG_WORKTREE_BRANCH_RE -u SYG_WORKTREE_BRANCH_REWRITE -u SYG_WORKTREE_STEER "$@" bash "$HOOK" 2>&3)
+      r=$?
+      printf '\0%s\0%s\0' "$r" "$o"
+    } 3>&1
+  )
+  count=$((count + 1))
+  if [ "$rc" = 2 ] && [ -n "$err" ] \
+    && jq -e --arg w "$want_cmd" --arg c "$want_ctx" \
+      '.hookSpecificOutput.hookEventName=="PreToolUse" and .hookSpecificOutput.updatedInput.command==$w and .hookSpecificOutput.updatedInput.description=="d" and .hookSpecificOutput.updatedInput.timeout==5 and ((.hookSpecificOutput.additionalContext // "") | contains($c))' <<<"$out" >/dev/null 2>&1; then
+    echo "ok   [rw]: $label"
+  else
+    echo "FAIL [rw]: $label (rc=$rc out=$out err=$err)"
+    fail=1
+  fi
+}
+
+# check_no_rw <label> <cmd> <cwd> [ENV=V...]
+check_no_rw() {
+  local label="$1" cmd="$2" cwd="$3" payload out err rc
+  shift 3
+  payload=$(printf '%s\0%s' "$cmd" "$cwd" | jq -Rsc 'split("\u0000") | {tool_name:"Bash",tool_input:{command:.[0]},cwd:.[1]}')
+  {
+    IFS= read -r -d '' err
+    IFS= read -r -d '' rc
+    IFS= read -r -d '' out
+  } < <(
+    {
+      o=$(printf '%s' "$payload" | env -u SYG_WORKTREE_BRANCH_RE -u SYG_WORKTREE_BRANCH_REWRITE -u SYG_WORKTREE_STEER "$@" bash "$HOOK" 2>&3)
+      r=$?
+      printf '\0%s\0%s\0' "$r" "$o"
+    } 3>&1
+  )
+  count=$((count + 1))
+  if [ "$rc" = 2 ] && [ -z "$out" ] && [ -n "$err" ]; then
+    echo "ok   [no-rw]: $label"
+  else
+    echo "FAIL [no-rw]: $label (rc=$rc out=$out err=$err)"
+    fail=1
+  fi
+}
+
+check_rw "default rewrites explicit -b bad" \
+  "git worktree add -b bad .claude/worktrees/x HEAD" "$REPO" \
+  "git worktree add -b worktree-agent-bad .claude/worktrees/x HEAD" \
+  "rewrote to worktree-agent-bad"
+check_rw "worktree-foo trims duplicate worktree- prefix" \
+  "git worktree add -q -b worktree-foo .claude/worktrees/foo origin/main" "$REPO" \
+  "git worktree add -q -b worktree-agent-foo .claude/worktrees/foo origin/main" \
+  "rewrote to worktree-agent-foo"
+check_rw "attached -bbad rewrites" \
+  "git worktree add -bbad .claude/worktrees/x HEAD" "$REPO" \
+  "git worktree add -bworktree-agent-bad .claude/worktrees/x HEAD" \
+  "rewrote to worktree-agent-bad"
+check_rw "uppercase -B bad rewrites" \
+  "git worktree add -B bad .claude/worktrees/x HEAD" "$REPO" \
+  "git worktree add -B worktree-agent-bad .claude/worktrees/x HEAD" \
+  "rewrote to worktree-agent-bad"
+check_rw "clustered -qb bad rewrites" \
+  "git worktree add -qb bad .claude/worktrees/x HEAD" "$REPO" \
+  "git worktree add -qb worktree-agent-bad .claude/worktrees/x HEAD" \
+  "rewrote to worktree-agent-bad"
+check_rw "implied branch inserts -b after add" \
+  "git worktree add .claude/worktrees/imp" "$REPO" \
+  "git worktree add -b worktree-agent-imp .claude/worktrees/imp" \
+  "rewrote to worktree-agent-imp"
+check_rw "implied --orphan inserts -b after add" \
+  "git worktree add --orphan .claude/worktrees/imp-orph" "$REPO" \
+  "git worktree add -b worktree-agent-imp-orph --orphan .claude/worktrees/imp-orph" \
+  "rewrote to worktree-agent-imp-orph"
+check_rw "implied -- path inserts -b after add" \
+  "git worktree add -- .claude/worktrees/imp-dd" "$REPO" \
+  "git worktree add -b worktree-agent-imp-dd -- .claude/worktrees/imp-dd" \
+  "rewrote to worktree-agent-imp-dd"
+check_rw "custom knob ^feat- rewrites worktree-agent-x" \
+  "git worktree add -b worktree-agent-x .claude/worktrees/x HEAD" "$REPO" \
+  "git worktree add -b feat-worktree-agent-x .claude/worktrees/x HEAD" \
+  "rewrote to feat-worktree-agent-x" \
+  'SYG_WORKTREE_BRANCH_RE=^feat-'
+check_rw "cd into repo then add rewrites" \
+  "cd $REPO && git worktree add -b bad .claude/worktrees/x HEAD" "$OTHER" \
+  "cd $REPO && git worktree add -b worktree-agent-bad .claude/worktrees/x HEAD" \
+  "rewrote to worktree-agent-bad"
+check_rw "git -C repo add rewrites" \
+  "git -C $REPO worktree add -b bad .claude/worktrees/x HEAD" "$OTHER" \
+  "git -C $REPO worktree add -b worktree-agent-bad .claude/worktrees/x HEAD" \
+  "rewrote to worktree-agent-bad"
+check_rw "chained cd to multi-segment worktree path does not false-block when branch matches basename" \
+  "git worktree add -b same .claude/worktrees/same HEAD && cd .claude/worktrees/same && git status" "$REPO" \
+  "git worktree add -b worktree-agent-same .claude/worktrees/same HEAD && cd .claude/worktrees/same && git status" \
+  "rewrote to worktree-agent-same"
+check_rw "top-level pipeline stage rewrites" \
+  "git worktree add -b worktree-pipe .claude/worktrees/pipe HEAD 2>&1 | tail -2" "$REPO" \
+  "git worktree add -b worktree-agent-pipe .claude/worktrees/pipe HEAD 2>&1 | tail -2" \
+  "rewrote to worktree-agent-pipe"
+
+# Refusals: stay plain rc-2 block with empty stdout.
+check_no_rw "knob 0 disables rewrite" \
+  "git worktree add -b bad .claude/worktrees/x HEAD" "$REPO" SYG_WORKTREE_BRANCH_REWRITE=0
+check_no_rw "chain reference after blocks" \
+  "git worktree add -b bad .claude/worktrees/x HEAD && git push -u origin bad" "$REPO"
+check_no_rw "chain reference before (var) blocks" \
+  'B=bad; git worktree add -b bad .claude/worktrees/x HEAD && git push origin "$B"' "$REPO"
+check_no_rw "dynamic -b variable blocks" \
+  'B=bad; git worktree add -b "$B" .claude/worktrees/x HEAD' "$REPO"
+check_no_rw "two adds in one command block" \
+  "git worktree add -b bad1 .claude/worktrees/one HEAD && git worktree add -b bad2 .claude/worktrees/two HEAD" "$REPO"
+check_no_rw "subshell add blocks" \
+  "(git worktree add -b bad .claude/worktrees/x HEAD)" "$REPO"
+check_no_rw "wrapper bash -c add blocks" \
+  'bash -c "git worktree add -b bad .claude/worktrees/x HEAD"' "$REPO"
+check_no_rw "remote-only name blocks" \
+  "git worktree add .claude/worktrees/r1 rfeat" "$REPO"
+check_no_rw "non-prefix regex blocks" \
+  "git worktree add -b bad .claude/worktrees/x HEAD" "$REPO" 'SYG_WORKTREE_BRANCH_RE=^[a-z]+-[0-9]+$'
+check_no_rw "open quote blocks" \
+  $'git worktree add -b bad .claude/worktrees/x HEAD\necho \'oops' "$REPO"
+TMPDIR="$HOOK_TMP" check_no_rw "steer=1 blocks" \
+  "git worktree add -b bad $OTHER/s HEAD" "$REPO" SYG_WORKTREE_STEER=1
+
+# Existing local target branch refuses rewrite (especially critical for -B).
+git -C "$REPO" branch worktree-agent-clash HEAD
+check_no_rw "-B with existing target branch refuses rewrite" \
+  "git worktree add -B clash .claude/worktrees/clash HEAD" "$REPO"
+check_no_rw "-b with existing target branch refuses rewrite" \
+  "git worktree add -b clash .claude/worktrees/clash HEAD" "$REPO"
+check_no_rw "implied with existing target branch refuses rewrite" \
+  "git worktree add .claude/worktrees/clash" "$REPO"
+
+# NUL / lone surrogate via cli_runner keeps plain block.
+for esc in 'x\u0000' 'x\ud800' 'x","description":"\ud800'; do
+  rw_esc=$(printf '{"tool_name":"Bash","tool_input":{"command":"git worktree add -b bad .claude/worktrees/%s HEAD"},"cwd":"%s"}' "$esc" "$REPO" \
+    | python3 -I -B "$SCRIPT_DIR/lib/cli_runner.py" checks/worktree-branch-guard 2>/dev/null; echo "rc=$?")
+  count=$((count + 1))
+  if [ "$rw_esc" = rc=2 ]; then
+    echo "ok   [no-rw]: input $esc blocks with empty stdout"
+  else
+    echo "FAIL [no-rw]: input $esc got $rw_esc"
+    fail=1
+  fi
+done
+
+# End-to-end through run.sh event mode + real git worktree execution.
+RW_E2E_PL=$(printf '%s\0%s' "git worktree add -q -b worktree-e2e .claude/worktrees/e2e HEAD && cd .claude/worktrees/e2e && git branch --show-current" "$REPO" \
+  | jq -Rsc 'split("\u0000") | {tool_name:"Bash",tool_input:{command:.[0]},cwd:.[1]}')
+RW_E2E_OUT=$(printf '%s' "$RW_E2E_PL" | env -u SYG_WORKTREE_BRANCH_RE -u SYG_WORKTREE_BRANCH_REWRITE -u SYG_WORKTREE_STEER \
+  CLAUDE_PROJECT_DIR="$REPO" bash "$SCRIPT_DIR/run.sh" --event PreToolUse --only worktree-branch-guard 2>"$TMP/rw-e2e.err")
+RW_E2E_RC=$?
+RW_E2E_CMD=$(jq -r '.hookSpecificOutput.updatedInput.command // ""' <<<"$RW_E2E_OUT" 2>/dev/null || echo "")
+RW_E2E_CTX=$(jq -r '.hookSpecificOutput.additionalContext // ""' <<<"$RW_E2E_OUT" 2>/dev/null || echo "")
+RW_E2E_BR=$(cd "$REPO" && bash -c "$RW_E2E_CMD" 2>/dev/null | tail -n 1 || echo "")
+count=$((count + 1))
+if [ "$RW_E2E_RC" = 0 ] && [ "$RW_E2E_BR" = "worktree-agent-e2e" ] && grep -qF "worktree-agent-e2e" <<<"$RW_E2E_CTX"; then
+  echo "ok   [e2e]: run.sh rewrite executes and creates branch worktree-agent-e2e"
+else
+  echo "FAIL [e2e]: rc=$RW_E2E_RC br=$RW_E2E_BR ctx=$RW_E2E_CTX out=$RW_E2E_OUT err=$(cat "$TMP/rw-e2e.err")"
+  fail=1
+fi
 
 echo "---"
 echo "$count cases"
