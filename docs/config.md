@@ -401,13 +401,13 @@ Read only from the text of the command being run (for example `SYG_ALLOW_RM=1 rm
 
 | Name | What it does | Found in |
 | --- | --- | --- |
-| `SYG_ALLOW_BROAD_WALK` | Set to 1 in the command text to bypass broad-walk-guard for an intentional broad filesystem walk. | `hooks/broad-walk-guard.sh`, `hooks/lib/checks/broad-walk-guard.py` |
+| `SYG_ALLOW_BROAD_WALK` | Set to 1 in front of the broad-walk command to bypass broad-walk-guard for that intentional broad walk alone (another walk in the same command still blocks). | `hooks/broad-walk-guard.sh`, `hooks/lib/checks/broad-walk-guard.py` |
 | `SYG_ALLOW_CACHE_RM` | Set to 1 in front of the deleting command to bypass cache-rm-redirect for that owner-approved cache deletion alone. | `hooks/cache-rm-redirect.sh`, `hooks/lib/checks/cache-rm-redirect.py` |
 | `SYG_ALLOW_ENV_PRINT` | Set to 1 in a pipeline segment's words in the command text to bypass env-print-guard for an owner-approved dump. | `hooks/env-print-guard.sh`, `hooks/lib/checks/env-print-guard.py`, `hooks/lib/secret_file_reads.py` |
 | `SYG_ALLOW_GREP_DOLLAR` | Set to 1 in the command text to bypass grep-escaped-dollar-guard. | `hooks/grep-escaped-dollar-guard.sh`, `hooks/lib/checks/grep-escaped-dollar-guard.py` |
 | `SYG_ALLOW_HEREDOC_EDIT` | Set to 1 in the command text — prefixing the command, or as a SYG_ALLOW_HEREDOC_EDIT=1; statement (optionally with export) before it — to bypass python-heredoc-edit-guard. | `hooks/lib/checks/python-heredoc-edit-guard.py`, `hooks/python-heredoc-edit-guard.sh` |
 | `SYG_ALLOW_LOCAL_FULL_SUITE` | Set anywhere in the command text (the bare name counts, even as NAME=0 or inside another value — a job runner's --env carries it) to bypass local-suite-guard for a deliberate local full-suite run, e.g. a cloud outage. | `hooks/lib/checks/local-suite-guard.py`, `hooks/local-suite-guard.sh` |
-| `SYG_ALLOW_NO_PRIORITY` | Set to 1 in the command text to bypass backlog-priority-guard for an owner-approved priority-less task. | `hooks/backlog-priority-guard.sh`, `hooks/lib/checks/backlog-priority-guard.py` |
+| `SYG_ALLOW_NO_PRIORITY` | Set to 1 in front of the backlog command to bypass backlog-priority-guard for that owner-approved priority-less task alone (another backlog command in the same command still blocks). | `hooks/backlog-priority-guard.sh`, `hooks/lib/checks/backlog-priority-guard.py` |
 | `SYG_ALLOW_PRIVATE_TERM` | Set to 1 in the command's own prefix in the command text to bypass private-term-guard on the owner's word. | `hooks/lib/outbound.py`, `hooks/private-term-guard.sh` |
 | `SYG_ALLOW_RM` | Set to 1 in front of the deleting command to bypass recursive-rm-guard for that owner-approved deletion alone (another delete in the same command still blocks). | `hooks/cache-rm-redirect.sh`, `hooks/lib/approval_token.py`, `hooks/lib/checks/recursive-rm-guard.py`, `hooks/recursive-rm-guard.sh` |
 | `SYG_ALLOW_SESSION_URL` | Set to 1 in the command's own prefix in the command text to bypass session-url-gate on the owner's word. | `hooks/lib/checks/session-url-gate.py`, `hooks/lib/outbound.py`, `hooks/session-url-gate.sh` |

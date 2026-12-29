@@ -39,7 +39,7 @@ BIGDOC=$'git commit -F - <<\'EOF\'\n'"$(printf '%*s' 214000 '' | tr ' ' x)"$'\nE
 # the module matches path text literally (expanduser + normpath on both sides,
 # no symlink resolution), so pwd -P keeps the exported knob and the command
 # text on one literal form.
-FIXTURE=$(mktemp -d)
+FIXTURE=$(cd "$(mktemp -d)" && pwd -P)
 THOME='' HREAL='' PREAL='' PLINK=''
 trap 'rm -rf "$FIXTURE" "$THOME" "$HREAL"' EXIT
 MNT="$FIXTURE/mnt"
@@ -58,7 +58,7 @@ mkdir -p "$THOME/mnt/Books"
 # symlinks, so `find ~` matches), and the deny set also holds realpath(HOME)
 # for resolved-form walks: a resolved payload cwd, or `find /var/home/u` on
 # an atomic distro where /home is a symlink.
-HREAL=$(mktemp -d)
+HREAL=$(cd "$(mktemp -d)" && pwd -P)
 mkdir -p "$HREAL/walked"
 HLINK="$FIXTURE/homelink"
 ln -s "$HREAL" "$HLINK"
@@ -179,6 +179,44 @@ run 0 "ls '$MNT'"
 run 0 'echo "find / is dangerous"'
 run 0 'git log --grep=find'
 run 0 'SYG_ALLOW_BROAD_WALK=1 find / -name x'
+# Per-command approval token (lib/approval_token.py).
+run 2 'SYG_ALLOW_BROAD_WALK=1 find / -name x && find ~ -name y'
+msg=$(jq -nc --arg c 'SYG_ALLOW_BROAD_WALK=1 find / -name x && find ~ -name y' --arg d "$HOME/Projects/seyag" '{tool_input: {command: $c}, cwd: $d}' \
+  | bash "$HOOK" 2>&1 >/dev/null)
+case "$msg" in
+  *'find /'*) echo "FAIL stderr lists approved find /: $msg"; fail=1 ;;
+  *'find ~'*) echo "ok   stderr lists only unapproved find ~" ;;
+  *) echo "FAIL stderr missing unapproved find ~: $msg"; fail=1 ;;
+esac
+run 2 'find ~ -name y; SYG_ALLOW_BROAD_WALK=1 find / -name x'
+run 2 'find / -name x # SYG_ALLOW_BROAD_WALK=1'
+run 2 'echo "SYG_ALLOW_BROAD_WALK=1" && find / -name x'
+run 2 'echo SYG_ALLOW_BROAD_WALK=1; find / -name x'
+run 2 'export SYG_ALLOW_BROAD_WALK=1; find / -name x'
+run 2 'SYG_ALLOW_BROAD_WALK=1; find / -name x'
+run 2 'SYG_ALLOW_BROAD_WALK=1 | find / -name x'
+run 2 'find / -name SYG_ALLOW_BROAD_WALK=1'
+run 2 'XSYG_ALLOW_BROAD_WALK=1 find / -name x'
+run 2 'SYG_ALLOW_BROAD_WALK=0 find / -name x'
+run 2 'SYG_ALLOW_BROAD_WALK=1 SYG_ALLOW_BROAD_WALK=0 find / -name x'
+run 2 'SYG_ALLOW_BROAD_WALK=1 ls && du -sh ~'
+run 2 'SYG_ALLOW_RM=1 find / -name x'
+run 2 'SYG_ALLOW_BROAD_WALK=1 echo "$(find / -name x)"'
+run 2 "SYG_ALLOW_BROAD_WALK=1 bash -c 'find / -name x' && find / -name x"
+run 2 "find / -name x && SYG_ALLOW_BROAD_WALK=1 bash -c 'find / -name x'"
+run 2 "SYG_ALLOW_BROAD_WALK=1 bash -c \"bash -c 'find / -name x'\" && find / -name x"
+run 0 'SYG_ALLOW_BROAD_WALK=1 find / -name x && SYG_ALLOW_BROAD_WALK=1 du -sh ~'
+run 0 'cd /tmp && SYG_ALLOW_BROAD_WALK=1 find / -name x'
+run 0 'env SYG_ALLOW_BROAD_WALK=1 find / -name x'
+run 0 'SYG_ALLOW_BROAD_WALK=1 sudo find / -name x'
+run 0 'FOO=1 SYG_ALLOW_BROAD_WALK=1 find / -name x'
+run 0 'SYG_ALLOW_BROAD_WALK=1 find / -name x | head'
+run 0 'find / -name x | SYG_ALLOW_BROAD_WALK=1 head'
+run 0 "SYG_ALLOW_BROAD_WALK=1 bash -c 'find / -name x'"
+run 0 "SYG_ALLOW_BROAD_WALK=1 eval 'find / -name x'"
+run 0 "SYG_ALLOW_BROAD_WALK=1 bash -c \"bash -c 'find / -name x'\""
+run 0 'echo "$(SYG_ALLOW_BROAD_WALK=1 find / -name x)"'
+run 0 'SYG_ALLOW_BROAD_WALK=0 SYG_ALLOW_BROAD_WALK=1 find / -name x'
 # Unset or empty knob: no mount watching. The fixture dir WOULD be watched if
 # the knob pointed at it (the blocked rows above prove that); without it the
 # same walk is allowed. These rows name no real mount.

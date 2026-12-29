@@ -702,6 +702,8 @@ run 0 "twin: the same write with no global install" "$WORK" -u SYG_PRIVATE_TERMS
   "git config --global core.hooksPath /tmp/elsewhere"
 run 0 "bypass: SYG_ALLOW_SESSION_URL=1 on the push" "$PUBW" "${NT[@]}" -- \
   "SYG_ALLOW_SESSION_URL=1 git push --no-verify origin main"
+run 2 "bypass last assignment wins (=0)" "$PUBW" "${NT[@]}" -- \
+  "SYG_ALLOW_SESSION_URL=1 SYG_ALLOW_SESSION_URL=0 git push --no-verify origin main"
 run 0 "bypass: SYG_ALLOW_SESSION_URL=1 GIT_CONFIG_GLOBAL= on the push itself is waived" "$PUBW" "${NT[@]}" -- \
   "SYG_ALLOW_SESSION_URL=1 GIT_CONFIG_GLOBAL=/dev/null git push origin main"
 run 2 "a bypass on another command does not waive an export of GIT_CONFIG_GLOBAL" "$PUBW" "${NT[@]}" -- \

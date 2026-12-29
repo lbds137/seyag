@@ -268,6 +268,8 @@ expect block 'bypass on the add, not the commit' 'SYG_ALLOW_TEMPORAL=1 git add t
 expect block 'bypass in the message text' 'git commit -a -m "SYG_ALLOW_TEMPORAL=1"' "$d"
 expect block 'bypass in an echo before' 'echo SYG_ALLOW_TEMPORAL=1; git commit -a -m x' "$d"
 expect block 'bypass with a value other than 1' 'SYG_ALLOW_TEMPORAL=0 git commit -a -m x' "$d"
+expect block 'bypass last assignment wins (=0)' 'SYG_ALLOW_TEMPORAL=1 SYG_ALLOW_TEMPORAL=0 git commit -a -m x' "$d"
+expect pass 'bypass last assignment wins (=1)' 'SYG_ALLOW_TEMPORAL=0 SYG_ALLOW_TEMPORAL=1 git commit -a -m x' "$d"
 
 printf '\n--- unrelated commands never block ---\n'
 expect pass 'no commit word' 'ls -la' "$d"

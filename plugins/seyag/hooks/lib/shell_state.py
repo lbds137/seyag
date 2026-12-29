@@ -860,6 +860,8 @@ def walk(
     run_command,
     *,
     skip_single_quoted_spans=False,
+    approve=None,
+    _approved=False,
     _functions=frozenset(),
     _keep_bodies=False,
 ):
@@ -891,7 +893,14 @@ def walk(
     `names_shell` on that text: when a shell word appears there, single quotes
     hide nothing at any depth, and the span fed to it is walked. A replay of
     `ctx.leftovers` keeps that verdict. Defaults to `False` so other callers
-    keep the fail-closed extract-everything fallback."""
+    keep the fail-closed extract-everything fallback.
+
+    With `approve(stages)` provided, each pipeline evaluates
+    `pipe_approved = _approved or bool(approve(stages))` and threads it to its
+    wrapper strings and single-quoted substitution spans carried by those
+    wrapper strings; `ctx.approved` is set right before `run_command` only when
+    `approve is not None` (so callers whose `ctx` uses `__slots__` are
+    untouched), and an already-approved walk suppresses leftover deferral."""
     if not hasattr(ctx, "keep_bodies_leftovers"):
         ctx.keep_bodies_leftovers = set()
     if depth == 0:
@@ -929,6 +938,22 @@ def walk(
             pending.append(scan_text[s:e])
     else:
         pending = list(executed_spans(scan_text, ctx.shell_fed))
+    sq_spans = set()
+    if not skip_single_quoted_spans and approve is not None and pending:
+        sq_regions = single_quoted_regions(scan_text)
+        quoted_spans, unquoted_spans = set(), set()
+        for s, e, _ in substitution_span_offsets(scan_text):
+            if scan_text[s - 1] == "`":
+                opener = s - 1
+            elif scan_text[s - 2 : s] == "$(":
+                opener = s - 2
+            else:
+                opener = -1
+            if opener >= 0 and any(o < opener < c - 1 for o, c in sq_regions):
+                quoted_spans.add(scan_text[s:e])
+            else:
+                unquoted_spans.add(scan_text[s:e])
+        sq_spans = quoted_spans - unquoted_spans
     heredoc_spans = set()
     if bodies_dropped:
         # `pending` order is the replay order (push-tree's record follows it),
@@ -1001,8 +1026,13 @@ def walk(
                 return frames[idx][1]
         return None
 
-    def _run_one(argv, w, matched_spans):
+    def _run_one(argv, w, matched_spans, pipe_approved=False, inner_strings=()):
         for span in matched_spans:
+            span_approved = _approved or (
+                pipe_approved
+                and span in sq_spans
+                and any(f"$({span})" in ins or f"`{span}`" in ins for ins in inner_strings)
+            )
             walk(
                 span,
                 depth + 1,
@@ -1010,6 +1040,8 @@ def walk(
                 ctx,
                 run_command,
                 skip_single_quoted_spans=skip_single_quoted_spans,
+                approve=approve,
+                _approved=span_approved,
                 _functions=functions,
                 _keep_bodies=(span in exec_interiors),
             )
@@ -1017,6 +1049,8 @@ def walk(
         w.uncertain = False
         ctx.visited.add(w.snapshot())
         _track_vars(argv, w)
+        if approve is not None:
+            ctx.approved = pipe_approved
         run_command(argv, w, ctx)
         voided = _is_voiding_cmd(argv, w, void_names)
         if voided:
@@ -1061,22 +1095,11 @@ def walk(
         return matched
 
     def _run_pipeline(stages, in_worlds, inside):
+        pipe_approved = _approved or (approve is not None and bool(approve(stages)))
         if len(stages) == 1:
             argv = stages[0]
-            matched = _take_matched(argv, in_worlds)
-            p_s, p_f = [], []
-            for w in in_worlds:
-                s1, f1 = _run_one(argv, w.copy(), matched)
-                p_s.extend(s1)
-                p_f.extend(f1)
-            p_s, p_f = _dedup(p_s), _dedup(p_f)
             unwrapped, info = unwrap_runners(argv)
-            same_shell = (
-                bool(unwrapped)
-                and set(info["runners"]) <= _BUILTIN_RUNNERS
-                and unwrapped[0] in _VOIDING_NAMES
-            )
-            inner_tracked = set()
+            inner_strings = ()
             if depth < MAX_WRAPPER_DEPTH:
                 joined = shlex.join(argv)
                 # `. <(echo …)` runs what the command inside prints; that
@@ -1084,8 +1107,25 @@ def walk(
                 # Single-stage only: multi-stage pipelines do not receive `inside`.
                 if inside and argv[-1] == "<" and unwrapped[:1] in (["."], ["source"]):
                     joined += f" ({shlex.join(inside)})"
+                inner_strings = wrapped_command_strings(joined)
+            matched = _take_matched(argv, in_worlds)
+            p_s, p_f = [], []
+            for w in in_worlds:
+                s1, f1 = _run_one(
+                    argv, w.copy(), matched, pipe_approved=pipe_approved, inner_strings=inner_strings
+                )
+                p_s.extend(s1)
+                p_f.extend(f1)
+            p_s, p_f = _dedup(p_s), _dedup(p_f)
+            same_shell = (
+                bool(unwrapped)
+                and set(info["runners"]) <= _BUILTIN_RUNNERS
+                and unwrapped[0] in _VOIDING_NAMES
+            )
+            inner_tracked = set()
+            if depth < MAX_WRAPPER_DEPTH:
                 wrap_worlds = _dedup(p_f + p_s) or [w.copy() for w in in_worlds]
-                for inner in wrapped_command_strings(joined):
+                for inner in inner_strings:
                     for w in wrap_worlds:
                         child = w.copy()
                         walk(
@@ -1095,6 +1135,8 @@ def walk(
                             ctx,
                             run_command,
                             skip_single_quoted_spans=skip_single_quoted_spans,
+                            approve=approve,
+                            _approved=pipe_approved,
                             _functions=functions,
                         )
                         if same_shell:
@@ -1108,18 +1150,23 @@ def walk(
                 p_s, p_f = _dedup(p_s), _dedup(p_f)
             return p_s, p_f
 
+        inner_strings = ()
+        if depth < MAX_WRAPPER_DEPTH:
+            joined = " | ".join(shlex.join(a) for a in stages)
+            inner_strings = wrapped_command_strings(joined)
         acc = [w.copy() for w in in_worlds]
         for argv in stages:
             matched = _take_matched(argv, acc)
             stage_s, stage_f = [], []
             for w in acc:
-                s1, f1 = _run_one(argv, w.copy(), matched)
+                s1, f1 = _run_one(
+                    argv, w.copy(), matched, pipe_approved=pipe_approved, inner_strings=inner_strings
+                )
                 stage_s.extend(s1)
                 stage_f.extend(f1)
             acc = _dedup(acc + stage_f + stage_s)
         if depth < MAX_WRAPPER_DEPTH:
-            joined = " | ".join(shlex.join(a) for a in stages)
-            for inner in wrapped_command_strings(joined):
+            for inner in inner_strings:
                 for w in acc:
                     walk(
                         inner,
@@ -1128,6 +1175,8 @@ def walk(
                         ctx,
                         run_command,
                         skip_single_quoted_spans=skip_single_quoted_spans,
+                        approve=approve,
+                        _approved=pipe_approved,
                         _functions=functions,
                     )
         return [w.copy() for w in acc], [w.copy() for w in acc]
@@ -1302,22 +1351,23 @@ def walk(
         state.vars_disabled = last.vars_disabled
         state.unknown = last.unknown
         state.uncertain = last.uncertain
-    for span in pending:
-        if span in heredoc_spans:
-            # A heredoc body's containment match is coincidence (its text is in no
-            # argv), so only the union is sound; word-spelled cap-depth spans keep
-            # _take_matched and argv-spelled unplaced spans keep the ladder.
-            anchors = set(entry_snapshots)
-            for _piece, _op, p_worlds in piece_records:
-                anchors.update(p_worlds)
-        else:
-            anchors = anchored_word.get(span) or _unplaced_anchor(
-                span, piece_records, entry_snapshots
-            )
-        # Identical span text deferred at the same depth shares one anchor set
-        # across positions; disagreeing pushes of such spans drop as ambiguous
-        # (commits stay fail-closed unknown-tree).
-        ctx.deferral_states.setdefault((span, depth + 1), set()).update(anchors)
-        if span in exec_interiors:
-            ctx.keep_bodies_leftovers.add((span, depth + 1))
-        ctx.leftovers.append((span, depth + 1))
+    if not _approved:
+        for span in pending:
+            if span in heredoc_spans:
+                # A heredoc body's containment match is coincidence (its text is in no
+                # argv), so only the union is sound; word-spelled cap-depth spans keep
+                # _take_matched and argv-spelled unplaced spans keep the ladder.
+                anchors = set(entry_snapshots)
+                for _piece, _op, p_worlds in piece_records:
+                    anchors.update(p_worlds)
+            else:
+                anchors = anchored_word.get(span) or _unplaced_anchor(
+                    span, piece_records, entry_snapshots
+                )
+            # Identical span text deferred at the same depth shares one anchor set
+            # across positions; disagreeing pushes of such spans drop as ambiguous
+            # (commits stay fail-closed unknown-tree).
+            ctx.deferral_states.setdefault((span, depth + 1), set()).update(anchors)
+            if span in exec_interiors:
+                ctx.keep_bodies_leftovers.add((span, depth + 1))
+            ctx.leftovers.append((span, depth + 1))

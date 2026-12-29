@@ -86,6 +86,9 @@ run 0 'SYG_ALLOW_CACHE_RM=1 rm -rf node_modules && SYG_ALLOW_CACHE_RM=1 rm -rf .
 run 0 'SYG_ALLOW_CACHE_RM=1 find . -name __pycache__ -type d -exec rm -rf {} +'
 run 0 'SYG_ALLOW_CACHE_RM=1 find . -name __pycache__ -print0 | xargs -0 rm -rf'
 run 0 "SYG_ALLOW_CACHE_RM=1 bash -c 'rm -rf node_modules'"
+run 2 "SYG_ALLOW_CACHE_RM=1 bash -c 'rm -rf node_modules' && rm -rf node_modules"
+run 2 'SYG_ALLOW_CACHE_RM=1 SYG_ALLOW_CACHE_RM=0 rm -rf node_modules'
+run 2 'SYG_ALLOW_CACHE_RM=1 | rm -rf node_modules'
 run 0 'echo "rm -rf node_modules is risky"'
 run 0 ''
 # A blocked delete targeting a .claude/worktrees path also names safe-worktree-clean; others don't.

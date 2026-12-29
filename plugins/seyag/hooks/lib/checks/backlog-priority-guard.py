@@ -5,9 +5,10 @@ that would land a To Do / In Progress task without a priority: the same
 execution-order walk, the same store lookup per command's effective cwd,
 the same CLI-shape judgment, and the same banner the fork wrapper printed.
 The fork wrapper keeps the cheap prefilters (jq and python3 presence, the
-SYG_TRACKING_SURFACE activation exit, the bypass substring, the backlog
-mention prefilter) and delegates here; bundle mode runs this check()
-directly and never sees the wrapper.
+SYG_TRACKING_SURFACE activation exit, the backlog mention prefilter) and
+delegates here; bundle mode runs this check() directly and never sees the
+wrapper. Per-command SYG_ALLOW_NO_PRIORITY=1 approval is matched via
+lib/approval_token.py inside the walk.
 
 Fail-open, as the wrapper header lists: no jq/python3 (the wrapper's
 checks), unparsable JSON or an empty command, a lib import failure, any
@@ -200,6 +201,7 @@ class Context:
         self.visited = set()  # State snapshots the text passes through
         self.leftovers = []  # (span, depth) not placed at a command
         self.leftover_mode = False
+        self.approved = False
 
     def add(self, line, promote=None):
         if line not in self.seen:
@@ -273,6 +275,8 @@ def judge(cli, reroot, state, ctx):
 def run_command(argv, state, ctx):
     if apply_dir_builtin(argv, state):
         return
+    if ctx.approved:
+        return
     if argv and argv[0].startswith("$"):
         argv = [expand_vars(argv[0], state)] + list(argv[1:])
     unwrapped, info = unwrap_runners(argv)
@@ -319,6 +323,7 @@ def check(payload_text):
     global prose_skip_safe, strip_redirections, unwrap_runners
     global State, apply_dir_builtin, expand_vars, resolve_cd, walk
     try:
+        from approval_token import pipeline_approved
         from prose_skip import prose_skip_safe
         from shell_quotes import strip_redirections, unwrap_runners
         from shell_state import (State, apply_dir_builtin, expand_vars,
@@ -326,9 +331,6 @@ def check(payload_text):
     except Exception:
         return allow
 
-    # Bypass: the owner approved a priority-less task.
-    if "SYG_ALLOW_NO_PRIORITY=1" in cmd:
-        return allow
     # Cheap prefilter: nothing to judge without a backlog mention at all.
     if "backlog" not in cmd:
         return allow
@@ -338,8 +340,13 @@ def check(payload_text):
     ctx = Context()
     # Decided once on the whole command; nested and leftover walks inherit it.
     prose_gate = prose_skip_safe(cmd)
+    approve = (
+        (lambda p: pipeline_approved(p, "SYG_ALLOW_NO_PRIORITY=1"))
+        if "SYG_ALLOW_NO_PRIORITY=1" in cmd
+        else None
+    )
     walk(cmd, 0, State(payload_cwd, payload_cwd=payload_cwd), ctx, run_command,
-         skip_single_quoted_spans=prose_gate)
+         skip_single_quoted_spans=prose_gate, approve=approve)
 
     # A substitution span the walk couldn't place at a command (its text
     # doesn't survive into any word as written) is judged against EVERY state
@@ -354,7 +361,7 @@ def check(payload_text):
         done.add((span, depth))
         for cwd, env in states:
             walk(span, depth, State(cwd, dict(env), payload_cwd), ctx,
-                 run_command, skip_single_quoted_spans=prose_gate)
+                 run_command, skip_single_quoted_spans=prose_gate, approve=approve)
 
     if not ctx.lines:
         return allow

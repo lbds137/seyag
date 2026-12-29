@@ -601,6 +601,16 @@ run 0 'if [ -d build ]; then SYG_ALLOW_RM=1 rm -rf build; fi'
 run 0 '(SYG_ALLOW_RM=1 rm -rf build)'
 run 0 'SYG_ALLOW_RM=1 rm -rf build; echo "SYG_ALLOW_RM=1 was used"'
 run 0 'SYG_ALLOW_RM=1 rm -rf node_modules'                            # cache-rm-redirect judges this one
+# Occurrence-scoped approvals (#987 L2) and last-assignment-wins edge cases.
+run 2 "SYG_ALLOW_RM=1 bash -c 'rm -rf build' && rm -rf build"
+run 2 "rm -rf build && SYG_ALLOW_RM=1 bash -c 'rm -rf build'"
+run 2 "SYG_ALLOW_RM=1 bash -c \"bash -c 'rm -rf build'\" && rm -rf build"
+run 0 "SYG_ALLOW_RM=1 bash -c \"bash -c 'rm -rf build'\""
+run 2 'SYG_ALLOW_RM=1 | rm -rf build'
+run 2 'SYG_ALLOW_RM=1 SYG_ALLOW_RM=0 rm -rf build'
+run 0 'SYG_ALLOW_RM=0 SYG_ALLOW_RM=1 rm -rf build'
+run 2 'SYG_ALLOW_RM=1 echo "$(rm -rf build)"'
+run 0 'echo "$(SYG_ALLOW_RM=1 rm -rf build)"'
 
 # The no-job-dir line: printed only when the hook has no usable job dir, so a block never
 # implies an exemption that could not apply.
