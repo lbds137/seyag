@@ -22,7 +22,7 @@ mkdir -p "$t/xdg" "$t/home" "$t/noproj"
 export XDG_CONFIG_HOME="$t/xdg" HOME="$t/home" CLAUDE_PROJECT_DIR="$t/noproj"
 unset SYG_CONFIG
 unset SYG_BACKLOG_PRIORITY_STATUSES
-unset SYG_BACKLOG_DEFERRED_STATUSES SYG_BACKLOG_DONE_OPEN_STATUSES
+unset SYG_BACKLOG_DEFERRED_STATUSES SYG_BACKLOG_DONE_OPEN_STATUSES SYG_BACKLOG_NOTES_CHECK
 
 fx="$t/repo"
 mkdir -p "$fx/tests" "$fx/plugins/seyag/bin" "$fx/plugins/seyag/lib" "$fx/backlog/tasks"
@@ -34,6 +34,7 @@ echo "owner: $tok" >"$fx/notes.txt"
 echo "$tok:notes.txt" >"$fx/tests/coupling-allowlist.txt"
 cp "$REPO/plugins/seyag/bin/backlog-lint" "$fx/plugins/seyag/bin/"
 cp "$REPO/plugins/seyag/lib/config_env.py" "$fx/plugins/seyag/lib/"
+cp "$REPO/plugins/seyag/lib/backlog_notes.py" "$fx/plugins/seyag/lib/"
 cat >"$fx/backlog/config.yml" <<'CFG'
 project: fixture-app
 task_prefix: "task"
