@@ -74,32 +74,35 @@ def _stdout_target(argv):
     return target
 
 
+def rename_heredocs(cmd):
+    """Return `(rewritten_cmd, bodies)` with each heredoc's opener and terminator
+    given a unique name `SYGHEREDOCn`. `bodies` maps `name -> (literal, body_str)`,
+    where `literal` is True when bash expands nothing in the body. Returns
+    `(cmd, {})` when `cmd` already contains `SYGHEREDOC`."""
+    if "SYGHEREDOC" in cmd:
+        return cmd, {}
+    bodies = {}
+    edits = []
+    for n, (match, quoted, start, term, end) in enumerate(heredoc_bodies(cmd), 1):
+        name = "SYGHEREDOC%d" % n
+        q = "'" if quoted else ""
+        edits.append((match.start(), match.end(), "<<%s%s%s%s" % (match.group(1), q, name, q)))
+        edits.append((term, end, name))
+        body = cmd[start:term]
+        if match.group(1) == "-":
+            body = "\n".join(line.lstrip("\t") for line in body.split("\n"))
+        literal = quoted or not any(ch in body for ch in "$`\\")
+        bodies[name] = (literal, body)
+    text = cmd
+    for lo, hi, new in sorted(edits, reverse=True):
+        text = text[:lo] + new + text[hi:]
+    return text, bodies
+
+
 class WriteLog:
     def __init__(self, cmd):
         self.written = {}
-        self._bodies = {}
-        self.text = cmd
-        if "SYGHEREDOC" not in cmd:
-            self.text = self._rename(cmd)
-
-    def _rename(self, cmd):
-        """`cmd` with each heredoc's opener and terminator given the name SYGHEREDOCn; the bodies are kept in
-        `self._bodies` as `(literal, body)`, literal when bash expands nothing in the body."""
-        edits = []
-        for n, (match, quoted, start, term, end) in enumerate(heredoc_bodies(cmd), 1):
-            name = "SYGHEREDOC%d" % n
-            q = "'" if quoted else ""
-            edits.append((match.start(), match.end(), "<<%s%s%s%s" % (match.group(1), q, name, q)))
-            edits.append((term, end, name))
-            body = cmd[start:term]
-            if match.group(1) == "-":
-                body = "\n".join(line.lstrip("\t") for line in body.split("\n"))
-            literal = quoted or not any(ch in body for ch in "$`\\")
-            self._bodies[name] = (literal, body)
-        text = cmd
-        for lo, hi, new in sorted(edits, reverse=True):
-            text = text[:lo] + new + text[hi:]
-        return text
+        self.text, self._bodies = rename_heredocs(cmd)
 
     def record(self, argv, state):
         """Note the files `argv` writes, run in `state` (after the caller has judged it)."""

@@ -1,9 +1,9 @@
 """role-file-size-guard check module (TASK-609).
 
 Refuses direct Edit/Write/MultiEdit and shell writes (redirects >, >>, >|, &>,
-&>>, tee, sed -i, cp, mv, install, cat) that would push a role file under
-$SYG_ROLE_DIR over its session-start rendered UTF-16 limit ($SYG_ROLE_SIZE_LIMIT,
-default 10000; 0/off disables).
+&>>, >& file, exec >, tee, sed -i, cp, mv, install, cat) that would push a role
+file under $SYG_ROLE_DIR over its session-start rendered UTF-16 limit
+($SYG_ROLE_SIZE_LIMIT, default 10000; 0/off disables).
 
 Measures identically to `claude-role --size` by importing
 `plugins/seyag/lib/role_head.py` and `plugins/seyag/lib/role_text.py` via a
@@ -16,9 +16,16 @@ Rules:
   prospective content are judged.
 - Allow if `after <= limit`, or if the existing file is already over `limit` and
   `after < before` (strict shrink). Block otherwise.
-- Unverifiable writes targeting an existing role file block (exit 2).
+- Unverifiable writes targeting an existing role file (or an unresolved target
+  that may point into `$SYG_ROLE_DIR`) block (exit 2).
 - Fail open (exit 0) on malformed JSON, missing payload fields, unmatched Edit
   old_string, disabled limit, or internal errors.
+
+Not seen: `awk -i inplace`, `dd of=`, dynamic script writes (where `turn_scan`
+cannot extract a literal path), `ln -sf`, `rsync`, recursive `cp -r dir/. roles/`,
+and `NotebookEdit`. Literal targets seen by `turn_scan.command_write_targets`
+(such as `perl -i` or literal `open(..., "w")` / `writeFileSync`) block as
+unverifiable when they name an existing role file.
 """
 
 import json
@@ -26,17 +33,20 @@ import os
 import posixpath
 import re
 import shutil
+import stat
 import subprocess
 import sys
 
 import json_fields
-from shell_quotes import masked_view
-from shell_state import State, apply_dir_builtin, expand_home
-from written_files import heredoc_bodies
-
-_PLUGIN_LIB = os.path.normpath(
-    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "lib")
+from shell_quotes import (
+    _Op, _PIPE_OPS, _pipelines, _scan, masked_view, strip_heredoc_bodies,
+    substitution_span_offsets, unwrap_runners, wrapped_command_strings,
 )
+from shell_state import State, apply_dir_builtin, effective_state, expand_home, expand_vars
+from turn_scan import command_write_targets
+from written_files import _HEREDOC_WORD_RE, rename_heredocs
+
+_PLUGIN_LIB = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "lib"))
 _ADDED_LIB = _PLUGIN_LIB not in sys.path
 if _ADDED_LIB:
     sys.path.insert(0, _PLUGIN_LIB)
@@ -45,29 +55,74 @@ try:
     import role_text
 finally:
     if _ADDED_LIB:
-        try:
+        while _PLUGIN_LIB in sys.path:
             sys.path.remove(_PLUGIN_LIB)
-        except ValueError:
-            pass
 
 allow = (0, "", "")
 DEFAULT_LIMIT = 10000
+_TARGET_MAX_BYTES = 2 * 1024 * 1024
 _POS_INT_RE = re.compile(r"\d+")
 _ARCHIVE_NAME_RE = re.compile(r"-archive-\d{4}-\d{2}-\d{2}\.md$")
 _VAR_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.S)
-_BASH_PREFILTER_RE = re.compile(
-    r">|\b(?:tee|sed|cp|mv|install|cat|bash|sh|zsh|dash|ksh|eval)\b"
-)
+_UNRESOLVED_DOLLAR_RE = re.compile(r"\$(?:[A-Za-z0-9_@*#?$!-]|\{|\()")
+_BRACE_RE = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}")
+_GLOB_CHARS = frozenset("*?[")
+_FD_DUP_RE = re.compile(r"^(?:\d+|-|\d+-)$")
+_REDIR_PREFIX_RE = re.compile(r"^(\d*|&)(<<<|<<-?|<>|>>|>&|&>>?|&>|<|>)(.*)$")
+_QUOTED_REDIR_RE = re.compile(r"^(?:\d+|&)?>>?")
+_VAR_REF_RE = re.compile(r"\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})")
+_BASH_PREFILTER_RE = re.compile(r">|\b(?:tee|sed|cp|mv|install|cat|bash|sh|zsh|dash|ksh|eval|xargs|parallel|sudo|doas|timeout|stdbuf|nice|ionice|pkexec|unbuffer|perl)\b|-exec(?:dir)?\b")
 _SHELL_RUNNERS = frozenset({"bash", "sh", "zsh", "dash", "ksh"})
-_PREFIX_RUNNERS = frozenset({"command", "builtin", "nohup", "exec", "time", "nice"})
-_SED_VALUE_OPTS = frozenset({"e", "f", "l"})
+_WRITER_PROGS = frozenset({"tee", "sed", "cp", "mv", "install", "perl", "awk", "python", "python3", "node", "ruby"})
+_READONLY_PROGS = frozenset({
+    "cat", "head", "tail", "grep", "egrep", "fgrep", "rg", "wc", "ls", "stat", "file", "basename",
+    "dirname", "echo", "printf", "md5sum", "sha256sum", "realpath", "readlink", "sort", "uniq",
+    "cut", "tr", "nl", "diff", "cmp", "true", "false", ":",
+})
+_SIMPLE_ESCAPES = {"a": 7, "b": 8, "e": 27, "E": 27, "f": 12, "n": 10, "r": 13, "t": 9, "v": 11, "\\": 92}
+_SKIP_KEYWORDS = frozenset({"!", "then", "do", "else", "elif", "if", "while", "until"})
+_WORD_SEPS = frozenset(";\n|&()")
 _MAX_WRAPPER_DEPTH = 6
 
 
+class _Word(str):
+    """String subclass preserving quote/escape parts from shell_quotes._scan."""
+    __slots__ = ("parts",)
+
+    def __new__(cls, text, parts):
+        merged = []
+        for kind, val in parts:
+            if kind == "unq" and merged and merged[-1][0] == "unq":
+                merged[-1] = ("unq", merged[-1][1] + val)
+            else:
+                merged.append((kind, val))
+        obj = super().__new__(cls, text)
+        obj.parts = tuple(merged)
+        return obj
+
+
+class _Ctx:
+    """Shared context threaded across one hook invocation."""
+    __slots__ = ("configured_dir", "role_dirs", "limit", "src_cap", "has_roles", "vfiles", "known_roles", "bodies")
+
+    def __init__(self, configured_dir, role_dirs, limit, bodies=None):
+        self.configured_dir = configured_dir
+        self.role_dirs = role_dirs
+        self.limit = limit
+        self.src_cap = limit * 4 + 1
+        self.has_roles = _dir_has_role_files(role_dirs)
+        self.vfiles = {}
+        self.known_roles = {}
+        self.bodies = dict(bodies or {})
+
+
+def _plain_word(text):
+    return text if isinstance(text, _Word) else _Word(text, (("sq", text),))
+
+
 def _size_limit():
-    raw = os.environ.get("SYG_ROLE_SIZE_LIMIT", "")
-    val = raw.strip()
+    val = os.environ.get("SYG_ROLE_SIZE_LIMIT", "").strip()
     if not val:
         return DEFAULT_LIMIT
     if val == "0" or val.lower() == "off":
@@ -78,20 +133,33 @@ def _size_limit():
     return DEFAULT_LIMIT
 
 
-def _role_dirs():
+def _role_dir_info():
+    """Return `(configured_dir, match_dirs)` for `$SYG_ROLE_DIR`."""
     raw = os.environ.get("SYG_ROLE_DIR", "").strip()
     if not raw:
         xdg = os.environ.get("XDG_DATA_HOME", "").strip()
         if not xdg:
             home = os.environ.get("HOME", "")
             if not home:
-                return ()
+                return "", ()
             xdg = os.path.join(home, ".local", "share")
         raw = os.path.join(xdg, "seyag", "roles")
-    raw = os.path.expanduser(raw)
-    abs_d = os.path.abspath(os.path.normpath(raw))
+    configured = os.path.expanduser(raw)
+    abs_d = os.path.abspath(os.path.normpath(configured))
     real_d = os.path.realpath(abs_d)
-    return (abs_d, real_d) if real_d != abs_d else (abs_d,)
+    return configured, ((abs_d, real_d) if real_d != abs_d else (abs_d,))
+
+
+def _canon_key(path):
+    return os.path.realpath(os.path.abspath(os.path.normpath(path)))
+
+
+def _resolve_abs(path, cwd):
+    if not path:
+        return ""
+    if os.path.isabs(path):
+        return os.path.normpath(path)
+    return os.path.normpath(posixpath.join(cwd or os.getcwd(), path))
 
 
 def _is_role_candidate(path, role_dirs):
@@ -101,114 +169,116 @@ def _is_role_candidate(path, role_dirs):
     if not base.endswith(".md") or _ARCHIVE_NAME_RE.search(base):
         return False
     abs_p = os.path.abspath(os.path.normpath(path))
-    real_p = os.path.realpath(abs_p)
-    return (os.path.dirname(abs_p) in role_dirs) or (
-        os.path.dirname(real_p) in role_dirs
-    )
+    return (os.path.dirname(abs_p) in role_dirs) or (os.path.dirname(os.path.realpath(abs_p)) in role_dirs)
 
 
-def _canon_key(path):
-    return os.path.realpath(os.path.abspath(os.path.normpath(path)))
+def _dir_has_role_files(role_dirs):
+    for d in role_dirs:
+        try:
+            for name in os.listdir(d):
+                if name.endswith(".md") and not _ARCHIVE_NAME_RE.search(name) and os.path.isfile(os.path.join(d, name)):
+                    return True
+        except OSError:
+            continue
+    return False
 
 
-def _read_virtual(path, vfiles):
+def _read_virtual(path, vfiles, max_bytes=_TARGET_MAX_BYTES, allow_prefix=False):
+    """Read a regular file (or virtual overlay) bounded by `max_bytes`. Never opens devices/FIFOs."""
     key = _canon_key(path)
     if key in vfiles:
-        return vfiles[key], True
+        data = vfiles[key]
+        if data is not None and max_bytes is not None and len(data) > max_bytes:
+            return (data[:max_bytes], False) if allow_prefix else (None, False)
+        return data, True
     try:
-        with open(path, "rb") as fh:
-            return fh.read(), True
+        st = os.stat(path)
     except FileNotFoundError:
-        if os.path.lexists(path):
-            return None, False
-        return None, True
+        return (None, False) if os.path.lexists(path) else (None, True)
     except OSError:
         return None, False
+    if not stat.S_ISREG(st.st_mode):
+        return None, False
+    if max_bytes is not None and st.st_size > max_bytes:
+        if not allow_prefix:
+            return None, False
+        try:
+            with open(path, "rb") as fh:
+                return fh.read(max_bytes), False
+        except OSError:
+            return None, False
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read(max_bytes + 1) if max_bytes is not None else fh.read()
+    except OSError:
+        return None, False
+    if max_bytes is not None and len(data) > max_bytes:
+        return (data[:max_bytes], False) if allow_prefix else (None, False)
+    return data, True
+
+
+def _read_source(path, ctx):
+    b, rok = _read_virtual(path, ctx.vfiles, max_bytes=ctx.src_cap, allow_prefix=True)
+    return b if (b is not None and (rok or len(b) >= ctx.src_cap)) else None
 
 
 def _role_from_bytes(raw_bytes):
     if raw_bytes is None:
         return ""
-    text = raw_bytes.decode("utf-8", "replace")
-    lines = text.split("\n")
-    first = lines[0][:-1] if lines and lines[0].endswith("\r") else (lines[0] if lines else "")
-    if first != "---":
+    lines = raw_bytes.decode("utf-8", "replace").split("\n")
+    if not lines or lines[0].rstrip("\r") != "---":
         return ""
-    close_idx = None
-    for i in range(1, len(lines)):
-        ln = lines[i][:-1] if lines[i].endswith("\r") else lines[i]
-        if ln == "---":
-            close_idx = i
-            break
+    close_idx = next((i for i in range(1, len(lines)) if lines[i].rstrip("\r") == "---"), None)
     if close_idx is None:
         return ""
-    _, _, role_val = role_text.frontmatter_role_info(lines[1:close_idx])
-    return role_val
+    return role_text.frontmatter_role_info(lines[1:close_idx])[2]
 
 
-def _banner_over(path, after_n, limit, fixed, dues, file_chars, source_desc):
+def _banner_over(path, after_n, limit, fixed, dues, file_chars, src):
     return (
-        f"role-file-size-guard: BLOCKED ({source_desc}) — {path} would render to "
-        f"{after_n}/{limit} UTF-16 chars at session start "
+        f"role-file-size-guard: BLOCKED ({src}) — {path} would render to {after_n}/{limit} UTF-16 chars at session start "
         f"(over by {after_n - limit}; fixed {fixed}, due lines {dues}, file {file_chars}).\n"
         f"Why: session-start output over the limit is truncated to a preview.\n"
-        f"Fix: shrink the file (or use `claude-role --note` / `--set --handoff FILE`, "
-        f"which auto-archive old notes and enforce the cap).\n"
-        f"Config: SYG_ROLE_SIZE_LIMIT (default 10000; 0/off disables) | "
-        f"SYG_DISABLE=role-file-size\n"
+        f"Fix: shrink the file (or use `claude-role --note` / `--set --handoff FILE`, which auto-archive old notes and enforce the cap).\n"
+        f"Config: SYG_ROLE_SIZE_LIMIT (default 10000; 0/off disables) | SYG_DISABLE=role-file-size\n"
     )
 
 
-def _banner_unverifiable(path, limit, source_desc):
+def _banner_unverifiable(path, limit, src):
     return (
-        f"role-file-size-guard: BLOCKED ({source_desc}) — unverifiable write to role file "
-        f"{path} (cannot confirm rendered size stays <= {limit} UTF-16 chars).\n"
-        f"Why: dynamic or unreadable writes can silently push a role file past the "
-        f"session-start preview cap.\n"
-        f"Fix: write static content whose size can be verified, or use `claude-role` "
-        f"(--note / --next / --set --handoff FILE).\n"
-        f"Config: SYG_ROLE_SIZE_LIMIT (default 10000; 0/off disables) | "
-        f"SYG_DISABLE=role-file-size\n"
+        f"role-file-size-guard: BLOCKED ({src}) — unverifiable write to role file {path} "
+        f"(cannot confirm rendered size stays <= {limit} UTF-16 chars).\n"
+        f"Why: dynamic or unreadable writes can silently push a role file past the session-start preview cap.\n"
+        f"Fix: write static content whose size can be verified, or use `claude-role` (--note / --next / --set --handoff FILE).\n"
+        f"Config: SYG_ROLE_SIZE_LIMIT (default 10000; 0/off disables) | SYG_DISABLE=role-file-size\n"
     )
 
 
-def _judge_write(path, after_bytes, limit, vfiles, source_desc):
-    before_bytes, ok = _read_virtual(path, vfiles)
-    before_role = _role_from_bytes(before_bytes) if (ok and before_bytes is not None) else ""
+def _judge_write(path, after_bytes, ctx, src):
+    key = _canon_key(path)
+    before_bytes, ok = _read_virtual(path, ctx.vfiles)
+    before_role = (_role_from_bytes(before_bytes) if (ok and before_bytes is not None) else "") or ctx.known_roles.get(key, "")
+    if before_role:
+        ctx.known_roles[key] = before_role
     if after_bytes is None:
-        if before_role:
-            return _banner_unverifiable(path, limit, source_desc)
-        return None
-    after_role = _role_from_bytes(after_bytes)
-    role = after_role or before_role
+        return _banner_unverifiable(path, ctx.limit, src) if before_role else None
+    role = _role_from_bytes(after_bytes) or before_role
     if not role:
-        vfiles[_canon_key(path)] = after_bytes
+        ctx.vfiles[key] = after_bytes
         return None
-    ctx = role_head.context_prefix()
-    tpl = role_head.load_template()
-    after_n, fixed, dues, file_chars = role_head.measure_bytes(
-        after_bytes, path, role, ctx=ctx, tpl=tpl
-    )
-    if after_n <= limit:
-        vfiles[_canon_key(path)] = after_bytes
+    ctx.known_roles[key] = role
+    mpath = f"{ctx.configured_dir}/{os.path.basename(path)}" if ctx.configured_dir else path
+    rctx, tpl = role_head.context_prefix(), role_head.load_template()
+    after_n, fixed, dues, file_chars = role_head.measure_bytes(after_bytes, mpath, role, ctx=rctx, tpl=tpl)
+    if after_n <= ctx.limit:
+        ctx.vfiles[key] = after_bytes
         return None
     if before_bytes is not None and before_role:
-        before_n, _, _, _ = role_head.measure_bytes(
-            before_bytes, path, before_role, ctx=ctx, tpl=tpl
-        )
+        before_n = role_head.measure_bytes(before_bytes, mpath, before_role, ctx=rctx, tpl=tpl)[0]
         if after_n < before_n:
-            vfiles[_canon_key(path)] = after_bytes
+            ctx.vfiles[key] = after_bytes
             return None
-    return _banner_over(path, after_n, limit, fixed, dues, file_chars, source_desc)
-
-
-def _resolve_abs(path, cwd):
-    if not path:
-        return ""
-    if os.path.isabs(path):
-        return os.path.normpath(path)
-    base = cwd if cwd else os.getcwd()
-    return os.path.normpath(posixpath.join(base, path))
+    return _banner_over(path, after_n, ctx.limit, fixed, dues, file_chars, src)
 
 
 def _fields(payload_text):
@@ -222,131 +292,61 @@ def _fields(payload_text):
     tin = payload.get("tool_input")
     if tin is not None and not isinstance(tin, dict):
         return None
-    if not isinstance(tin, dict):
-        tin = {}
-    return (
-        json_fields.s(payload.get("tool_name")),
-        tin,
-        json_fields.s(payload.get("cwd")),
-    )
+    return json_fields.s(payload.get("tool_name")), (tin or {}), json_fields.s(payload.get("cwd"))
 
 
 def _apply_edit(cur_text, old_s, new_s, replace_all):
-    """Apply one Edit replacement preserving line endings. Returns (new_text, matched)."""
     if old_s == "":
         return new_s, cur_text == ""
     if old_s in cur_text:
-        out = cur_text.replace(old_s, new_s) if replace_all else cur_text.replace(old_s, new_s, 1)
-        return out, True
+        return (cur_text.replace(old_s, new_s) if replace_all else cur_text.replace(old_s, new_s, 1)), True
     if "\r\n" in cur_text and "\r\n" not in old_s:
         old_crlf = old_s.replace("\n", "\r\n")
         if old_crlf in cur_text:
             new_crlf = new_s.replace("\r\n", "\n").replace("\n", "\r\n")
-            out = (
-                cur_text.replace(old_crlf, new_crlf)
-                if replace_all
-                else cur_text.replace(old_crlf, new_crlf, 1)
-            )
-            return out, True
+            return (cur_text.replace(old_crlf, new_crlf) if replace_all else cur_text.replace(old_crlf, new_crlf, 1)), True
     return cur_text, False
 
 
-def _check_edit_tool(tool_name, tin, cwd, role_dirs, limit):
+def _check_edit_tool(tool_name, tin, cwd, ctx):
     if tool_name == "NotebookEdit":
         return allow
     file_path = json_fields.s(tin.get("file_path"))
-    if not file_path:
+    abs_path = _resolve_abs(file_path, cwd) if file_path else ""
+    if not _is_role_candidate(abs_path, ctx.role_dirs):
         return allow
-    abs_path = _resolve_abs(file_path, cwd)
-    if not _is_role_candidate(abs_path, role_dirs):
-        return allow
-    vfiles = {}
     if tool_name == "Write":
         content = tin.get("content")
         if not isinstance(content, str):
             return allow
-        after_bytes = content.encode("utf-8", "surrogateescape")
-        msg = _judge_write(abs_path, after_bytes, limit, vfiles, "Write")
+        msg = _judge_write(abs_path, content.encode("utf-8", "surrogateescape"), ctx, "Write")
         return (2, "", msg) if msg else allow
-
-    before_bytes, ok = _read_virtual(abs_path, vfiles)
+    before_bytes, ok = _read_virtual(abs_path, ctx.vfiles)
     if not ok or before_bytes is None:
         return allow
     cur_text = before_bytes.decode("utf-8", "surrogateescape")
-    if tool_name == "Edit":
-        old_s = tin.get("old_string")
-        new_s = tin.get("new_string")
-        if not isinstance(old_s, str) or not isinstance(new_s, str):
+    edits = [tin] if tool_name == "Edit" else (tin.get("edits") if tool_name == "MultiEdit" else None)
+    if not isinstance(edits, list) or not edits:
+        return allow
+    for e in edits:
+        if not isinstance(e, dict) or not isinstance(e.get("old_string"), str) or not isinstance(e.get("new_string"), str):
             return allow
-        replace_all = tin.get("replace_all") is True
-        after_text, matched = _apply_edit(cur_text, old_s, new_s, replace_all)
+        cur_text, matched = _apply_edit(cur_text, e["old_string"], e["new_string"], e.get("replace_all") is True)
         if not matched:
             return allow
-        after_bytes = after_text.encode("utf-8", "surrogateescape")
-        msg = _judge_write(abs_path, after_bytes, limit, vfiles, "Edit")
-        return (2, "", msg) if msg else allow
-
-    if tool_name == "MultiEdit":
-        edits = tin.get("edits")
-        if not isinstance(edits, list) or not edits:
-            return allow
-        for e in edits:
-            if not isinstance(e, dict):
-                return allow
-            old_s = e.get("old_string")
-            new_s = e.get("new_string")
-            if not isinstance(old_s, str) or not isinstance(new_s, str):
-                return allow
-            replace_all = e.get("replace_all") is True
-            cur_text, matched = _apply_edit(cur_text, old_s, new_s, replace_all)
-            if not matched:
-                return allow
-        after_bytes = cur_text.encode("utf-8", "surrogateescape")
-        msg = _judge_write(abs_path, after_bytes, limit, vfiles, "MultiEdit")
-        return (2, "", msg) if msg else allow
-
-    return allow
+    msg = _judge_write(abs_path, cur_text.encode("utf-8", "surrogateescape"), ctx, tool_name)
+    return (2, "", msg) if msg else allow
 
 
-# --- Bash parsing & simulation ---
-
-def _prepare_heredocs(cmd):
-    """Replace heredoc openers/bodies with unique 1-line placeholders.
-
-    Returns `(rewritten_cmd, bodies_map)` where `bodies_map[name] = (literal, bytes)`.
-    """
-    bodies = {}
-    found = heredoc_bodies(cmd)
-    if not found:
-        return cmd, bodies
-    edits = []
-    for n, (match, quoted, start, term, end) in enumerate(found, 1):
-        name = f"SYGHEREDOC{n}"
-        q = "'" if quoted else ""
-        op_prefix = match.group(1)  # "" or "-"
-        edits.append((match.start(), match.end(), f"<<{op_prefix}{q}{name}{q}"))
-        # Drop body contents while keeping the newline separating opener line and terminator.
-        edits.append((start, end, name))
-        body = cmd[start:term]
-        if op_prefix == "-":
-            body = "\n".join(line.lstrip("\t") for line in body.split("\n"))
-        literal = quoted or not any(ch in body for ch in "$`\\")
-        bodies[name] = (literal, body.encode("utf-8", "surrogateescape"))
-    text = cmd
-    for lo, hi, new in sorted(edits, reverse=True):
-        text = text[:lo] + new + text[hi:]
-    return text, bodies
-
+# --- Bash tokenization & resolution built on shell_quotes / shell_state ---
 
 def _normalize_clobber(text):
-    """Normalize unquoted `>|` to `> ` using masked_view (preserving exact length)."""
     if ">|" not in text:
         return text
     mv = masked_view(text)
     chars = list(text)
     i = 0
-    n = len(mv)
-    while i < n - 1:
+    while i < len(mv) - 1:
         if mv[i] == ">" and mv[i + 1] == "|":
             chars[i + 1] = " "
             i += 2
@@ -355,1051 +355,892 @@ def _normalize_clobber(text):
     return "".join(chars)
 
 
-def _lex_bash(text, known_heredocs):
-    """Quote-preserving lexer returning tokens:
-      ('op', op_str)
-      ('redir', fd_str, op_str, target_parts_or_None)
-      ('word', parts)
-    where parts is a list of (kind, str): kind in ('lit', 'unq', 'dq', 'dyn').
-    """
-    tokens = []
-    n = len(text)
-    i = 0
-    at_line_start = True
-    pending_heredoc_terms = []
+def _rich_tokens(text):
+    """Tokenize via `shell_quotes._scan`, keeping quote/escape parts per word and
+    attaching unquoted `$(...)` / backtick spans as `('dyn', ...)` parts."""
+    cleaned = _normalize_clobber(strip_heredoc_bodies(text))
+    events = list(_scan(cleaned))
+    tokens, parts, started = [], [], False
 
-    def skip_ws():
-        nonlocal i
-        while i < n and text[i] in " \t\r":
-            i += 1
+    def flush():
+        nonlocal started, parts
+        if started:
+            tokens.append(_Word("".join(p[1] for p in parts), parts))
+            started, parts = False, []
 
-    def read_word():
-        nonlocal i
-        parts = []
-        while i < n:
-            ch = text[i]
-            if ch in " \t\r\n;|&()<>":
-                break
-            if ch == "\\" and i + 1 < n:
-                nxt = text[i + 1]
-                if nxt == "\n":
-                    i += 2
-                    continue
-                parts.append(("lit", nxt))
-                i += 2
-                continue
-            if ch == "'":
-                j = text.find("'", i + 1)
-                if j < 0:
-                    parts.append(("dyn", text[i:]))
-                    i = n
+    def char_at(idx):
+        return events[idx][1] if 0 <= idx < len(events) and events[idx][0] == "char" else None
+
+    k, n = 0, len(events)
+    while k < n:
+        kind, payload, pos, ctx_t = events[k]
+        ck = ctx_t[0]
+        if kind == "char" and payload == "$" and char_at(k + 1) == "(":
+            started, depth, j = True, 1, k + 2
+            while j < n and depth > 0:
+                ek, ep, epos, ectx = events[j]
+                if ek == "char" and ectx[0] in ("subst", "arith_subst", "arith"):
+                    depth += 1 if ep == "(" else (-1 if ep == ")" else 0)
+                if depth == 0:
+                    parts.append(("dyn", cleaned[pos:epos + 1]))
+                    k = j + 1
                     break
-                parts.append(("lit", text[i + 1:j]))
-                i = j + 1
-                continue
-            if ch == '"':
-                i += 1
-                buf = []
-                closed = False
-                while i < n:
-                    c = text[i]
-                    if c == "\\" and i + 1 < n:
-                        nxt = text[i + 1]
-                        if nxt == "\n":
-                            i += 2
-                            continue
-                        if nxt in ('"', "\\", "$", "`"):
-                            buf.append(nxt)
-                            i += 2
-                            continue
-                        buf.append("\\" + nxt)
-                        i += 2
-                        continue
-                    if c == '"':
-                        i += 1
-                        closed = True
-                        break
-                    if c == "`":
-                        parts.append(("dq", "".join(buf)))
-                        buf = []
-                        parts.append(("dyn", "`"))
-                        i += 1
-                        j = text.find("`", i)
-                        if j < 0:
-                            i = n
-                            closed = True
-                            break
-                        i = j + 1
-                        continue
-                    if c == "$" and i + 1 < n and text[i + 1] == "(":
-                        parts.append(("dq", "".join(buf)))
-                        buf = []
-                        parts.append(("dyn", "$("))
-                        # Consume balanced (...) roughly
-                        depth = 1
-                        i += 2
-                        while i < n and depth > 0:
-                            if text[i] == "(":
-                                depth += 1
-                            elif text[i] == ")":
-                                depth -= 1
-                            i += 1
-                        continue
-                    buf.append(c)
-                    i += 1
-                if buf:
-                    parts.append(("dq", "".join(buf)))
-                if not closed:
-                    parts.append(("dyn", '"'))
-                continue
-            if ch == "$" and i + 1 < n and text[i + 1] == "'":
-                # ANSI-C quote $'...'
-                i += 2
-                buf = []
-                while i < n and text[i] != "'":
-                    if text[i] == "\\" and i + 1 < n:
-                        esc = text[i + 1]
-                        mapping = {"n": "\n", "t": "\t", "r": "\r", "\\": "\\", "'": "'"}
-                        if esc in mapping:
-                            buf.append(mapping[esc])
-                            i += 2
-                            continue
-                        parts.append(("dyn", text[i:i + 2]))
-                        i += 2
-                        continue
-                    buf.append(text[i])
-                    i += 1
-                if i < n:
-                    i += 1
-                if buf:
-                    parts.append(("lit", "".join(buf)))
-                continue
-            if ch == "$" and i + 1 < n and text[i + 1] == "(":
-                parts.append(("dyn", "$("))
-                depth = 1
-                i += 2
-                while i < n and depth > 0:
-                    if text[i] == "(":
-                        depth += 1
-                    elif text[i] == ")":
-                        depth -= 1
-                    i += 1
-                continue
-            if ch == "`":
-                parts.append(("dyn", "`"))
-                i += 1
-                j = text.find("`", i)
-                i = n if j < 0 else j + 1
-                continue
-            start = i
-            while i < n and text[i] not in " \t\r\n;|&()<>\\'\"`":
-                if text[i] == "$" and i + 1 < n and text[i + 1] in ("(", "'"):
-                    break
-                i += 1
-            if i > start:
-                parts.append(("unq", text[start:i]))
-        return parts
-
-    while i < n:
-        skip_ws()
-        if i >= n:
-            break
-        if at_line_start and pending_heredoc_terms:
-            nl = text.find("\n", i)
-            line = text[i:] if nl < 0 else text[i:nl]
-            stripped_line = line.strip()
-            if stripped_line == pending_heredoc_terms[0]:
-                pending_heredoc_terms.pop(0)
-                i = n if nl < 0 else nl + 1
-                at_line_start = True
-                continue
-        at_line_start = False
-        ch = text[i]
-        if ch == "\n":
-            tokens.append(("op", "\n"))
-            i += 1
-            at_line_start = True
-            continue
-        if ch == "#":
-            # Comment runs to end of line
-            nl = text.find("\n", i)
-            i = n if nl < 0 else nl
-            continue
-        if ch == ";":
-            tokens.append(("op", ";"))
-            i += 1
-            continue
-        if ch == "&":
-            if i + 1 < n and text[i + 1] == "&":
-                tokens.append(("op", "&&"))
-                i += 2
-                continue
-            if i + 1 < n and text[i + 1] == ">":
-                if i + 2 < n and text[i + 2] == ">":
-                    op = "&>>"
-                    i += 3
-                else:
-                    op = "&>"
-                    i += 2
-                skip_ws()
-                tgt = read_word()
-                tokens.append(("redir", "&", op, tgt))
-                continue
-            tokens.append(("op", "&"))
-            i += 1
-            continue
-        if ch == "|":
-            if i + 1 < n and text[i + 1] == "|":
-                tokens.append(("op", "||"))
-                i += 2
-                continue
-            if i + 1 < n and text[i + 1] == "&":
-                tokens.append(("op", "|&"))
-                i += 2
-                continue
-            tokens.append(("op", "|"))
-            i += 1
-            continue
-        if ch in "()":
-            tokens.append(("op", ch))
-            i += 1
-            continue
-        # Optional numeric fd prefix immediately before < or >
-        fd = ""
-        save_i = i
-        if ch.isdigit():
-            j = i
-            while j < n and text[j].isdigit():
                 j += 1
-            if j < n and text[j] in "<>":
-                fd = text[i:j]
-                i = j
-                ch = text[i]
             else:
-                i = save_i
-        if ch in "<>":
-            if ch == ">":
-                if i + 1 < n and text[i + 1] == ">":
-                    op = ">>"
-                    i += 2
-                elif i + 1 < n and text[i + 1] == "&":
-                    op = ">&"
-                    i += 2
-                else:
-                    op = ">"
-                    i += 1
-                skip_ws()
-                tgt = read_word()
-                tokens.append(("redir", fd, op, tgt))
-                continue
-            # ch == "<"
-            if i + 2 < n and text[i + 1] == "<" and text[i + 2] == "<":
-                op = "<<<"
-                i += 3
-            elif i + 2 < n and text[i + 1] == "<" and text[i + 2] == "-":
-                op = "<<-"
-                i += 3
-            elif i + 1 < n and text[i + 1] == "<":
-                op = "<<"
-                i += 2
-            elif i + 1 < n and text[i + 1] == "&":
-                op = "<&"
-                i += 2
-            elif i + 1 < n and text[i + 1] == ">":
-                op = "<>"
-                i += 2
-            else:
-                op = "<"
-                i += 1
-            skip_ws()
-            tgt = read_word()
-            if op in ("<<", "<<-"):
-                delim = "".join(p[1] for p in tgt if p[0] != "dyn")
-                if delim in known_heredocs:
-                    pending_heredoc_terms.append(delim)
-            tokens.append(("redir", fd, op, tgt))
+                parts.append(("dyn", cleaned[pos:]))
+                k = n
             continue
-
-        word = read_word()
-        if word:
-            tokens.append(("word", word))
+        if kind == "char" and payload == "`":
+            started, j = True, k + 1
+            while j < n:
+                if events[j][0] == "char" and events[j][1] == "`" and events[j][3][0] != "backtick":
+                    parts.append(("dyn", cleaned[pos:events[j][2] + 1]))
+                    k = j + 1
+                    break
+                j += 1
+            else:
+                parts.append(("dyn", cleaned[pos:]))
+                k = n
+            continue
+        if ck == "backtick":
+            started = True
+            parts.append(("dyn", payload))
+        elif kind == "quoted":
+            started = True
+            opener = cleaned[pos:pos + 2]
+            if ck in ("dq_subst", "dq_arith_subst") or (payload == "" and k > 0 and events[k - 1][3][0] == "backtick"):
+                parts.append(("dyn", payload))
+            elif opener.startswith("'") or opener == "$'":
+                parts.append(("sq", payload))
+            else:
+                parts.append(("dq", payload))
+        elif kind == "escape":
+            started = True
+            parts.append(("esc", payload))
+        elif kind == "run":
+            started = True
+            parts.append(("unq", payload))
+        elif kind == "char":
+            nxt = char_at(k + 1)
+            redirect_amp = payload == "&" and ((char_at(k - 1) or "") in ("<", ">") or nxt == ">")
+            if payload in " \t\r":
+                flush()
+            elif payload in _WORD_SEPS and not redirect_amp:
+                flush()
+                op = payload
+                if (payload == "|" and nxt in ("|", "&")) or (payload == "&" and nxt == "&") or (payload == ";" and nxt in (";", "&")):
+                    op, k = payload + nxt, k + 1
+                tokens.append(_Op(op))
+            else:
+                started = True
+                parts.append(("unq", payload))
+        k += 1
+    flush()
     return tokens
 
 
-def _expand_str(text, state, expand_tilde=False):
-    """Expand $VAR / ${VAR} in `text` using `state.vars`. Returns (result, ok)."""
-    if expand_tilde and (text == "~" or text.startswith("~/")):
-        text = expand_home(text)
-    if "$" not in text:
-        return text, True
-    if state.vars_disabled:
-        return "", False
-    out = []
-    i = 0
-    n = len(text)
-    while i < n:
-        ch = text[i]
-        if ch != "$":
-            out.append(ch)
-            i += 1
-            continue
-        if i + 1 >= n:
-            out.append("$")
-            i += 1
-            continue
-        nxt = text[i + 1]
-        if nxt == "{":
-            close = text.find("}", i + 2)
-            if close < 0:
-                return "", False
-            name = text[i + 2:close]
-            if not _VAR_NAME_RE.fullmatch(name):
-                return "", False
-            if name not in state.vars or state.vars[name] is None:
-                return "", False
-            out.append(state.vars[name])
-            i = close + 1
-            continue
-        m = _VAR_NAME_RE.match(text, i + 1)
-        if m:
-            name = m.group(0)
-            if name not in state.vars or state.vars[name] is None:
-                return "", False
-            out.append(state.vars[name])
-            i = m.end()
-            continue
-        return "", False
-    return "".join(out), True
-
-
-def _resolve_word(parts, state):
-    """Resolve a lexed word to `(value_str, is_known)`."""
-    if not parts:
+def _resolve_word(word, state):
+    """Resolve a `_Word` via `shell_state.expand_vars`/`expand_home`; reject dyn, unresolved `$`, globs, braces."""
+    w = _plain_word(word)
+    if not w.parts:
         return "", True
-    out = []
-    for idx, (kind, val) in enumerate(parts):
+    out, unq_skel = [], []
+    for idx, (kind, val) in enumerate(w.parts):
         if kind == "dyn":
             return "", False
-        if kind == "lit":
+        if kind in ("sq", "esc"):
             out.append(val)
+            unq_skel.append("\x01")
         elif kind == "dq":
-            exp, ok = _expand_str(val, state, expand_tilde=False)
-            if not ok:
+            exp = expand_vars(val, state)
+            if _UNRESOLVED_DOLLAR_RE.search(exp):
                 return "", False
             out.append(exp)
+            unq_skel.append("\x01")
         elif kind == "unq":
-            exp, ok = _expand_str(val, state, expand_tilde=(idx == 0))
-            if not ok:
+            if idx == 0 and val.startswith("~"):
+                if val != "~" and not val.startswith("~/"):
+                    return "", False
+                val = expand_home(val)
+            exp = expand_vars(val, state)
+            if _UNRESOLVED_DOLLAR_RE.search(exp) or any(c in _GLOB_CHARS for c in val):
                 return "", False
             out.append(exp)
+            unq_skel.append(val)
         else:
             return "", False
+    if _BRACE_RE.search("".join(unq_skel)):
+        return "", False
     return "".join(out), True
 
 
-def _split_pipelines(tokens):
-    """Split token list into list of pipelines; each pipeline is list of commands.
-    Each command is `{'words': [...], 'redirs': [...]}`.
-    """
-    pipelines = []
-    cur_pipe = []
-    cur_cmd = {"words": [], "redirs": []}
+def _is_unq(word, text):
+    return isinstance(word, _Word) and word == text and all(k == "unq" for k, _ in word.parts)
 
-    def flush_cmd():
-        nonlocal cur_cmd
-        if cur_cmd["words"] or cur_cmd["redirs"]:
-            cur_pipe.append(cur_cmd)
-            cur_cmd = {"words": [], "redirs": []}
 
-    def flush_pipe():
-        nonlocal cur_pipe
-        flush_cmd()
-        if cur_pipe:
-            pipelines.append(cur_pipe)
-            cur_pipe = []
+def _could_target_role(word, state, role_dirs, loop_role_vars):
+    raw = str(word)
+    if not raw or not role_dirs:
+        return False
+    if "ROLE_DIR" in raw or "role_dir" in raw or "/roles/" in raw or raw.startswith("roles/"):
+        return True
+    if any((m.group(1) or m.group(2)) in loop_role_vars for m in _VAR_REF_RE.finditer(raw)):
+        return True
+    partial = expand_home(expand_vars(raw, state))
+    if any(partial == d or partial.startswith(d + "/") for d in role_dirs):
+        return True
+    cwd_abs = os.path.abspath(os.path.normpath(state.cwd or ""))
+    if cwd_abs in role_dirs or os.path.realpath(cwd_abs) in role_dirs:
+        if partial.startswith("/") and not any(partial == d or partial.startswith(d + "/") for d in role_dirs):
+            return False
+        last_dyn = max((partial.rfind(c) for c in "$*?[]}`"), default=-1)
+        tail = partial[last_dyn + 1:] if last_dyn >= 0 else partial
+        return not ("." in tail and not tail.endswith(".md") and "/" not in tail)
+    return False
 
-    for tok in tokens:
-        if tok[0] == "op":
-            op = tok[1]
-            if op in ("|", "|&"):
-                flush_cmd()
-            else:
-                flush_pipe()
-        elif tok[0] == "redir":
-            cur_cmd["redirs"].append((tok[1], tok[2], tok[3]))
-        elif tok[0] == "word":
-            cur_cmd["words"].append(tok[1])
-    flush_pipe()
-    return pipelines
+
+def _extract_redirs(argv):
+    redirs, cmd_words, i, n = [], [], 0, len(argv)
+    while i < n:
+        w = _plain_word(argv[i])
+        lead = w.parts[0][1] if (w.parts and w.parts[0][0] == "unq") else ""
+        m = _REDIR_PREFIX_RE.match(lead) if lead else None
+        if m is None:
+            cmd_words.append(w)
+            i += 1
+            continue
+        fd, op, rest = m.groups()
+        tail_parts = ([("unq", rest)] if rest else []) + list(w.parts[1:])
+        if tail_parts:
+            tgt, i = _Word("".join(p[1] for p in tail_parts), tail_parts), i + 1
+        elif i + 1 < n:
+            tgt, i = _plain_word(argv[i + 1]), i + 2
+        else:
+            tgt, i = None, i + 1
+        if op == ">&" and fd == "" and tgt is not None and not _FD_DUP_RE.fullmatch(str(tgt)):
+            fd, op = "&", "&>"
+        redirs.append((fd, op, tgt))
+    return redirs, cmd_words
+
+
+def _split_assignments(cmd_words, state):
+    assigns, i = [], 0
+    while i < len(cmd_words):
+        w = cmd_words[i]
+        lead = w.parts[0][1] if (w.parts and w.parts[0][0] == "unq") else ""
+        lhs = lead.split("=", 1)[0] if "=" in lead else ""
+        if not _VAR_NAME_RE.fullmatch(lhs):
+            break
+        val, ok = _resolve_word(w, state)
+        m = _ASSIGN_RE.match(val) if ok else None
+        assigns.append((m.group(1), m.group(2)) if m else (lhs, None))
+        i += 1
+    return assigns, cmd_words[i:]
+
+
+def _decode_escape_at(s, i, stop_on_c=False):
+    """Decode one backslash escape starting at `i` (where `s[i] == '\\\\'`). Return `(bytes, next_i, stopped)`."""
+    n = len(s)
+    if i + 1 >= n:
+        return b"\\", n, False
+    nxt = s[i + 1]
+    if stop_on_c and nxt == "c":
+        return b"", n, True
+    if nxt in _SIMPLE_ESCAPES:
+        return bytes([_SIMPLE_ESCAPES[nxt]]), i + 2, False
+    if nxt == "x" and i + 2 < n:
+        j = i + 2
+        while j < min(i + 4, n) and s[j] in "0123456789abcdefABCDEF":
+            j += 1
+        if j > i + 2:
+            return bytes([int(s[i + 2:j], 16)]), j, False
+    if nxt in "01234567":
+        j = i + 1
+        while j < min(i + 4, n) and s[j] in "01234567":
+            j += 1
+        return bytes([int(s[i + 1:j], 8) & 0xFF]), j, False
+    return ("\\" + nxt).encode("utf-8", "surrogateescape"), i + 2, False
 
 
 def _decode_c_escapes(s, stop_on_c=False):
-    """Decode echo -e / printf backslash escapes. Returns (bytes, stopped)."""
-    out = bytearray()
-    i = 0
-    n = len(s)
-    simple = {
-        "a": 7, "b": 8, "e": 27, "E": 27, "f": 12,
-        "n": 10, "r": 13, "t": 9, "v": 11, "\\": 92,
-    }
+    out, i, n = bytearray(), 0, len(s)
     while i < n:
-        ch = s[i]
-        if ch == "\\" and i + 1 < n:
-            nxt = s[i + 1]
-            if stop_on_c and nxt == "c":
+        if s[i] == "\\":
+            seg, i, stopped = _decode_escape_at(s, i, stop_on_c)
+            out.extend(seg)
+            if stopped:
                 return bytes(out), True
-            if nxt in simple:
-                out.append(simple[nxt])
-                i += 2
-                continue
-            if nxt == "x" and i + 2 < n:
-                j = i + 2
-                while j < min(i + 4, n) and s[j] in "0123456789abcdefABCDEF":
-                    j += 1
-                if j > i + 2:
-                    out.append(int(s[i + 2:j], 16))
-                    i = j
-                    continue
-            if nxt in "01234567":
-                j = i + 1
-                while j < min(i + 4, n) and s[j] in "01234567":
-                    j += 1
-                out.append(int(s[i + 1:j], 8) & 0xFF)
-                i = j
-                continue
-            out.extend(("\\" + nxt).encode("utf-8", "surrogateescape"))
-            i += 2
-            continue
-        out.extend(ch.encode("utf-8", "surrogateescape"))
-        i += 1
+        else:
+            out.extend(s[i].encode("utf-8", "surrogateescape"))
+            i += 1
     return bytes(out), False
 
 
 def _eval_echo(args):
-    newline = True
-    escapes = False
-    i = 0
-    while i < len(args):
-        a = args[i]
-        if len(a) >= 2 and a[0] == "-" and all(c in "neE" for c in a[1:]):
-            for c in a[1:]:
-                if c == "n":
-                    newline = False
-                elif c == "e":
-                    escapes = True
-                elif c == "E":
-                    escapes = False
-            i += 1
-        else:
-            break
+    newline, escapes, i = True, False, 0
+    while i < len(args) and len(args[i]) >= 2 and args[i][0] == "-" and all(c in "neE" for c in args[i][1:]):
+        for c in args[i][1:]:
+            if c == "n":
+                newline = False
+            elif c in "eE":
+                escapes = c == "e"
+        i += 1
     body = " ".join(args[i:])
     if escapes:
         raw, stopped = _decode_c_escapes(body, stop_on_c=True)
-        if stopped:
-            return raw
-        return raw + (b"\n" if newline else b"")
+        return raw if stopped else raw + (b"\n" if newline else b"")
     return (body + ("\n" if newline else "")).encode("utf-8", "surrogateescape")
 
 
-def _eval_printf(args):
+def _eval_printf(args, max_bytes):
+    """Evaluate bash `printf`, repeating the format until all arguments are consumed."""
     if not args:
         return b""
-    fmt = args[0]
-    if fmt == "--":
+    if args[0] == "--":
         args = args[1:]
         if not args:
             return b""
-        fmt = args[0]
+    fmt, rest = args[0], list(args[1:])
     if fmt.startswith("-v"):
         return None
-    rest = list(args[1:])
-    idx = 0
-    out = bytearray()
-    i = 0
-    n = len(fmt)
-    while i < n:
-        ch = fmt[i]
-        if ch == "\\":
-            if i + 1 < n and fmt[i + 1] == "c":
+    idx, out, n = 0, bytearray(), len(fmt)
+    while True:
+        start_idx, i = idx, 0
+        while i < n:
+            if len(out) > max_bytes:
                 return bytes(out)
-            if i + 1 < n and fmt[i + 1] in "abefnrtv\\":
-                seg, _ = _decode_c_escapes(fmt[i:i + 2], stop_on_c=False)
-                out.extend(seg)
-                i += 2
-                continue
-            if i + 1 < n and fmt[i + 1] == "x":
-                j = i + 2
-                while j < min(i + 4, n) and fmt[j] in "0123456789abcdefABCDEF":
-                    j += 1
-                if j > i + 2:
-                    out.append(int(fmt[i + 2:j], 16))
-                    i = j
-                    continue
-            if i + 1 < n and fmt[i + 1] in "01234567":
-                j = i + 1
-                while j < min(i + 4, n) and fmt[j] in "01234567":
-                    j += 1
-                out.append(int(fmt[i + 1:j], 8) & 0xFF)
-                i = j
-                continue
-            out.extend(b"\\")
-            i += 1
-            continue
-        if ch == "%":
-            if i + 1 >= n:
-                return None
-            nxt = fmt[i + 1]
-            if nxt == "%":
-                out.append(ord("%"))
-                i += 2
-                continue
-            if nxt == "s":
-                val = rest[idx] if idx < len(rest) else ""
-                idx += 1
-                out.extend(val.encode("utf-8", "surrogateescape"))
-                i += 2
-                continue
-            if nxt == "b":
-                val = rest[idx] if idx < len(rest) else ""
-                idx += 1
-                seg, stopped = _decode_c_escapes(val, stop_on_c=True)
+            ch = fmt[i]
+            if ch == "\\":
+                seg, i, stopped = _decode_escape_at(fmt, i, stop_on_c=True)
                 out.extend(seg)
                 if stopped:
                     return bytes(out)
+                continue
+            if ch == "%":
+                if i + 1 >= n:
+                    return None
+                nxt = fmt[i + 1]
+                if nxt == "%":
+                    out.append(ord("%"))
+                elif nxt in ("s", "b"):
+                    val = rest[idx] if idx < len(rest) else ""
+                    idx += 1
+                    if nxt == "s":
+                        out.extend(val.encode("utf-8", "surrogateescape"))
+                    else:
+                        seg, stopped = _decode_c_escapes(val, stop_on_c=True)
+                        out.extend(seg)
+                        if stopped:
+                            return bytes(out)
+                else:
+                    return None
                 i += 2
                 continue
-            return None
-        out.extend(ch.encode("utf-8", "surrogateescape"))
-        i += 1
+            out.extend(ch.encode("utf-8", "surrogateescape"))
+            i += 1
+        if idx >= len(rest) or idx == start_idx:
+            break
     return bytes(out)
 
 
-def _strip_prefix_assignments_and_runners(raw_words, state):
-    """Strip leading VAR=val assignments and prefix runners (env/command/builtin/...).
-
-    Returns `(assignments, prog_words)` where `prog_words` are `(val, ok)` pairs.
-    """
-    assignments = []
-    i = 0
-    while i < len(raw_words):
-        val, ok = _resolve_word(raw_words[i], state)
-        if not ok:
-            # Check if LHS is a valid assignment name
-            first_text = raw_words[i][0][1] if raw_words[i] else ""
-            if "=" in first_text:
-                lhs = first_text.split("=", 1)[0]
-                if _VAR_NAME_RE.fullmatch(lhs):
-                    assignments.append((lhs, None))
-                    i += 1
-                    continue
-            break
-        m = _ASSIGN_RE.match(val)
-        if m:
-            assignments.append((m.group(1), m.group(2)))
-            i += 1
-            continue
-        break
-    # Strip simple prefix runners
-    while i < len(raw_words):
-        val, ok = _resolve_word(raw_words[i], state)
-        if not ok:
-            break
-        base = os.path.basename(val)
-        if base in _PREFIX_RUNNERS:
-            i += 1
-            while i < len(raw_words):
-                ov, ook = _resolve_word(raw_words[i], state)
-                if ook and ov == "--":
-                    i += 1
-                    break
-                if ook and ov.startswith("-") and ov != "-":
-                    i += 1
-                    continue
-                break
-            continue
-        if base == "env":
-            i += 1
-            while i < len(raw_words):
-                ov, ook = _resolve_word(raw_words[i], state)
-                if not ook:
-                    break
-                if ov == "--":
-                    i += 1
-                    break
-                m = _ASSIGN_RE.match(ov)
-                if m:
-                    assignments.append((m.group(1), m.group(2)))
-                    i += 1
-                    continue
-                if ov.startswith("-") and ov != "-":
-                    i += 1
-                    continue
-                break
-            continue
-        break
-    resolved = [_resolve_word(w, state) for w in raw_words[i:]]
-    return assignments, resolved
-
-
 def _parse_sed_inplace(args):
-    """Parse sed argv (excluding 'sed').
-
-    Returns `(is_inplace, sandbox_args, file_operands)` or `(False, [], [])`.
-    """
-    in_place = False
-    has_script_opt = False
-    sandbox_args = []
-    operands = []
-    opts_done = False
-    j = 0
+    in_place, has_script, sandbox_args, operands, opts_done, j = False, False, [], [], False, 0
     while j < len(args):
         val, ok = args[j]
-        if not ok:
-            if in_place:
-                return True, None, [a for a in args[j:]]
-            # Continue conservatively in case -i appears later
-            operands.append((val, ok))
-            j += 1
-            continue
-        if opts_done:
+        if not ok or opts_done:
+            if not ok and in_place:
+                return True, None, args[j:]
             operands.append((val, ok))
             j += 1
             continue
         if val == "--":
             opts_done = True
-            j += 1
-            continue
-        if val == "--in-place" or val.startswith("--in-place="):
+        elif val == "--in-place" or val.startswith("--in-place="):
             in_place = True
+        elif val == "--sandbox":
+            pass
+        elif val in ("--expression", "--file"):
+            has_script = True
+            sandbox_args.extend([val, (args[j + 1][0] if args[j + 1][1] else None) if j + 1 < len(args) else None])
             j += 1
-            continue
-        if val == "--sandbox":
-            j += 1
-            continue
-        if val in ("--expression", "--file"):
-            has_script_opt = True
+        elif val.startswith("--expression=") or val.startswith("--file="):
+            has_script = True
             sandbox_args.append(val)
-            if j + 1 < len(args):
-                sandbox_args.append(args[j + 1][0] if args[j + 1][1] else None)
-            j += 2
-            continue
-        if val.startswith("--expression=") or val.startswith("--file="):
-            has_script_opt = True
+        elif val.startswith("--"):
             sandbox_args.append(val)
-            j += 1
-            continue
-        if val.startswith("--"):
-            sandbox_args.append(val)
-            j += 1
-            continue
-        if val.startswith("-") and val != "-":
-            flags = val[1:]
-            k = 0
-            keep_flags = ""
-            skip_next = False
-            while k < len(flags):
-                ch = flags[k]
+        elif val.startswith("-") and val != "-":
+            flags, keep, skip_next = val[1:], "", False
+            for k, ch in enumerate(flags):
                 if ch == "i":
                     in_place = True
-                    # Attached suffix consumes rest of this flag word
-                    if k == len(flags) - 1 and j + 1 < len(args) and args[j + 1] == ("", True):
-                        skip_next = True
+                    skip_next = k == len(flags) - 1 and j + 1 < len(args) and args[j + 1] == ("", True)
                     break
-                if ch in _SED_VALUE_OPTS:
-                    if ch in ("e", "f"):
-                        has_script_opt = True
+                if ch in "efl":
+                    has_script = has_script or ch in "ef"
                     rest = flags[k + 1:]
-                    keep_flags += ch + rest
+                    keep += ch + rest
                     if not rest:
-                        if keep_flags:
-                            sandbox_args.append("-" + keep_flags)
-                            keep_flags = ""
+                        sandbox_args.append("-" + keep)
+                        keep = ""
                         if j + 1 < len(args):
                             sandbox_args.append(args[j + 1][0] if args[j + 1][1] else None)
                         skip_next = True
                     break
-                keep_flags += ch
-                k += 1
-            if keep_flags:
-                sandbox_args.append("-" + keep_flags)
-            j += 2 if skip_next else 1
-            continue
-        operands.append((val, ok))
+                keep += ch
+            if keep:
+                sandbox_args.append("-" + keep)
+            j += 1 if skip_next else 0
+        else:
+            operands.append((val, ok))
         j += 1
     if not in_place:
         return False, [], []
-    if has_script_opt:
-        files = operands
-    else:
-        if operands:
-            sandbox_args.append(operands[0][0] if operands[0][1] else None)
-            files = operands[1:]
-        else:
-            files = []
-    return True, sandbox_args, files
+    if has_script:
+        return True, sandbox_args, operands
+    if operands:
+        sandbox_args.append(operands[0][0] if operands[0][1] else None)
+        return True, sandbox_args, operands[1:]
+    return True, sandbox_args, []
 
 
-def _run_sed_sandbox(sandbox_args, before_bytes):
-    if sandbox_args is None or any(a is None for a in sandbox_args):
-        return None
-    sed_bin = shutil.which("sed")
+def _run_sed_sandbox(sandbox_args, before_bytes, cwd=None):
+    sed_bin = shutil.which("sed") if (sandbox_args is not None and all(a is not None for a in sandbox_args)) else None
     if not sed_bin:
         return None
     try:
         res = subprocess.run(
-            [sed_bin, "--sandbox"] + sandbox_args,
-            input=before_bytes,
-            capture_output=True,
-            timeout=5,
+            [sed_bin, "--sandbox"] + sandbox_args, input=before_bytes, capture_output=True,
+            cwd=(cwd if cwd and os.path.isdir(cwd) else None), timeout=5,
         )
     except (OSError, subprocess.SubprocessError):
         return None
-    if res.returncode != 0:
-        return None
-    return res.stdout
+    return res.stdout if res.returncode == 0 else None
 
 
 def _parse_copy_cmd(prog, args):
-    """Parse cp/mv/install into `(target_dir, pairs)` where pairs is `[(src_pair, dst_pair)]`.
-    `target_dir` is `(val, ok)` or None.
-    """
-    target_dir = None
-    operands = []
-    opts_done = False
-    value_flags = {
-        "cp": "St",
-        "mv": "St",
-        "install": "Stmog",
-    }.get(prog, "St")
-    j = 0
+    target_dir, operands, opts_done, j = None, [], False, 0
+    value_flags = {"cp": "St", "mv": "St", "install": "Stmog"}.get(prog, "St")
     while j < len(args):
         val, ok = args[j]
         j += 1
-        if opts_done:
+        if opts_done or not ok:
             operands.append((val, ok))
-            continue
-        if not ok:
-            operands.append((val, ok))
-            continue
-        if val == "--":
+        elif val == "--":
             opts_done = True
-            continue
-        if val.startswith("--target-directory="):
+        elif val.startswith("--target-directory="):
             target_dir = (val.split("=", 1)[1], True)
+        elif val == "--target-directory":
+            target_dir = args[j] if j < len(args) else ("", False)
+            j += 1
+        elif val == "--suffix":
+            j += 1
+        elif val.startswith("--"):
             continue
-        if val == "--target-directory":
-            if j < len(args):
-                target_dir = args[j]
-                j += 1
-            continue
-        if val.startswith("--suffix=") or val in ("--suffix",):
-            if val == "--suffix" and j < len(args):
-                j += 1
-            continue
-        if val.startswith("--"):
-            continue
-        if val.startswith("-") and val != "-":
+        elif val.startswith("-") and val != "-":
             for k in range(1, len(val)):
-                ch = val[k]
-                if ch in value_flags:
-                    rest = val[k + 1:]
-                    if rest:
-                        v = (rest, True)
-                    else:
-                        v = args[j] if j < len(args) else ("", False)
+                if val[k] in value_flags:
+                    v = (val[k + 1:], True) if val[k + 1:] else (args[j] if j < len(args) else ("", False))
+                    if not val[k + 1:]:
                         j += 1
-                    if ch == "t":
+                    if val[k] == "t":
                         target_dir = v
                     break
-            continue
-        operands.append((val, ok))
-    pairs = []
+        else:
+            operands.append((val, ok))
     if target_dir is not None:
-        if target_dir[1]:
-            for src in operands:
-                pairs.append((src, target_dir, True))
-        return pairs
+        return [(src, target_dir, True) for src in operands]
     if len(operands) >= 2:
         dst = operands[-1]
-        for src in operands[:-1]:
-            is_dir_hint = dst[1] and (
-                dst[0].endswith("/")
-                or (len(operands) > 2)
-            )
-            pairs.append((src, dst, is_dir_hint))
-    return pairs
+        return [(src, dst, dst[1] and (dst[0].endswith("/") or len(operands) > 2)) for src in operands[:-1]]
+    return []
 
 
-def _judge_bash_text(cmd, state, bodies, role_dirs, limit, vfiles, depth):
-    if depth > _MAX_WRAPPER_DEPTH:
-        return None
-    normalized = _normalize_clobber(cmd)
-    tokens = _lex_bash(normalized, set(bodies.keys()))
-    pipelines = _split_pipelines(tokens)
-    for pipe in pipelines:
-        piped_data = None
-        for stage in pipe:
-            raw_words = stage["words"]
-            redirs = stage["redirs"]
-            assignments, prog_words = _strip_prefix_assignments_and_runners(raw_words, state)
-            is_standalone_assign = not prog_words and not redirs
-            if is_standalone_assign:
-                for k, v in assignments:
-                    state.vars[k] = v
-                continue
+def _mask_quoted_redirs(words):
+    return [
+        "__QUOTED__" if (isinstance(w, _Word) and w.parts and w.parts[0][0] != "unq" and _QUOTED_REDIR_RE.match(str(w))) else str(w)
+        for w in words
+    ]
 
-            # Resolve stdin data from heredocs or input redirect
-            stdin_data = piped_data
-            for fd, op, tgt_parts in redirs:
-                if op in ("<<", "<<-"):
-                    delim = "".join(p[1] for p in tgt_parts if p[0] != "dyn")
-                    if delim in bodies:
-                        lit, b = bodies[delim]
-                        stdin_data = b if lit else None
-                    else:
-                        stdin_data = None
-                elif op == "<<<":
-                    wval, wok = _resolve_word(tgt_parts, state)
-                    stdin_data = (wval + "\n").encode("utf-8", "surrogateescape") if wok else None
-                elif op == "<":
-                    wval, wok = _resolve_word(tgt_parts, state)
-                    if not wok:
-                        stdin_data = None
-                    else:
-                        in_path = _resolve_abs(wval, state.cwd)
-                        b, ok = _read_virtual(in_path, vfiles)
-                        stdin_data = b if (ok and b is not None) else None
 
-            prog = ""
-            prog_ok = True
-            args = []
-            if prog_words:
-                prog_val, prog_ok = prog_words[0]
-                prog = os.path.basename(prog_val) if prog_ok else ""
-                args = prog_words[1:]
+def _word_hits_role(word, state, ctx, loop_vars):
+    wv, wok = _resolve_word(word, state)
+    if wok:
+        return _is_role_candidate(_resolve_abs(wv, state.cwd), ctx.role_dirs)
+    return ctx.has_roles and _could_target_role(word, state, ctx.role_dirs, loop_vars)
 
-            # Directory & variable builtins
-            if prog_ok and prog in ("cd", "pushd", "popd") and all(ok for _, ok in args):
-                apply_dir_builtin([prog] + [v for v, _ in args], state)
-                piped_data = b""
-                continue
-            if prog_ok and prog in ("export", "declare", "typeset", "local"):
-                for v, ok in args:
-                    if not ok:
-                        continue
-                    if v.startswith("-"):
-                        continue
-                    m = _ASSIGN_RE.match(v)
-                    if m:
-                        state.vars[m.group(1)] = m.group(2)
-                piped_data = b""
-                continue
-            if prog_ok and prog == "unset":
-                for v, ok in args:
-                    if ok and not v.startswith("-"):
-                        state.vars.pop(v, None)
-                piped_data = b""
-                continue
 
-            # Wrapped shell execution: bash -c / sh -c / eval
-            if prog_ok and prog in _SHELL_RUNNERS:
-                for idx_a, (aval, aok) in enumerate(args):
-                    if aok and aval == "-c" and idx_a + 1 < len(args):
-                        inner_s, inner_ok = args[idx_a + 1]
-                        if inner_ok:
-                            inner_state = state.copy()
-                            for k, v in assignments:
-                                inner_state.vars[k] = v
-                            inner_rewritten, inner_bodies = _prepare_heredocs(inner_s)
-                            merged_bodies = dict(bodies)
-                            merged_bodies.update(inner_bodies)
-                            msg = _judge_bash_text(
-                                inner_rewritten, inner_state, merged_bodies,
-                                role_dirs, limit, vfiles, depth + 1,
-                            )
-                            if msg:
-                                return msg
-                        break
-                piped_data = None
-                continue
-            if prog_ok and prog == "eval":
-                if all(ok for _, ok in args):
-                    inner_s = " ".join(v for v, _ in args)
-                    inner_rewritten, inner_bodies = _prepare_heredocs(inner_s)
-                    merged_bodies = dict(bodies)
-                    merged_bodies.update(inner_bodies)
-                    msg = _judge_bash_text(
-                        inner_rewritten, state, merged_bodies,
-                        role_dirs, limit, vfiles, depth + 1,
-                    )
-                    if msg:
-                        return msg
-                piped_data = None
-                continue
+def _stage_writes_to_role(stage, state, ctx, loop_vars):
+    redirs, cmd_words = _extract_redirs(stage)
+    for _fd, op, tgt in redirs:
+        if op in (">", ">>", "&>", "&>>") and tgt is not None and _word_hits_role(tgt, state, ctx, loop_vars):
+            return True
+    _, rest = _split_assignments(cmd_words, state)
+    unwrapped, info = unwrap_runners(rest)
+    if not unwrapped:
+        return False
+    if info["fanout"]:
+        return True
+    pval, pok = _resolve_word(unwrapped[0], state)
+    prog = os.path.basename(pval) if pok else ""
+    if (not pok) or prog in _WRITER_PROGS or prog in _SHELL_RUNNERS or prog in ("eval", "find", "flock"):
+        return True
+    return any(
+        _is_role_candidate(_resolve_abs(_resolve_word(_plain_word(wt), state)[0], state.cwd), ctx.role_dirs)
+        for wt in command_write_targets(_mask_quoted_redirs(rest))
+        if _resolve_word(_plain_word(wt), state)[1]
+    )
 
-            # Determine stdout / stderr data produced by this stage
-            stdout_data = None
-            stderr_data = None
-            if not prog_words or (prog_ok and prog in (":", "true", "false")):
-                stdout_data = b""
-                stderr_data = b""
-            elif prog_ok and prog == "echo":
-                if all(ok for _, ok in args):
-                    stdout_data = _eval_echo([v for v, _ in args])
-                    stderr_data = b""
-            elif prog_ok and prog == "printf":
-                if all(ok for _, ok in args):
-                    res = _eval_printf([v for v, _ in args])
-                    if res is not None:
-                        stdout_data = res
-                        stderr_data = b""
-            elif prog_ok and prog == "cat":
-                file_args = []
-                skip_opts = False
-                for v, ok in args:
-                    if not skip_opts and ok and v == "--":
-                        skip_opts = True
-                        continue
-                    if not skip_opts and ok and v.startswith("-") and v != "-":
-                        continue
-                    file_args.append((v, ok))
-                if not file_args:
-                    stdout_data = stdin_data
-                else:
-                    buf = bytearray()
-                    all_ok = True
-                    for v, ok in file_args:
-                        if not ok:
-                            all_ok = False
-                            break
-                        if v == "-":
-                            if stdin_data is None:
-                                all_ok = False
-                                break
-                            buf.extend(stdin_data)
-                            continue
-                        fp = _resolve_abs(v, state.cwd)
-                        b, rok = _read_virtual(fp, vfiles)
-                        if not rok or b is None:
-                            all_ok = False
-                            break
-                        buf.extend(b)
-                    stdout_data = bytes(buf) if all_ok else None
-            elif prog_ok and prog == "tee":
-                append_mode = False
-                targets = []
-                opts_done = False
-                for v, ok in args:
-                    if not opts_done and ok and v == "--":
-                        opts_done = True
-                        continue
-                    if not opts_done and ok and v.startswith("-") and v != "-":
-                        if "a" in v[1:]:
-                            append_mode = True
-                        continue
-                    targets.append((v, ok))
-                for tval, tok in targets:
-                    if not tok:
-                        continue
-                    abs_t = _resolve_abs(tval, state.cwd)
-                    if not _is_role_candidate(abs_t, role_dirs):
-                        continue
-                    if stdin_data is None:
-                        after_bytes = None
-                    elif append_mode:
-                        before_b, rok = _read_virtual(abs_t, vfiles)
-                        after_bytes = (before_b or b"") + stdin_data if rok else None
-                    else:
-                        after_bytes = stdin_data
-                    desc = "tee -a" if append_mode else "tee"
-                    msg = _judge_write(abs_t, after_bytes, limit, vfiles, desc)
-                    if msg:
-                        return msg
-                stdout_data = stdin_data
-            elif prog_ok and prog == "sed":
-                in_place, sandbox_args, files = _parse_sed_inplace(args)
-                if in_place:
-                    for fval, fok in files:
-                        if not fok:
-                            continue
-                        abs_f = _resolve_abs(fval, state.cwd)
-                        if not _is_role_candidate(abs_f, role_dirs):
-                            continue
-                        before_b, rok = _read_virtual(abs_f, vfiles)
-                        if not rok or before_b is None:
-                            msg = _judge_write(abs_f, None, limit, vfiles, "sed -i")
-                            if msg:
-                                return msg
-                            continue
-                        after_b = _run_sed_sandbox(sandbox_args, before_b)
-                        msg = _judge_write(abs_f, after_b, limit, vfiles, "sed -i")
-                        if msg:
-                            return msg
-            elif prog_ok and prog in ("cp", "mv", "install"):
-                pairs = _parse_copy_cmd(prog, args)
-                for (sval, sok), (dval, dok), is_dir_hint in pairs:
-                    if not dok:
-                        continue
-                    abs_d = _resolve_abs(dval, state.cwd)
-                    if is_dir_hint or os.path.isdir(abs_d):
-                        if not sok:
-                            continue
-                        abs_d = os.path.normpath(os.path.join(abs_d, os.path.basename(sval)))
-                    if _is_role_candidate(abs_d, role_dirs):
-                        if not sok:
-                            msg = _judge_write(abs_d, None, limit, vfiles, prog)
-                            if msg:
-                                return msg
-                            continue
-                        abs_s = _resolve_abs(sval, state.cwd)
-                        src_b, rok = _read_virtual(abs_s, vfiles)
-                        after_b = src_b if (rok and src_b is not None) else None
-                        msg = _judge_write(abs_d, after_b, limit, vfiles, prog)
-                        if msg:
-                            return msg
-                    if prog == "mv" and sok:
-                        abs_s = _resolve_abs(sval, state.cwd)
-                        vfiles[_canon_key(abs_s)] = None
 
-            # Judge output redirections on this stage
-            for fd, op, tgt_parts in redirs:
-                if op not in (">", ">>", "&>", "&>>"):
-                    continue
-                tval, tok = _resolve_word(tgt_parts, state)
-                if not tok:
-                    continue
-                abs_t = _resolve_abs(tval, state.cwd)
-                if not _is_role_candidate(abs_t, role_dirs):
-                    continue
-                if fd == "2":
-                    data = stderr_data
-                elif fd == "&" or op in ("&>", "&>>"):
-                    data = stdout_data if (stdout_data is not None and stderr_data == b"") else None
-                else:
-                    data = stdout_data
-                if op in (">>", "&>>") and data is not None:
-                    before_b, rok = _read_virtual(abs_t, vfiles)
-                    after_bytes = (before_b or b"") + data if rok else None
-                else:
-                    after_bytes = data
-                msg = _judge_write(abs_t, after_bytes, limit, vfiles, f"redirect {op}")
-                if msg:
-                    return msg
-
-            piped_data = stdout_data
+def _check_find_exec(args_words, state, ctx, loop_vars):
+    search_paths, i = [], 0
+    while i < len(args_words) and str(args_words[i]) not in ("!", "(", ")") and not str(args_words[i]).startswith("-"):
+        search_paths.append(args_words[i])
+        i += 1
+    covers = False
+    for sp in (search_paths or [_plain_word(".")]):
+        sv, sok = _resolve_word(sp, state)
+        if sok:
+            norm = os.path.abspath(os.path.normpath(_resolve_abs(sv, state.cwd)))
+            real = os.path.realpath(norm)
+            covers = covers or any(c == d or d.startswith(c.rstrip("/") + "/") or c.startswith(d + "/") for d in ctx.role_dirs for c in (norm, real))
+        elif ctx.has_roles and _could_target_role(sp, state, ctx.role_dirs, loop_vars):
+            covers = True
+    while i < len(args_words):
+        raw = str(args_words[i])
+        i += 1
+        if raw not in ("-exec", "-execdir", "-ok", "-okdir"):
+            continue
+        sub = []
+        while i < len(args_words):
+            tok = str(args_words[i])
+            i += 1
+            if tok in (";", "+"):
+                break
+            sub.append(args_words[i - 1])
+        unsub, _ = unwrap_runners(sub)
+        if not unsub:
+            continue
+        pval, pok = _resolve_word(unsub[0], state)
+        prog = os.path.basename(pval) if pok else ""
+        if pok and prog in _READONLY_PROGS:
+            continue
+        if pok and prog == "sed" and not _parse_sed_inplace([_resolve_word(w, state) for w in unsub[1:]])[0]:
+            continue
+        if covers or any(_word_hits_role(w, state, ctx, loop_vars) for w in unsub[1:]):
+            return _banner_unverifiable(f"find {raw} {prog or str(unsub[0])}", ctx.limit, f"find {raw}")
     return None
 
 
-def _check_bash(tin, cwd, role_dirs, limit):
+def _check_xargs(prog, prog_ok, unwrapped, raw_cmd, stdin_data, info, state, ctx, loop_vars, prev_role):
+    if prog_ok and prog in _READONLY_PROGS:
+        return None
+    if prog_ok and prog == "sed" and not _parse_sed_inplace([_resolve_word(w, state) for w in unwrapped[1:]])[0]:
+        return None
+    src = f"xargs {prog or 'cmd'}"
+    if stdin_data is not None and not info.get("arg_file"):
+        use_nul = any(str(w) in ("-0", "--null") or (str(w).startswith("-") and not str(w).startswith("--") and "0" in str(w)[1:]) for w in raw_cmd)
+        text = stdin_data.decode("utf-8", "replace")
+        for item in (text.split("\0") if use_nul else text.split()):
+            abs_p = _resolve_abs(item, state.cwd) if item else ""
+            if _is_role_candidate(abs_p, ctx.role_dirs):
+                msg = _judge_write(abs_p, None, ctx, src)
+                if msg:
+                    return msg
+    for w in unwrapped[1:]:
+        wv, wok = _resolve_word(w, state)
+        if wok and _is_role_candidate(_resolve_abs(wv, state.cwd), ctx.role_dirs):
+            msg = _judge_write(_resolve_abs(wv, state.cwd), None, ctx, src)
+            if msg:
+                return msg
+        elif (not wok) and (stdin_data is None or info.get("arg_file")) and ctx.has_roles and _could_target_role(w, state, ctx.role_dirs, loop_vars):
+            return _banner_unverifiable(str(w), ctx.limit, src)
+    if stdin_data is None or info.get("arg_file"):
+        cwd_abs = os.path.abspath(os.path.normpath(state.cwd or ""))
+        if prev_role or (ctx.has_roles and (cwd_abs in ctx.role_dirs or os.path.realpath(cwd_abs) in ctx.role_dirs)):
+            return _banner_unverifiable(f"xargs {prog or str(unwrapped[0])}", ctx.limit, src)
+    return None
+
+
+def _judge_output_redir(fd, op, tgt, stdout_data, stderr_data, state, ctx, loop_vars):
+    if op not in (">", ">>", "&>", "&>>") or tgt is None:
+        return None
+    tval, tok = _resolve_word(tgt, state)
+    if not tok:
+        return _banner_unverifiable(str(tgt), ctx.limit, f"redirect {op}") if (ctx.has_roles and _could_target_role(tgt, state, ctx.role_dirs, loop_vars)) else None
+    abs_t = _resolve_abs(tval, state.cwd)
+    if not _is_role_candidate(abs_t, ctx.role_dirs):
+        return None
+    data = stderr_data if fd == "2" else (stdout_data if (fd != "&" and op not in ("&>", "&>>")) else (stdout_data if (stdout_data is not None and stderr_data == b"") else None))
+    if op in (">>", "&>>") and data is not None:
+        before_b, rok = _read_virtual(abs_t, ctx.vfiles)
+        if rok and before_b is not None:
+            br = _role_from_bytes(before_b)
+            if br:
+                ctx.known_roles[_canon_key(abs_t)] = br
+        after_bytes = (before_b or b"") + data if rok else None
+    else:
+        after_bytes = data
+    return _judge_write(abs_t, after_bytes, ctx, f"redirect {op}")
+
+
+def _eval_writer(prog, args_words, resolved_pairs, stdin_data, state, ctx, loop_vars):
+    """Handle `tee`, `sed -i`, `cp`, `mv`, `install`. Return `(handled, stdout_data, block_msg)`."""
+    if prog == "tee":
+        append_mode, targets, opts_done = False, [], False
+        for idx_a, (v, ok) in enumerate(resolved_pairs):
+            if not opts_done and ok and v == "--":
+                opts_done = True
+            elif not opts_done and ok and v.startswith("-") and v != "-":
+                append_mode = append_mode or ("a" in v[1:])
+            else:
+                targets.append((v, ok, args_words[idx_a]))
+        for tval, tok, raw_t in targets:
+            if not tok:
+                if ctx.has_roles and _could_target_role(raw_t, state, ctx.role_dirs, loop_vars):
+                    return True, stdin_data, _banner_unverifiable(str(raw_t), ctx.limit, "tee")
+                continue
+            abs_t = _resolve_abs(tval, state.cwd)
+            if not _is_role_candidate(abs_t, ctx.role_dirs):
+                continue
+            if stdin_data is None:
+                after = None
+            elif append_mode:
+                before_b, rok = _read_virtual(abs_t, ctx.vfiles)
+                after = (before_b or b"") + stdin_data if rok else None
+            else:
+                after = stdin_data
+            msg = _judge_write(abs_t, after, ctx, "tee -a" if append_mode else "tee")
+            if msg:
+                return True, stdin_data, msg
+        return True, stdin_data, None
+
+    if prog == "sed":
+        in_place, sandbox_args, files = _parse_sed_inplace(resolved_pairs)
+        if not in_place:
+            return False, None, None
+        for fval, fok in files:
+            if not fok:
+                if ctx.has_roles:
+                    for raw_w in args_words:
+                        if _could_target_role(raw_w, state, ctx.role_dirs, loop_vars):
+                            return True, None, _banner_unverifiable(str(raw_w), ctx.limit, "sed -i")
+                continue
+            abs_f = _resolve_abs(fval, state.cwd)
+            if not _is_role_candidate(abs_f, ctx.role_dirs):
+                continue
+            before_b, rok = _read_virtual(abs_f, ctx.vfiles)
+            after_b = _run_sed_sandbox(sandbox_args, before_b, cwd=state.cwd) if (rok and before_b is not None) else None
+            msg = _judge_write(abs_f, after_b, ctx, "sed -i")
+            if msg:
+                return True, None, msg
+        return True, None, None
+
+    if prog in ("cp", "mv", "install"):
+        for (sval, sok), (dval, dok), is_dir_hint in _parse_copy_cmd(prog, resolved_pairs):
+            if not dok:
+                continue
+            abs_d = _resolve_abs(dval, state.cwd)
+            if is_dir_hint or os.path.isdir(abs_d):
+                if not sok:
+                    if ctx.has_roles and abs_d in ctx.role_dirs:
+                        return True, None, _banner_unverifiable(abs_d, ctx.limit, prog)
+                    continue
+                abs_d = os.path.normpath(os.path.join(abs_d, os.path.basename(sval)))
+            if _is_role_candidate(abs_d, ctx.role_dirs):
+                after_b = _read_source(_resolve_abs(sval, state.cwd), ctx) if sok else None
+                msg = _judge_write(abs_d, after_b, ctx, prog)
+                if msg:
+                    return True, None, msg
+            if prog == "mv" and sok:
+                ctx.vfiles[_canon_key(_resolve_abs(sval, state.cwd))] = None
+        return True, None, None
+
+    return False, None, None
+
+
+def _read_cat(resolved_pairs, stdin_data, state, ctx):
+    file_args, skip_opts = [], False
+    for v, ok in resolved_pairs:
+        if not skip_opts and ok and v == "--":
+            skip_opts = True
+        elif not skip_opts and ok and v.startswith("-") and v != "-":
+            continue
+        else:
+            file_args.append((v, ok))
+    if not file_args:
+        return stdin_data
+    buf = bytearray()
+    for v, ok in file_args:
+        if not ok:
+            return None
+        b = stdin_data if v == "-" else _read_source(_resolve_abs(v, state.cwd), ctx)
+        if b is None:
+            return None
+        buf.extend(b)
+        if len(buf) >= ctx.src_cap:
+            break
+    return bytes(buf)
+
+
+def _quote_for_wrap(word):
+    s = str(word)
+    if not s:
+        return "''"
+    return s if all(c.isalnum() or c in "-_./:=@" for c in s) else "'" + s.replace("'", "'\\''") + "'"
+
+
+def _judge_bash_text(cmd, state, ctx, depth, loop_vars=None):
+    if depth > _MAX_WRAPPER_DEPTH:
+        return None
+    loop_vars = set() if loop_vars is None else loop_vars
+    pieces, cur = [], []
+    for tok in _rich_tokens(cmd):
+        if isinstance(tok, _Op) and tok not in _PIPE_OPS:
+            pieces.append(cur)
+            cur = []
+        else:
+            cur.append(tok)
+    if cur:
+        pieces.append(cur)
+
+    exec_stdout = exec_stderr = None
+    group_stack = []
+    for piece in pieces:
+        if not piece:
+            continue
+        if _is_unq(piece[0], "}") and group_stack:
+            grp_out, grp_err, grp_ok = group_stack.pop()
+            for fd, op, tgt in (_extract_redirs(piece[1:])[0] if len(piece) > 1 else ()):
+                msg = _judge_output_redir(fd, op, tgt, bytes(grp_out) if grp_ok else None, bytes(grp_err) if grp_ok else None, state, ctx, loop_vars)
+                if msg:
+                    return msg
+            continue
+
+        idx = 0
+        while idx < len(piece) and not isinstance(piece[idx], _Op):
+            w = piece[idx]
+            if _is_unq(w, "{"):
+                group_stack.append([bytearray(), bytearray(), True])
+            elif _is_unq(w, "for") or _is_unq(w, "select"):
+                if idx + 1 < len(piece) and not isinstance(piece[idx + 1], _Op):
+                    vname = str(piece[idx + 1])
+                    state.vars[vname] = None
+                    in_pos = next((j for j in range(idx + 2, len(piece)) if _is_unq(piece[j], "in")), None)
+                    if in_pos is not None:
+                        if any(_word_hits_role(it, state, ctx, loop_vars) for it in piece[in_pos + 1:] if not isinstance(it, _Op)):
+                            loop_vars.add(vname)
+                    else:
+                        cwd_abs = os.path.abspath(os.path.normpath(state.cwd or ""))
+                        if cwd_abs in ctx.role_dirs or os.path.realpath(cwd_abs) in ctx.role_dirs:
+                            loop_vars.add(vname)
+                break
+            elif not any(_is_unq(w, kw) for kw in _SKIP_KEYWORDS):
+                break
+            idx += 1
+        if _is_unq(piece[0], "for") or _is_unq(piece[0], "select"):
+            continue
+
+        for pipe in _pipelines(piece):
+            piped_data, pipe_role = None, False
+            for si, stage in enumerate(pipe):
+                redirs, cmd_words = _extract_redirs(stage)
+                assigns, rest = _split_assignments(cmd_words, state)
+                if not rest and not redirs:
+                    for k, v in assigns:
+                        state.vars[k] = v
+                    continue
+                needs_stdout = bool(exec_stdout or group_stack) or any(_stage_writes_to_role(later, state, ctx, loop_vars) for later in pipe[si:])
+                pipe_role = pipe_role or any(_word_hits_role(w, state, ctx, loop_vars) for w in rest)
+                unwrapped, info = unwrap_runners(rest)
+                st = effective_state(state, info)
+                if assigns and unwrapped:
+                    st = st.copy()
+                    for k, v in assigns:
+                        st.vars[k] = v
+
+                # Persistent `exec > role.md` redirects.
+                if not unwrapped and "exec" in info["runners"] and redirs:
+                    for fd, op, tgt in redirs:
+                        if op not in (">", ">>", "&>", "&>>") or tgt is None:
+                            continue
+                        tval, tok = _resolve_word(tgt, st)
+                        if not tok:
+                            if ctx.has_roles and _could_target_role(tgt, st, ctx.role_dirs, loop_vars):
+                                return _banner_unverifiable(str(tgt), ctx.limit, f"exec {op}")
+                            continue
+                        abs_t = _resolve_abs(tval, st.cwd)
+                        if not _is_role_candidate(abs_t, ctx.role_dirs):
+                            continue
+                        if fd not in ("", "1", "2", "&"):
+                            return _banner_unverifiable(abs_t, ctx.limit, f"exec {fd}{op}")
+                        key = _canon_key(abs_t)
+                        if key not in ctx.known_roles:
+                            b, ok = _read_virtual(abs_t, ctx.vfiles)
+                            br = _role_from_bytes(b) if (ok and b is not None) else ""
+                            if br:
+                                ctx.known_roles[key] = br
+                        if op in (">", "&>"):
+                            msg = _judge_write(abs_t, b"", ctx, f"exec {op}")
+                            if msg:
+                                return msg
+                        if fd in ("", "1", "&") or op in ("&>", "&>>"):
+                            exec_stdout = abs_t
+                        if fd in ("2", "&") or op in ("&>", "&>>"):
+                            exec_stderr = abs_t
+                    continue
+
+                stdin_data = piped_data
+                for _fd, op, tgt in redirs:
+                    if op in ("<<", "<<-"):
+                        m = _HEREDOC_WORD_RE.match(str(tgt)) if tgt is not None else None
+                        lit, bstr = ctx.bodies.get(m.group(1), (False, "")) if m else (False, "")
+                        stdin_data = bstr.encode("utf-8", "surrogateescape") if (m and lit) else None
+                    elif op == "<<<":
+                        wval, wok = _resolve_word(tgt, st) if tgt is not None else ("", False)
+                        stdin_data = (wval + "\n").encode("utf-8", "surrogateescape") if wok else None
+                    elif op == "<":
+                        wval, wok = _resolve_word(tgt, st) if (needs_stdout and tgt is not None) else ("", False)
+                        stdin_data = _read_source(_resolve_abs(wval, st.cwd), ctx) if wok else None
+
+                prog_val, prog_ok = _resolve_word(unwrapped[0], st) if unwrapped else ("", True)
+                prog = os.path.basename(prog_val) if (unwrapped and prog_ok) else ""
+                args_words = unwrapped[1:] if unwrapped else []
+
+                # Unknown wrapped command naming a role file -> unverifiable.
+                if info["runners"] and unwrapped and not prog_ok:
+                    for w in args_words:
+                        if _word_hits_role(w, st, ctx, loop_vars):
+                            wv, wok = _resolve_word(w, st)
+                            msg = _judge_write(_resolve_abs(wv, st.cwd), None, ctx, "wrapped cmd") if wok else _banner_unverifiable(str(w), ctx.limit, "wrapped cmd")
+                            if msg:
+                                return msg
+
+                if info["fanout"] and unwrapped:
+                    msg = _check_xargs(prog, prog_ok, unwrapped, rest, stdin_data, info, st, ctx, loop_vars, pipe_role)
+                    if msg:
+                        return msg
+                    piped_data = None
+                    continue
+
+                if prog_ok and prog in ("cd", "pushd", "popd"):
+                    res_a = [_resolve_word(w, st) for w in args_words]
+                    if all(ok for _, ok in res_a):
+                        apply_dir_builtin([prog] + [v for v, _ in res_a], state)
+                    elif prog == "cd" and args_words:
+                        state.cwd, state.unknown = state.payload_cwd, True
+                    piped_data = b""
+                    continue
+                if prog_ok and prog in ("export", "declare", "typeset", "local"):
+                    for w in args_words:
+                        v, ok = _resolve_word(w, st)
+                        m = _ASSIGN_RE.match(v) if (ok and not v.startswith("-")) else None
+                        if m:
+                            state.vars[m.group(1)] = m.group(2)
+                    piped_data = b""
+                    continue
+                if prog_ok and prog == "unset":
+                    for w in args_words:
+                        v, ok = _resolve_word(w, st)
+                        if ok and not v.startswith("-"):
+                            state.vars.pop(v, None)
+                    piped_data = b""
+                    continue
+
+                if prog_ok and (prog in _SHELL_RUNNERS or prog in ("eval", "flock")):
+                    for inner in wrapped_command_strings(" ".join(_quote_for_wrap(w) for w in unwrapped)):
+                        inner_rw, inner_bodies = rename_heredocs(inner)
+                        ctx.bodies.update(inner_bodies)
+                        msg = _judge_bash_text(inner_rw, state if prog == "eval" else st.copy(), ctx, depth + 1, set(loop_vars))
+                        if msg:
+                            return msg
+                    piped_data = None
+                    continue
+
+                if prog_ok and prog == "find":
+                    msg = _check_find_exec(args_words, st, ctx, loop_vars)
+                    if msg:
+                        return msg
+
+                resolved_pairs = [_resolve_word(w, st) for w in args_words]
+                stdout_data, stderr_data, handled = None, None, False
+                if not unwrapped or (prog_ok and prog in (":", "true", "false")):
+                    stdout_data = stderr_data = b""
+                elif prog_ok and prog == "echo" and all(ok for _, ok in resolved_pairs):
+                    stdout_data, stderr_data = _eval_echo([v for v, _ in resolved_pairs]), b""
+                elif prog_ok and prog == "printf" and all(ok for _, ok in resolved_pairs):
+                    res = _eval_printf([v for v, _ in resolved_pairs], ctx.src_cap)
+                    if res is not None:
+                        stdout_data, stderr_data = res, b""
+                elif prog_ok and prog == "cat" and needs_stdout:
+                    stdout_data = _read_cat(resolved_pairs, stdin_data, st, ctx)
+                elif prog_ok:
+                    handled, stdout_data, msg = _eval_writer(prog, args_words, resolved_pairs, stdin_data, st, ctx, loop_vars)
+                    if msg:
+                        return msg
+
+                if not handled and prog not in ("echo", "printf", "cat", "find", ":", "true", "false"):
+                    for wt in command_write_targets(_mask_quoted_redirs(rest)):
+                        wval, wok = _resolve_word(_plain_word(wt), st)
+                        if wok and _is_role_candidate(_resolve_abs(wval, st.cwd), ctx.role_dirs):
+                            msg = _judge_write(_resolve_abs(wval, st.cwd), None, ctx, prog or "write")
+                            if msg:
+                                return msg
+
+                has_out = has_err = False
+                for fd, op, tgt in redirs:
+                    if op in (">", ">>", "&>", "&>>"):
+                        has_out = has_out or fd in ("", "1", "&") or op in ("&>", "&>>")
+                        has_err = has_err or fd in ("2", "&") or op in ("&>", "&>>")
+                        msg = _judge_output_redir(fd, op, tgt, stdout_data, stderr_data, st, ctx, loop_vars)
+                        if msg:
+                            return msg
+
+                if si == len(pipe) - 1:
+                    if exec_stdout and not has_out:
+                        before_b, rok = _read_virtual(exec_stdout, ctx.vfiles)
+                        after_b = (before_b or b"") + stdout_data if (rok and stdout_data is not None) else None
+                        msg = _judge_write(exec_stdout, after_b, ctx, "exec >")
+                        if msg:
+                            return msg
+                    if exec_stderr and not has_err and exec_stderr != exec_stdout:
+                        before_b, rok = _read_virtual(exec_stderr, ctx.vfiles)
+                        after_b = (before_b or b"") + stderr_data if (rok and stderr_data is not None) else None
+                        msg = _judge_write(exec_stderr, after_b, ctx, "exec 2>")
+                        if msg:
+                            return msg
+                    if group_stack and not has_out:
+                        grp = group_stack[-1]
+                        if stdout_data is None:
+                            grp[2] = False
+                        elif grp[2]:
+                            grp[0].extend(stdout_data)
+                            if len(grp[0]) > ctx.src_cap:
+                                grp[2] = False
+                piped_data = stdout_data
+    return None
+
+
+def _check_bash(tin, cwd, ctx):
     cmd = json_fields.s(tin.get("command"))
     if not cmd or not _BASH_PREFILTER_RE.search(cmd):
         return allow
-    start_cwd = cwd if cwd else os.getcwd()
+    start_cwd = cwd or os.getcwd()
     state = State(start_cwd, {}, start_cwd)
-    rewritten, bodies = _prepare_heredocs(cmd)
-    vfiles = {}
-    msg = _judge_bash_text(rewritten, state, bodies, role_dirs, limit, vfiles, 0)
-    return (2, "", msg) if msg else allow
+    rewritten, bodies = rename_heredocs(cmd)
+    ctx.bodies.update(bodies)
+    msg = _judge_bash_text(rewritten, state, ctx, 0)
+    if msg:
+        return (2, "", msg)
+    body_free = strip_heredoc_bodies(rewritten)
+    for start, end, in_single in substitution_span_offsets(body_free):
+        if in_single or end is None:
+            continue
+        inner = body_free[start:end]
+        if _BASH_PREFILTER_RE.search(inner):
+            msg = _judge_bash_text(inner, state.copy(), ctx, 1)
+            if msg:
+                return (2, "", msg)
+    return allow
 
 
 def check(payload_text):
@@ -1407,17 +1248,18 @@ def check(payload_text):
         limit = _size_limit()
         if limit is None:
             return allow
-        role_dirs = _role_dirs()
+        configured_dir, role_dirs = _role_dir_info()
         if not role_dirs:
             return allow
         fields = _fields(payload_text)
         if fields is None:
             return allow
         tool_name, tin, cwd = fields
+        ctx = _Ctx(configured_dir, role_dirs, limit)
         if tool_name == "Bash":
-            return _check_bash(tin, cwd, role_dirs, limit)
+            return _check_bash(tin, cwd, ctx)
         if tool_name in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
-            return _check_edit_tool(tool_name, tin, cwd, role_dirs, limit)
+            return _check_edit_tool(tool_name, tin, cwd, ctx)
         return allow
     except Exception:
         return allow
