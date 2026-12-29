@@ -8,9 +8,9 @@ nightly quiet window `SYG_ASK_QUIET_WINDOW` (parse/membership in the sibling
 Verdict: when the window is unset/empty the feature is off — (0, "", ""). A
 malformed (or zero-length) window stays off but notices ONCE per session, as
 PreToolUse additionalContext with a marker under
-`${XDG_STATE_HOME:-$HOME/.local/state}/seyag/ask-quiet-hours/` (the
-command-rules-guard once-per-session pattern: sid[.agent_id].<sha256[:16]> of
-the notice text, O_CREAT|O_EXCL; an unusable id or folder notices every time).
+`${XDG_STATE_HOME:-$HOME/.local/state}/seyag/ask-quiet-hours/` via
+`lib/once_marker.py` (`sid[.agent_id].<sha256[:16]>` of the notice text,
+`O_CREAT|O_EXCL`; an unusable id or folder notices every time).
 Outside the window: silent allow. Inside it the ask is DENIED (2, "", text on
 stderr — the fork caller blocks on rc 2 and event mode turns that stderr into
 the block text) unless an escape applies:
@@ -47,12 +47,12 @@ agy step records (any record with a `step_index` key) does the same while the
 recency bypass is on (minutes above 0). Pinned by ask-quiet-hours.probe.sh.
 """
 
-import hashlib
 import json
 import os
 import re
 from datetime import datetime, timedelta, timezone
 
+import once_marker
 import quiet_window
 from turn_scan import load_records
 
@@ -67,7 +67,6 @@ _SKIP_PREFIXES = (
     "<cross-session-message",
     "Stop hook feedback:",
 )
-_ID = r"[A-Za-z0-9._-]+"
 _MARKER_DAYS = 30
 
 
@@ -226,23 +225,6 @@ def _owner_active(transcript_path):
     return False
 
 
-def _prune(folder):
-    """Unlink the regular files in folder older than _MARKER_DAYS; errors ignored."""
-    cutoff = datetime.now() - timedelta(days=_MARKER_DAYS)
-    try:
-        with os.scandir(folder) as entries:
-            for entry in entries:
-                try:
-                    if entry.is_file(follow_symlinks=False) and (
-                        datetime.fromtimestamp(entry.stat(follow_symlinks=False).st_mtime) < cutoff
-                    ):
-                        os.unlink(entry.path)
-                except OSError:
-                    pass
-    except OSError:
-        pass
-
-
 def _malformed_notice(payload):
     """Once per session: PreToolUse additionalContext naming the malformed knob."""
     sid = payload.get("session_id") if isinstance(payload, dict) else ""
@@ -255,29 +237,14 @@ def _malformed_notice(payload):
         "(want \"HH:MM-HH:MM\", start may be after end to cross midnight; equal "
         "times are a zero-length window); quiet hours stay off."
     )
-    if sid not in (".", "..") and re.fullmatch(_ID, sid) is not None and (
-        not aid or (aid not in (".", "..") and re.fullmatch(_ID, aid) is not None)
-    ):
-        base = os.environ.get("XDG_STATE_HOME") or os.path.join(
-            os.path.expanduser("~"), ".local", "state"
+    if (
+        once_marker.claim_file(
+            "ask-quiet-hours", sid, aid, notice, max_age_secs=_MARKER_DAYS * 86400
         )
-        if os.path.isabs(base):
-            folder = os.path.join(base, "seyag", "ask-quiet-hours")
-            digest = hashlib.sha256(notice.encode("utf-8", "surrogatepass")).hexdigest()[:16]
-            name = sid + ("." + aid if aid else "") + "." + digest
-            try:
-                os.makedirs(folder, exist_ok=True)
-                fd = os.open(
-                    os.path.join(folder, name), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600
-                )
-            except FileExistsError:
-                # This session already saw this exact notice.
-                return (0, "", "")
-            except OSError:
-                fd = None
-            if fd is not None:
-                os.close(fd)
-                _prune(folder)
+        is False
+    ):
+        # This session already saw this exact notice.
+        return (0, "", "")
     context = {"hookEventName": "PreToolUse", "additionalContext": notice}
     return (0, json.dumps({"hookSpecificOutput": context}) + "\n", "")
 

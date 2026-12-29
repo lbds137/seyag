@@ -32,20 +32,18 @@ including a tool other than Bash or bad JSON, is a silent allow.
 """
 
 import fnmatch
-import hashlib
 import json
 import os
 import re
-import time
 
 import commit_diff
 import json_fields
+import once_marker
 import quiet_window
 import shell_quotes
 
 allow = (0, "", "")
 _VERBS = ("ask", "deny")
-_ID = r"[A-Za-z0-9._-]+"
 _MARKER_DAYS = 30
 
 
@@ -141,51 +139,6 @@ def _judge(command, rules):
     return hits[0] if hits else None
 
 
-def _valid_id(value):
-    return value not in (".", "..") and re.fullmatch(_ID, value) is not None
-
-
-def _prune(folder):
-    """Unlink the regular files in folder older than _MARKER_DAYS; errors ignored."""
-    cutoff = time.time() - _MARKER_DAYS * 86400
-    try:
-        with os.scandir(folder) as entries:
-            for entry in entries:
-                try:
-                    if entry.is_file(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_mtime < cutoff:
-                        os.unlink(entry.path)
-                except OSError:
-                    pass
-    except OSError:
-        pass
-
-
-def _show_notice(sid, aid, notice):
-    """False only when this session (and agent) already saw this exact notice.
-    A missing or invalid id, or a state folder that cannot be used, shows it."""
-    if not _valid_id(sid) or (aid and not _valid_id(aid)):
-        return True
-    base = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
-    if not os.path.isabs(base):
-        return True
-    folder = os.path.join(base, "seyag", "command-rules-guard")
-    digest = hashlib.sha256(notice.encode("utf-8", "surrogatepass")).hexdigest()[:16]
-    name = sid + ("." + aid if aid else "") + "." + digest
-    try:
-        os.makedirs(folder, exist_ok=True)
-    except OSError:
-        return True
-    try:
-        fd = os.open(os.path.join(folder, name), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    except FileExistsError:
-        return False
-    except OSError:
-        return True
-    os.close(fd)
-    _prune(folder)
-    return True
-
-
 def _fields(payload_text):
     """(tool_name, command, session_id, agent_id), or None for bad JSON or a non-object payload."""
     try:
@@ -237,7 +190,9 @@ def check(payload_text):
             return allow
         hit = _judge(command, rules)
         if hit is None:
-            if notice is None or not _show_notice(sid, aid, notice):
+            if notice is None or once_marker.claim_file(
+                "command-rules-guard", sid, aid, notice, max_age_secs=_MARKER_DAYS * 86400
+            ) is False:
                 return allow
             context = {"hookEventName": "PreToolUse", "additionalContext": notice}
             return (0, json.dumps({"hookSpecificOutput": context}) + "\n", "")

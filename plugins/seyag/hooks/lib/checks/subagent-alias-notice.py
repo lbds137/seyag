@@ -15,10 +15,10 @@ No top-level side effects: importing this module runs nothing.
 import json
 import os
 import re
-import time
 
 import json_fields
 import model_id
+import once_marker
 
 ALIAS_VARS = {
     "opus": "ANTHROPIC_DEFAULT_OPUS_MODEL",
@@ -37,12 +37,6 @@ SILENT = (0, "", "")
 MAX_FILES = 500
 MAX_FRONTMATTER_BYTES = 65536
 PRUNE_AFTER_SECS = 14 * 86400
-
-
-def _valid_id(value):
-    """The state-key shape handback-live-task-gate.py validates (bare id
-    characters, and not one of the dot names)."""
-    return bool(re.fullmatch(r"[A-Za-z0-9._-]+", value)) and value not in (".", "..")
 
 
 _QUOTED_END_RE = re.compile(r"(?:[ \t]*|[ \t]+#.*)\Z")
@@ -218,67 +212,6 @@ def _emit(text):
     return (0, out + "\n", "")
 
 
-def _prune_callers(parent, keep):
-    """Remove the sibling caller folders under `parent` (not `keep`) whose
-    mtime is over PRUNE_AFTER_SECS old: their regular files, then the folder.
-    Links are never followed, and every error is ignored."""
-    cutoff = time.time() - PRUNE_AFTER_SECS
-    try:
-        with os.scandir(parent) as entries:
-            for entry in entries:
-                try:
-                    if entry.name == keep or not entry.is_dir(follow_symlinks=False):
-                        continue
-                    if entry.stat(follow_symlinks=False).st_mtime >= cutoff:
-                        continue
-                    with os.scandir(entry.path) as inner:
-                        for f in inner:
-                            try:
-                                if f.is_file(follow_symlinks=False):
-                                    os.unlink(f.path)
-                            except OSError:
-                                pass
-                    os.rmdir(entry.path)
-                except OSError:
-                    pass
-    except OSError:
-        pass
-
-
-def _claim(sid, aid, key):
-    """The once-per-caller marker. True when this call should warn, False when
-    an earlier call already warned for this caller and alias, None when no
-    marker can be kept (an id missing or invalid, or the state folder cannot
-    be written): warn without one. A new caller folder prunes the old ones."""
-    if not _valid_id(sid) or (aid and not _valid_id(aid)):
-        return None
-    caller = sid + ("." + aid if aid else "")
-    state_base = os.environ.get("XDG_STATE_HOME") or os.path.join(
-        os.environ.get("HOME", ""), ".local", "state")
-    parent = os.path.join(state_base, "seyag", "subagent-alias-notice")
-    state_dir = os.path.join(parent, caller)
-    try:
-        os.makedirs(parent, exist_ok=True)
-    except OSError:
-        return None
-    try:
-        os.makedirs(state_dir)
-    except FileExistsError:
-        pass
-    except OSError:
-        return None
-    else:
-        _prune_callers(parent, caller)
-    try:
-        fd = os.open(os.path.join(state_dir, key), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    except FileExistsError:
-        return False
-    except OSError:
-        return None
-    os.close(fd)
-    return True
-
-
 def _check(payload_text):
     env = os.environ
     names = list(ALIAS_VARS.values()) + [SUBAGENT_VAR]
@@ -357,7 +290,9 @@ def _check(payload_text):
 
     sid = json_fields.s(payload.get("session_id"))
     aid = json_fields.s(payload.get("agent_id"))
-    claimed = _claim(sid, aid, key)
+    claimed = once_marker.claim_in_caller_dir(
+        "subagent-alias-notice", sid, aid, key, max_age_secs=PRUNE_AFTER_SECS
+    )
     if claimed is False:
         return SILENT
     return _emit(text)
