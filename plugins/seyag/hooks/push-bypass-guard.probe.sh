@@ -524,6 +524,16 @@ PYEOF
 REAL_HOOK=$HOOK
 HOOK="$EXC/push-bypass-guard.sh"
 run 1 "an internal error exits 1 (fail-closed under the dispatcher)" "$PRIV" -- "$NV"
+
+SYN="$TMP/syn"; mkdir -p "$SYN/lib/checks"
+cp "$REAL_HOOK" "$SYN/" 2>/dev/null
+cp "$SCRIPT_DIR"/lib/*.py "$SYN/lib/"
+cp "$SCRIPT_DIR"/lib/checks/*.py "$SYN/lib/checks/"
+cat >"$SYN/lib/outbound.py" <<'PYEOF'
+def broken(:
+PYEOF
+HOOK="$SYN/push-bypass-guard.sh"
+run 0 "SyntaxError in lazily imported lib stays fail-open (exit 0)" "$PRIV" -- "$NV"
 HOOK=$REAL_HOOK
 
 # =============================================================================

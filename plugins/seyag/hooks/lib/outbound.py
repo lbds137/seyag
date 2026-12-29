@@ -527,24 +527,21 @@ def _gh_wrapper_argv(argv):
     after the wrapper tokens matches the colon form (`gh:<rest>`, split on the
     first `-`); `skipped` is True when intervening words sit between the
     wrapper-token prefix and the matched `gh` operation; else `(None, False)`."""
-    try:
-        wrappers = os.environ.get("SYG_GH_WRAPPERS", "").split()
-        n = len(wrappers)
-        if not wrappers or len(argv) <= n:
-            return None, False
-        if argv[0].rsplit("/", 1)[-1] != wrappers[0].rsplit("/", 1)[-1] or argv[1:n] != wrappers[1:]:
-            return None, False
-        plain = n + 1 if argv[n] == "gh" else n
-        if plain + 1 < len(argv) and argv[plain] in GH_WRAPPER_SUBCOMMANDS:
-            return ["gh"] + argv[plain:], False
-        for i in range(n, len(argv)):
-            w = argv[i]
-            if w.startswith("gh:"):
-                rest = w[3:]
-                if rest:
-                    return ["gh"] + rest.split("-", 1) + argv[i + 1:], i > n
-    except Exception:
+    wrappers = os.environ.get("SYG_GH_WRAPPERS", "").split()
+    n = len(wrappers)
+    if not wrappers or len(argv) <= n:
         return None, False
+    if argv[0].rsplit("/", 1)[-1] != wrappers[0].rsplit("/", 1)[-1] or argv[1:n] != wrappers[1:]:
+        return None, False
+    plain = n + 1 if argv[n] == "gh" else n
+    if plain + 1 < len(argv) and argv[plain] in GH_WRAPPER_SUBCOMMANDS:
+        return ["gh"] + argv[plain:], False
+    for i in range(n, len(argv)):
+        w = argv[i]
+        if w.startswith("gh:"):
+            rest = w[3:]
+            if rest:
+                return ["gh"] + rest.split("-", 1) + argv[i + 1:], i > n
     return None, False
 
 

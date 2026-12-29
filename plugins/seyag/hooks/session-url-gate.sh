@@ -133,10 +133,10 @@
 #
 # FAIL-OPEN / FAIL-CLOSED: no jq/python3 or unparsable JSON → exit 0. An
 # internal python error blocks: lib/checks/session-url-gate.py's check() maps
-# every import or judgment failure to rc 1 (never a raise, which the check
-# runners turn into an allow), and hooks.json "onFailure": "block" plus
-# run.sh's fail-closed merge block on it in both modes (fork and event
-# bundle). Prefilter, in bash, before python spawns: a `gh`
+# every import or judgment failure (other than SyntaxError, which stays
+# fail-open per lib/fail_closed.py) to rc 1, and hooks.json "onFailure": "block"
+# plus run.sh's fail-closed merge block on it in both modes (and direct wrapper
+# calls exit 1). Prefilter, in bash, before python spawns: a `gh`
 # word always goes through; a `git` word goes through only with a word-bounded `commit`,
 # `tag`, `notes`, `push` or `config`, or `hookspath`, `include`, `alias`,
 # `update-ref` or `send-pack` in any case, in the text, so `git status` and

@@ -12,7 +12,7 @@ and `git_remotes_targets` (the directory's GitHub candidates with
 `remote.<name>.gh-resolved` priority, memoized per process — a fresh Python
 process per invocation, so the memo never outlives a run). `git_run` keeps
 its load-bearing failure posture: a 5 s timeout, errors="replace" decoding
-and exception -> None, so a non-UTF-8 byte in a remote URL or a wedged git
+and (OSError, SubprocessError) -> None, so a non-UTF-8 byte in a remote URL or a wedged git
 can never leak a traceback into a caller's output. Pinned end-to-end by
 hooks/upstream-submission-guard.probe.sh (hook cases) and its --check cases.
 """
@@ -47,30 +47,27 @@ def parse_github_remote_url(url):
     candidate (contains "github", case-insensitive, after stripping a
     leading www./ssh.), else None. Userinfo (a token) is discarded, never
     returned or logged."""
-    try:
-        if "://" in url:
-            m = re.match(r"^\w+://(?:[^@/]+@)?([^/:]+)(?::\d+)?/(.+)$", url)
-            if not m:
-                return None
-            host, path = m.group(1), m.group(2)
-        else:
-            m = re.match(r"^(?:[^@/]+@)?([^:/]+):(.+)$", url)
-            if not m:
-                return None
-            host, path = m.group(1), m.group(2)
-        host = host.lower()
-        host = re.sub(r"^(www\.|ssh\.)", "", host)
-        if "github" not in host:
+    if "://" in url:
+        m = re.match(r"^\w+://(?:[^@/]+@)?([^/:]+)(?::\d+)?/(.+)$", url)
+        if not m:
             return None
-        path = path.rstrip("/")
-        if path.endswith(".git"):
-            path = path[: -len(".git")]
-        parts = path.split("/")
-        if len(parts) != 2 or not parts[0] or not parts[1]:
+        host, path = m.group(1), m.group(2)
+    else:
+        m = re.match(r"^(?:[^@/]+@)?([^:/]+):(.+)$", url)
+        if not m:
             return None
-        return (parts[0], parts[1])
-    except Exception:
+        host, path = m.group(1), m.group(2)
+    host = host.lower()
+    host = re.sub(r"^(www\.|ssh\.)", "", host)
+    if "github" not in host:
         return None
+    path = path.rstrip("/")
+    if path.endswith(".git"):
+        path = path[: -len(".git")]
+    parts = path.split("/")
+    if len(parts) != 2 or not parts[0] or not parts[1]:
+        return None
+    return (parts[0], parts[1])
 
 
 def git_argv(dir_, git_dir, work_tree):
@@ -92,7 +89,7 @@ def git_run(base, *args):
             base + list(args),
             capture_output=True, text=True, errors="replace", timeout=5,
         )
-    except Exception:
+    except (OSError, subprocess.SubprocessError):
         return None
     return r.stdout if r.returncode == 0 else None
 

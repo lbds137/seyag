@@ -851,14 +851,19 @@ else
   fi
 
   # TASK-438 module relay: the module's verdict (0 allow, 2 block) is final;
-  # anything else — no python3 on PATH, a broken interpreter — falls through
-  # to the retained bash judgment body below.
+  # when run.sh marks this hook fail-closed, a runner failure (rc 1) relays
+  # through too instead of falling back to the bash body. Anything else — no
+  # python3 on PATH, a broken interpreter outside fail-closed mode — falls
+  # through to the retained bash judgment body below.
   HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   if command -v python3 >/dev/null 2>&1; then
     python3 -I "${SYG_PY_CACHE_ARG:--B}" "$HOOK_DIR/lib/cli_runner.py" checks/pr-body-ref-gate <<<"$INPUT"
     rc=$?
     case "$rc" in
       0 | 2) exit "$rc" ;;
+    esac
+    case " ${SYG_HOOK_FAIL_CLOSED:-} " in
+      *" pr-body-ref-gate "*) exit "$rc" ;;
     esac
   fi
 
