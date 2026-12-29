@@ -330,6 +330,21 @@ GIT_CONFIG_GLOBAL="$TMP/gdisp" XDG_DATA_HOME="$TMP/xdg" \
 GIT_CONFIG_GLOBAL="$TMP/gdisp" git -C "$DPUB" push -q origin main >"$TMP/out" 2>&1 \
   && [ -e "$DPUB/own-pre-push.ran" ] && ok "after relink: the clean public push goes, its own pre-push ran" \
   || bad "after relink: $(cat "$TMP/out")"
+# Missing prepush-direct.sh helper in plugin root: public push fails closed without command-not-found.
+mkdir -p "$TMP/nohelper-plugin/git-hooks" "$TMP/nohelper-plugin/hooks/lib"
+cp -p "$REPO/plugins/seyag/git-hooks/pre-push" "$TMP/nohelper-plugin/git-hooks/pre-push"
+printf '%s\n' "$TMP/nohelper-plugin" >"$DISP/plugin-root"
+git -C "$DPUB" commit -q --allow-empty -m nohelper
+GIT_CONFIG_GLOBAL="$TMP/gdisp" git -C "$DPUB" push -q origin main >"$TMP/out" 2>&1
+if [ $? -ne 0 ] \
+  && grep -qF "helper not found at $TMP/nohelper-plugin/hooks/lib/prepush-direct.sh" "$TMP/out" \
+  && ! grep -qF "command not found" "$TMP/out"; then
+  ok "prepush-direct.sh missing, public repo: pre-push fails closed without command-not-found"
+else
+  bad "prepush-direct.sh missing, public repo: $(cat "$TMP/out")"
+fi
+GIT_CONFIG_GLOBAL="$TMP/gdisp" XDG_DATA_HOME="$TMP/xdg" \
+  "$REPO/plugins/seyag/bin/seyag-git-hooks" relink >/dev/null 2>&1
 # Repo hooks through the dispatcher dir (the installed path), one by one.
 G=(env GIT_CONFIG_GLOBAL="$TMP/gdisp")
 fresh private; DR=$R

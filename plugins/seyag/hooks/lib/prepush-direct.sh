@@ -1,5 +1,5 @@
 #!/bin/bash
-# Shared verified-project-dir config loader and direct-push check runner.
+# Shell wrapper for sibling hooks/lib/prepush_direct.py (plus _syg_load_config).
 # Sourced by plugins/seyag/git-hooks/pre-push and plugins/seyag/bin/seyag-git-hooks
 # so both entry points enforce the exact same direct-push contract.
 
@@ -40,7 +40,7 @@ _syg_load_config() {
 }
 
 # Pure-bash fallback scanner when python3 is absent. Drains all of stdin
-# (never SIGPIPEs git) with zero forks or temp files. Returns 0 when any
+# (draining stdin avoids SIGPIPE in git) using shell builtins only. Returns 0 when any
 # pushed ref updates refs/heads/main or refs/heads/master with a non-zero sha.
 _syg_direct_push_scan_default() {
   local _l _ls _rr _rs _hit=1
@@ -70,7 +70,7 @@ _syg_run_direct_push() {
     return 0
   fi
   # Capture bypass from environment BEFORE any config load so a config file
-  # can never set SYG_ALLOW_DIRECT_PUSH.
+  # does not set SYG_ALLOW_DIRECT_PUSH.
   _syg_bypass=${SYG_ALLOW_DIRECT_PUSH:-}
   if command -v python3 >/dev/null 2>&1; then
     (
