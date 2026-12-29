@@ -154,8 +154,9 @@
 #   - Exception handling: allowance helpers (`is_file_target`,
 #     `stdout_sent_off_transcript`, `is_transcript_tee`, `_has_fd1_redirect`,
 #     `_has_eval_or_source`), `_SINGLE_STATEMENT`, `_TRUSTED_TARGET_VARS`, and
-#     `_ASSIGNED_VARS` fail closed on any exception while the guard core fails
-#     open.
+#     `_ASSIGNED_VARS` fail closed on any exception; unexpected errors out of
+#     the scanner core propagate through `cli_runner.py` and fail closed under
+#     `run.sh` (`events.json` `"onFailure": "block"`).
 #   - Accepted gaps: a trusted directory variable's value set outside the
 #     command and a symlinked absolute file target are trusted
 #     (`ln -s /dev/stderr /tmp/x; env > /tmp/x`),
@@ -177,7 +178,8 @@
 # words when a full environment or secret-file dump is explicitly intended.
 #
 # Deny channel: delivers via stderr + exit 2, same as the repo's other Bash guards.
-# Fail-open on missing jq/python3 or an unexpected core error (allowance helpers fail closed).
+# Fail-open on missing jq/python3. Unexpected core errors propagate through
+# cli_runner.py and block under run.sh (events.json "onFailure": "block").
 # Batch mode (SYG_EPG_BATCH=1): internal batch/verdict-record affordance for the probe and
 # tooling (production wiring never sets SYG_EPG_BATCH); reads NDJSON payloads on stdin and
 # emits one `<rc><TAB><base64(stderr-text)>` record line per input payload on stdout (exit 0;
@@ -429,19 +431,6 @@ if [ -z "$COMMAND" ]; then
   esac
   exit 0
 fi
-CWD=$(printf '%s' "$INPUT" | jq -r '.cwd // empty' 2>/dev/null) || CWD=""
-
 [[ "$COMMAND" =~ $_ADMIT_RE ]] || exit 0
 
-# The module run no-args is the old flat scanner: command on fd 3, the deny
-# reason on stdout (nothing on allow), always exit 0 — so the capture and
-# the `|| exit 0` below behave exactly as they did over the heredoc.
-REASON=$(SYG_EPG_CWD="$CWD" SYG_EPG_TRUSTED_VARS="$TRUSTED_VARS" \
-  python3 -I "${SYG_PY_CACHE_ARG:--B}" "$SCAN_SRC" 3<<<"$COMMAND" 2>/dev/null) || exit 0
-
-if [ -n "$REASON" ]; then
-  printf '%s\n' "$REASON" >&2
-  exit 2
-fi
-
-exit 0
+exec python3 -I "${SYG_PY_CACHE_ARG:--B}" "$LIB_DIR/cli_runner.py" checks/env-print-guard <<<"$INPUT"

@@ -1260,5 +1260,62 @@ SYG_EPG_TRUSTED_VARS='A-B OUT' queue_equiv "deny" "equiv: TRUSTED_VARS overlay d
 
 flush_equiv
 
+# --- Fail-closed on internal python error (TASK-626) ---
+EPG_DIR="${HOOK%/*}"
+EPGFC="$PROBE_TMP/epgfc"
+mkdir -p "$EPGFC/hooks/lib/checks" "$EPGFC/lib" "$EPGFC/proj"
+cp "$EPG_DIR/run.sh" "$EPG_DIR/events.json" "$EPG_DIR/env-print-guard.sh" "$EPGFC/hooks/"
+cp "$EPG_DIR/components.tsv" "$EPGFC/hooks/" 2>/dev/null || : >"$EPGFC/hooks/components.tsv"
+for f in "$EPG_DIR"/lib/*; do [ -f "$f" ] && cp "$f" "$EPGFC/hooks/lib/"; done
+for f in "$EPG_DIR"/lib/checks/*.py; do [ -f "$f" ] && cp "$f" "$EPGFC/hooks/lib/checks/"; done
+for f in "$EPG_DIR"/../lib/*.py; do [ -f "$f" ] && cp "$f" "$EPGFC/lib/"; done
+
+epg_fc_case() { # epg_fc_case <want-rc> <label> <bundle> <fc-env> <cmd> [needles...]
+  local want="$1" label="$2" bund="$3" fc_env="$4" cmd="$5" err rc s good=1
+  shift 5
+  local -a extra=(SYG_EVENT_BUNDLE="$bund" SYG_CONFIG=0 CLAUDE_PROJECT_DIR="$EPGFC/proj")
+  [ "$fc_env" != "UNSET" ] && extra+=(SYG_FAIL_CLOSED_HOOKS="$fc_env")
+  err=$(jq -nc --arg c "$cmd" '{tool_name:"Bash",cwd:"/tmp/proj",tool_input:{command:$c}}' \
+    | env -u SYG_FAIL_CLOSED_HOOKS -u SYG_HOOK_FAIL_CLOSED "${extra[@]}" \
+      bash "$EPGFC/hooks/run.sh" --event PreToolUse --only env-print-guard 2>&1 >/dev/null)
+  rc=$?
+  [ "$rc" -eq "$want" ] || good=0
+  for s in "$@"; do
+    [[ "$err" == *"$s"* ]] || good=0
+  done
+  if [ "$good" -eq 1 ]; then
+    pass=$((pass + 1))
+  else
+    echo "FAIL [$label]: expected rc=$want ($*), got rc=$rc stderr=$err" >&2
+    fail=$((fail + 1))
+  fi
+}
+
+# Case A: command_pipelines raises on `env`.
+cp "$EPG_DIR/lib/shell_quotes.py" "$EPGFC/hooks/lib/shell_quotes.py"
+cat >>"$EPGFC/hooks/lib/shell_quotes.py" <<'PYEOF'
+
+def command_pipelines(*_a, **_kw):
+    raise RuntimeError("injected")
+PYEOF
+EPG_HDR="run.sh: fail-closed hook 'env-print-guard' failed (exit 1); blocked"
+epg_fc_case 2 "fail-closed: command_pipelines error blocks (bundle)" 1 UNSET "env" "$EPG_HDR" "RuntimeError: injected"
+epg_fc_case 2 "fail-closed: command_pipelines error blocks (fork)" 0 UNSET "env" "$EPG_HDR" "RuntimeError: injected"
+epg_fc_case 0 "fail-closed: SYG_FAIL_CLOSED_HOOKS=none allows command_pipelines error" 1 none "env"
+
+# Case B: unwrap_runners raises inside detect_secret_file_print on `cat .env`.
+cp "$EPG_DIR/lib/shell_quotes.py" "$EPGFC/hooks/lib/shell_quotes.py"
+cat >>"$EPGFC/hooks/lib/shell_quotes.py" <<'PYEOF'
+
+_orig_unwrap_runners = unwrap_runners
+def unwrap_runners(*args, **kwargs):
+    import sys as _sys
+    if _sys._getframe(1).f_code.co_name == "detect_secret_file_print":
+        raise RuntimeError("injected")
+    return _orig_unwrap_runners(*args, **kwargs)
+PYEOF
+epg_fc_case 2 "fail-closed: detect_secret_file_print error blocks (bundle)" 1 UNSET "cat .env" "$EPG_HDR" "RuntimeError: injected"
+epg_fc_case 2 "fail-closed: detect_secret_file_print error blocks (fork)" 0 UNSET "cat .env" "$EPG_HDR" "RuntimeError: injected"
+
 [ "$fail" -eq 0 ] || exit 1
 echo "PASS: env-print-guard ($pass cases)"

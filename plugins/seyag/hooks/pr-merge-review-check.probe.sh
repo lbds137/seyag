@@ -2349,6 +2349,45 @@ else
   bad "the live ack state gained a fixture line — the HOME redirect did not hold"
 fi
 
+# --- Fail-closed on internal python error (TASK-626) ---
+PM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PMFC="$WORK/pmfc"
+mkdir -p "$PMFC/hooks/lib/checks" "$PMFC/lib" "$PMFC/proj"
+cp "$PM_DIR/run.sh" "$PM_DIR/events.json" "$PM_DIR/pr-merge-review-check.sh" "$PMFC/hooks/"
+cp "$PM_DIR/components.tsv" "$PMFC/hooks/" 2>/dev/null || : >"$PMFC/hooks/components.tsv"
+for f in "$PM_DIR"/lib/*; do [ -f "$f" ] && cp "$f" "$PMFC/hooks/lib/"; done
+for f in "$PM_DIR"/lib/checks/*.py; do [ -f "$f" ] && cp "$f" "$PMFC/hooks/lib/checks/"; done
+for f in "$PM_DIR"/../lib/*.py; do [ -f "$f" ] && cp "$f" "$PMFC/lib/"; done
+cat >>"$PMFC/hooks/lib/shell_quotes.py" <<'PYEOF'
+
+def simple_commands_context(*_a, **_kw):
+    raise RuntimeError("injected")
+PYEOF
+PM_HDR="run.sh: fail-closed hook 'pr-merge-review-check' failed (exit 1); blocked"
+pm_fc_case() { # pm_fc_case <want-rc> <label> <bundle> <fc-env> [needles...]
+  local want="$1" label="$2" bund="$3" fc_env="$4" err rc s good=1
+  shift 4
+  local -a extra=(SYG_EVENT_BUNDLE="$bund" SYG_CONFIG=0 CLAUDE_PROJECT_DIR="$PMFC/proj" HOME="$CASE_HOME")
+  [ "$fc_env" != "UNSET" ] && extra+=(SYG_FAIL_CLOSED_HOOKS="$fc_env")
+  err=$(printf '%s' "$(payload 'gh pr merge')" \
+    | env -u SYG_FAIL_CLOSED_HOOKS -u SYG_HOOK_FAIL_CLOSED -u XDG_STATE_HOME -u SYG_PR_MERGE_LIB_DIR \
+      "${extra[@]}" bash "$PMFC/hooks/run.sh" --event PreToolUse --only pr-merge-review-check 2>&1 >/dev/null)
+  rc=$?
+  [ "$rc" -eq "$want" ] || good=0
+  for s in "$@"; do
+    [[ "$err" == *"$s"* ]] || good=0
+  done
+  if [ "$good" -eq 1 ]; then
+    ok "$label"
+  else
+    bad "$label: rc=$rc want=$want stderr=$(head -c 300 <<<"$err")"
+  fi
+}
+new_case
+pm_fc_case 2 "fail-closed: simple_commands_context error on numberless merge blocks (bundle)" 1 UNSET "$PM_HDR" "RuntimeError: injected"
+pm_fc_case 2 "fail-closed: simple_commands_context error on numberless merge blocks (fork)" 0 UNSET "$PM_HDR" "RuntimeError: injected"
+pm_fc_case 0 "fail-closed: SYG_FAIL_CLOSED_HOOKS=none allows simple_commands_context error" 1 none
+
 # ===========================================================================
 if [ "$FAILURES" -gt 0 ]; then
   printf '\n%d probe(s) FAILED\n' "$FAILURES" >&2

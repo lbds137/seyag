@@ -17,14 +17,15 @@ as stderr bytes, the old wrapper's `printf '%s\n' "$RESULT" >&2` output.
 
 FAIL-CLOSED: the old wrapper BLOCKED on a lib import failure or any internal
 python error (a non-2 python exit under hooks.json onFailure: "block" and
-run.sh's fail-closed merge), while cli_runner and the event bundle both turn a
-raised check() into an allow. So check() maps every internal error itself:
-any Exception at import time or inside the judgment -> (1, "", ""), which
-run.sh merges as "fail-closed hook ... failed (exit 1); blocked" in BOTH
-modes (fork: cli_runner exits 1). All lib imports (json_fields and the five
-judge libs) sit INSIDE check()'s own try for that reason; only stdlib imports
-stay at module top. Malformed JSON keeps the old wrapper's allow — the jq
-field reads failed before python ever started.
+run.sh's fail-closed merge). `check()` maps every internal error other than
+`SyntaxError` to `(1, "", "")`, which run.sh merges as "fail-closed hook ...
+failed (exit 1); blocked" in BOTH modes (fork: cli_runner exits 1), so direct
+wrapper calls fail closed too. A `SyntaxError` stays fail-open per
+`lib/fail_closed.py` (one half-saved lib file must not stop every tool call).
+All lib imports (json_fields and the five judge libs) sit INSIDE check()'s own
+try for that reason; only stdlib imports stay at module top. Malformed JSON
+keeps the old wrapper's allow — the jq field reads failed before python ever
+started.
 
 MEMBER-STATE: git_unanswered and commit_diff hold state across calls, and
 bundle mode runs members in one process. Each member resets the libs it
@@ -88,12 +89,14 @@ def check(payload_text):
 def _check_body(payload_text):
     # rc 1 is the fail-closed mapping: run.sh blocks a fail-closed member on
     # an rc outside {0, 2} in BOTH modes; the old wrapper exited non-2 for the
-    # same errors. Must be mapped HERE, never raised: a raised check() allows
-    # in bundle mode.
+    # same errors. Mapped here so direct wrapper calls fail closed too; a
+    # SyntaxError stays fail-open per lib/fail_closed.py.
     internal_block = (1, "", "")
     allow = (0, "", "")
     try:
         import json_fields
+    except SyntaxError:
+        return allow
     except Exception:
         return internal_block
     try:
@@ -103,6 +106,8 @@ def _check_body(payload_text):
         from private_terms import (HOOK_HEADROOM_SECONDS, hook_budget_seconds,
                                    hook_limit_seconds, seconds_text)
         from session_link import SECRET, mask, tokens
+    except SyntaxError:
+        return allow
     except Exception:
         return internal_block
 
@@ -120,7 +125,7 @@ def _check_body(payload_text):
 
     try:
         payload = json.loads(payload_text)
-    except Exception:
+    except ValueError:
         return allow  # the old jq field reads failed -> exit 0, before the interpreter
     payload = json_fields.normalize_surrogates(payload)
     if not isinstance(payload, dict):
@@ -194,12 +199,14 @@ def _check_body(payload_text):
 
         hits = [item for item in items if SECRET.search(item.text)]
         findings = [mask(item.label) for item in hits]
+    except SyntaxError:
+        return allow
     except Exception:
         # An ordinary error while collecting or matching: with a git call on
         # the record the command is blocked on it; with none, it maps to the
         # fail-closed result (the old non-zero exit, blocked under hooks.json
-        # onFailure: "block" and run.sh fail-closed — never raised, a raised
-        # check() would allow in bundle mode).
+        # onFailure: "block" and run.sh fail-closed; SyntaxError above stays
+        # fail-open per lib/fail_closed.py).
         silent = git_unanswered.unanswered()
         if silent:
             return _verdict([_git_unanswered_block(silent)])

@@ -49,8 +49,10 @@
 # Fail-open surfaces: gh lookups that cannot run (except the review fetch and
 # an unscoped repository lookup, which refuse on failure; the gate only means
 # something when there is content to surface or a reminder to deliver), a
-# missing claim-shape lib (the hook stands down entirely), and a swallowed
-# `root_sub_merge` exception at its call in `extract`. The ack-state WRITE on
+# missing claim-shape lib (the hook stands down entirely). Exceptions inside
+# `extract`, `scan_invocations`, `root_sub_merge`, `deep_wrapper_args`, and
+# `sub_view` propagate to the runner and fail closed under `run.sh`. The
+# ack-state WRITE on
 # a healthy state file fails CLOSED with the escape named: an allow would print
 # the review to a stream nobody sees. The ack state itself fails CLOSED: a
 # symlink or an unreadable file at the state path is treated as NOT acked and

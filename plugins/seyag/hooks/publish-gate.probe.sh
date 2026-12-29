@@ -654,6 +654,49 @@ many_worlds "negative: two directories in one command, one lookup each" "$FIX" \
 many_worlds "negative: same directory, GIT_DIR of another repo: a second lookup" "$FIX" \
   "gh repo edit --visibility=public; GIT_DIR=$TWO/.git gh repo edit --visibility=public" 2
 
+# =============================================================================
+# Fail-closed on internal python error (TASK-626)
+# =============================================================================
+PGFC="$TMP/pgfc"
+mkdir -p "$PGFC/hooks/lib/checks" "$PGFC/lib" "$PGFC/proj" "$PGFC/home" "$PGFC/cfg"
+cp "$SCRIPT_DIR/run.sh" "$SCRIPT_DIR/events.json" "$SCRIPT_DIR/publish-gate.sh" "$PGFC/hooks/"
+cp "$SCRIPT_DIR/components.tsv" "$PGFC/hooks/" 2>/dev/null || : >"$PGFC/hooks/components.tsv"
+for f in "$SCRIPT_DIR"/lib/*; do [ -f "$f" ] && cp "$f" "$PGFC/hooks/lib/"; done
+for f in "$SCRIPT_DIR"/../lib/*.py; do [ -f "$f" ] && cp "$f" "$PGFC/lib/"; done
+cat >"$PGFC/hooks/lib/shell_state.py" <<'PYEOF'
+def walk(*_a, **_kw):
+    raise RuntimeError("injected")
+PYEOF
+PG_PL=$(jq -nc --arg c "$FIX" '{tool_name:"Bash",cwd:$c,tool_input:{command:"gh repo create --public"}}')
+printf '%s' "$PG_PL" | env -u SYG_PUBLISH_CHECKED -u SYG_FAIL_CLOSED_HOOKS -u SYG_HOOK_FAIL_CLOSED \
+  HOME="$PGFC/home" XDG_CONFIG_HOME="$PGFC/cfg" SYG_CONFIG=0 CLAUDE_PROJECT_DIR="$PGFC/proj" bash "$PGFC/hooks/publish-gate.sh" >"$TMP/out" 2>"$TMP/err"
+PG_RC=$?
+if [ "$PG_RC" -eq 1 ]; then
+  printf 'PASS  (exit 1)  internal error exits 1 directly (fail-closed)\n'
+else
+  printf 'FAIL  (exit %s, expected 1)  internal error exits 1 directly (fail-closed)\n' "$PG_RC"
+  FAILURES=$((FAILURES + 1))
+fi
+printf '%s' "$PG_PL" | env -u SYG_PUBLISH_CHECKED -u SYG_FAIL_CLOSED_HOOKS -u SYG_HOOK_FAIL_CLOSED \
+  HOME="$PGFC/home" XDG_CONFIG_HOME="$PGFC/cfg" SYG_CONFIG=0 CLAUDE_PROJECT_DIR="$PGFC/proj" bash "$PGFC/hooks/run.sh" --event PreToolUse --only publish-gate >"$TMP/out" 2>"$TMP/err"
+PG_RC=$?
+if [ "$PG_RC" -eq 2 ] && grep -qF "run.sh: fail-closed hook 'publish-gate' failed (exit 1); blocked" "$TMP/err"; then
+  printf 'PASS  (exit 2)  run.sh blocks on publish-gate internal error\n'
+else
+  printf 'FAIL  (exit %s, expected 2)  run.sh blocks on publish-gate internal error\n' "$PG_RC"
+  sed 's/^/      /' "$TMP/err"
+  FAILURES=$((FAILURES + 1))
+fi
+printf '%s' "$PG_PL" | env -u SYG_PUBLISH_CHECKED -u SYG_HOOK_FAIL_CLOSED \
+  HOME="$PGFC/home" XDG_CONFIG_HOME="$PGFC/cfg" SYG_CONFIG=0 SYG_FAIL_CLOSED_HOOKS=none CLAUDE_PROJECT_DIR="$PGFC/proj" bash "$PGFC/hooks/run.sh" --event PreToolUse --only publish-gate >"$TMP/out" 2>"$TMP/err"
+PG_RC=$?
+if [ "$PG_RC" -eq 0 ]; then
+  printf 'PASS  (exit 0)  SYG_FAIL_CLOSED_HOOKS=none allows publish-gate internal error\n'
+else
+  printf 'FAIL  (exit %s, expected 0)  SYG_FAIL_CLOSED_HOOKS=none allows publish-gate internal error\n' "$PG_RC"
+  FAILURES=$((FAILURES + 1))
+fi
+
 echo "---"
 if [ "$FAILURES" -eq 0 ]; then
   echo "all publish-gate cases passed"

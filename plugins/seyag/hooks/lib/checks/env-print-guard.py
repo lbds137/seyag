@@ -23,11 +23,11 @@ sys.path when no loader did — guarded, so under the loaders (cli_runner /
 event_bundle put hooks/lib first) it is a no-op; the batch driver injects
 `__file__` into the exec globals so the bootstrap can resolve it.
 
-Fail-open everywhere the wrapper failed open: bad JSON, an empty command,
-a non-admitted command word, or any internal error in _scan (the check
-runners catch one) -> (0, "", ""), which is also what the old wrapper's
-`|| exit 0` did when the python spawn failed. The scanner's own silent
-exit paths (unparsable pipelines) return "" the same way.
+Fail-open on bad JSON, an empty command, or a non-admitted command word
+-> (0, "", ""). Unexpected errors out of `_scan` (including `command_pipelines`
+and the secret-file print path) propagate to the check runner, which fails
+closed when `run.sh` names this hook fail-closed (`lib/fail_closed.py`).
+The allowance helpers keep their own fail-closed catch-alls.
 """
 
 import collections
@@ -210,15 +210,12 @@ def _scan(cmd, cwd):
             if _RAW_CWD.startswith("/") and not _RAW_CWD.startswith("//")
             else ""
         )
-    except Exception:
+    except OSError:
         _CWD = ""
-    try:
-        pipelines = [
-            [strip_backtick_glue(seg) for seg in pipeline]
-            for pipeline in command_pipelines(cmd)
-        ]
-    except Exception:
-        return ""
+    pipelines = [
+        [strip_backtick_glue(seg) for seg in pipeline]
+        for pipeline in command_pipelines(cmd)
+    ]
     _HAS_PROCSUB = ">(" in cmd or "<(" in cmd
     _HAS_CMDSUB = "$(" in cmd or "`" in cmd
     _HAS_CHDIR = bool(_CHDIR_RE.search(cmd))
@@ -958,7 +955,6 @@ def _scan(cmd, cwd):
         return True
     
     
-    @_fail_closed(False)
     def _is_pure_transform(seg: list[str]) -> bool:
         """The one home of the pure-transform allowlist: the only segments that
         may sit between a dump and a names-only selector. By basename after
@@ -1189,7 +1185,6 @@ def _scan(cmd, cwd):
         )
 
 
-    @_fail_closed(None)
     def detect_secret_file_print(seg: list[str]) -> tuple[str, str] | None:
         """(program, file) when the segment prints a secrets file."""
         if "SYG_ALLOW_ENV_PRINT=1" in seg:
@@ -1216,7 +1211,6 @@ def _scan(cmd, cwd):
         return None
 
 
-    @_fail_closed(False)
     def secret_print_reaches_transcript(pipeline: list[list[str]], idx: int) -> bool:
         """False when the rest of the pipeline keeps the values out of the
         transcript: a names-only selector, a silent grep, a stage this guard

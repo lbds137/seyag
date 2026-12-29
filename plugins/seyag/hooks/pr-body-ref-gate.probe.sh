@@ -1687,4 +1687,45 @@ else
   fail=1
 fi
 
+# ---- Fail-closed on internal python error (TASK-626) -----------------------
+PRBFC="$TMPDIR_PROBE/prbfc"
+mkdir -p "$PRBFC/hooks/lib/checks" "$PRBFC/lib" "$PRBFC/proj" "$PRBFC/home" "$PRBFC/cfg"
+cp "$SCRIPT_DIR/run.sh" "$SCRIPT_DIR/events.json" "$SCRIPT_DIR/pr-body-ref-gate.sh" "$PRBFC/hooks/"
+cp "$SCRIPT_DIR/components.tsv" "$PRBFC/hooks/" 2>/dev/null || : >"$PRBFC/hooks/components.tsv"
+for f in "$SCRIPT_DIR"/lib/*; do [ -f "$f" ] && cp "$f" "$PRBFC/hooks/lib/"; done
+for f in "$SCRIPT_DIR"/lib/checks/*.py; do [ -f "$f" ] && cp "$f" "$PRBFC/hooks/lib/checks/"; done
+for f in "$SCRIPT_DIR"/../lib/*.py; do [ -f "$f" ] && cp "$f" "$PRBFC/lib/"; done
+cat >>"$PRBFC/hooks/lib/shell_state.py" <<'PYEOF'
+
+def walk(*_a, **_kw):
+    raise RuntimeError("injected")
+PYEOF
+PRB_HDR="run.sh: fail-closed hook 'pr-body-ref-gate' failed (exit 1); blocked"
+PRB_CLEAN="$PRBFC/clean-body.md"
+printf 'clean body\n' >"$PRB_CLEAN"
+prb_fc_case() { # prb_fc_case <want-rc> <label> <bundle> <fc-env> [needles...]
+  local want="$1" label="$2" bund="$3" fc_env="$4" err rc s good=1
+  shift 4
+  local -a extra=(SYG_EVENT_BUNDLE="$bund" SYG_CONFIG=0 HOME="$PRBFC/home" XDG_CONFIG_HOME="$PRBFC/cfg" CLAUDE_PROJECT_DIR="$PRBFC/proj" F="$PRB_CLEAN")
+  [ "$fc_env" != "UNSET" ] && extra+=(SYG_FAIL_CLOSED_HOOKS="$fc_env")
+  err=$(jq -nc --arg c 'F=b.md; gh pr create --body-file "$F"' --arg d "$REPO" \
+    '{tool_name:"Bash",cwd:$d,tool_input:{command:$c}}' \
+    | env -u SYG_FAIL_CLOSED_HOOKS -u SYG_HOOK_FAIL_CLOSED "${extra[@]}" \
+      bash "$PRBFC/hooks/run.sh" --event PreToolUse --only pr-body-ref-gate 2>&1 >/dev/null)
+  rc=$?
+  [ "$rc" -eq "$want" ] || good=0
+  for s in "$@"; do
+    [[ "$err" == *"$s"* ]] || good=0
+  done
+  if [ "$good" -eq 1 ]; then
+    echo "ok: $label"
+  else
+    echo "FAIL [rc=$rc want=$want]: $label: $(head -c 300 <<<"$err")"
+    fail=1
+  fi
+}
+prb_fc_case 2 "fail-closed: _command_view walk error blocks (bundle)" 1 UNSET "$PRB_HDR" "RuntimeError: injected"
+prb_fc_case 2 "fail-closed: _command_view walk error blocks (fork)" 0 UNSET "$PRB_HDR" "RuntimeError: injected"
+prb_fc_case 0 "fail-closed: SYG_FAIL_CLOSED_HOOKS=none allows _command_view walk error" 1 none
+
 exit $fail

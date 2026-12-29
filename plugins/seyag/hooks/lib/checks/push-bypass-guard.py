@@ -8,11 +8,11 @@ variables, as lib/outbound.py's `prepush_bypasses` finds them, judged by
 lib/prepush_state.py's `direct_push_judge` and `direct_push_global`.
 A block is returned as stderr text with rc 2.
 
-FAIL-CLOSED: any Exception at import time or inside the judgment returns
-(1, "", ""), never a raise: cli_runner and the event bundle turn a raised
-check() into an allow, while run.sh blocks a fail-closed member on an rc
-outside {0, 2} in both modes (events.json "onFailure": "block"). Malformed JSON
-allows.
+FAIL-CLOSED: any Exception (other than SyntaxError, which stays fail-open
+per lib/fail_closed.py) at import time or inside the judgment returns
+(1, "", ""), so run.sh blocks on an rc outside {0, 2} in both modes
+(events.json "onFailure": "block") and direct wrapper calls exit 1 too.
+Malformed JSON allows.
 
 MEMBER-STATE: git_unanswered (arm/deadline/notes) and commit_diff (toplevel
 cache) hold state across calls, and bundle mode runs members in one process.
@@ -78,11 +78,13 @@ def _check_body(payload_text):
     allow = (0, "", "")
     try:
         import json_fields
+    except SyntaxError:
+        return allow
     except Exception:
         return internal_block
     try:
         payload = json.loads(payload_text)
-    except Exception:
+    except ValueError:
         return allow
     payload = json_fields.normalize_surrogates(payload)
     if not isinstance(payload, dict):
@@ -101,6 +103,8 @@ def _check_body(payload_text):
         from prepush_state import direct_push_global, direct_push_judge, direct_push_on
         from private_terms import (HOOK_HEADROOM_SECONDS, hook_budget_seconds,
                                    hook_limit_seconds, seconds_text)
+    except SyntaxError:
+        return allow
     except Exception:
         return internal_block
 
@@ -137,6 +141,8 @@ def _check_body(payload_text):
         silent = git_unanswered.unanswered()
         if silent:
             return _git_unanswered_block(silent)
+    except SyntaxError:
+        return allow
     except Exception:
         # With a git call on the record the block names it; with none, the
         # fail-closed result.
