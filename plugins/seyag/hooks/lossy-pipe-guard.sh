@@ -132,7 +132,9 @@
 #      a capture with no later test of it (`rc=$?; <launch>`)
 #      counts as honouring; a gate or launch behind `sudo`/`env`/`time`
 #      is not recognised; a heredoc-fed gate followed by a newline launch
-#      has no segment boundary (the heredoc rejoin glues them).
+#      has no segment boundary (the heredoc rejoin glues them); bounded-loop
+#      body/post-loop exit and test guards are syntactic (any unparenthesized
+#      `exit`/`return` or test command, not symbolically tied to a gate flag).
 #
 # Background: the seyag rules (rules/core.md § Lossy steps are for known
 # output shapes) name grep/head/tail/sed pipes as the lossy steps that turn a
