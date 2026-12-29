@@ -403,7 +403,7 @@ Read only from the text of the command being run (for example `SYG_ALLOW_RM=1 rm
 | --- | --- | --- |
 | `SYG_ALLOW_BROAD_WALK` | Set to 1 in the command text to bypass broad-walk-guard for an intentional broad filesystem walk. | `hooks/broad-walk-guard.sh`, `hooks/lib/checks/broad-walk-guard.py` |
 | `SYG_ALLOW_CACHE_RM` | Set to 1 in front of the deleting command to bypass cache-rm-redirect for that owner-approved cache deletion alone. | `hooks/cache-rm-redirect.sh`, `hooks/lib/checks/cache-rm-redirect.py` |
-| `SYG_ALLOW_ENV_PRINT` | Set to 1 in a pipeline segment's words in the command text to bypass env-print-guard for an owner-approved dump. | `hooks/env-print-guard.sh`, `hooks/lib/checks/env-print-guard.py` |
+| `SYG_ALLOW_ENV_PRINT` | Set to 1 in a pipeline segment's words in the command text to bypass env-print-guard for an owner-approved dump. | `hooks/env-print-guard.sh`, `hooks/lib/checks/env-print-guard.py`, `hooks/lib/secret_file_reads.py` |
 | `SYG_ALLOW_GREP_DOLLAR` | Set to 1 in the command text to bypass grep-escaped-dollar-guard. | `hooks/grep-escaped-dollar-guard.sh`, `hooks/lib/checks/grep-escaped-dollar-guard.py` |
 | `SYG_ALLOW_HEREDOC_EDIT` | Set to 1 in the command text — prefixing the command, or as a SYG_ALLOW_HEREDOC_EDIT=1; statement (optionally with export) before it — to bypass python-heredoc-edit-guard. | `hooks/lib/checks/python-heredoc-edit-guard.py`, `hooks/python-heredoc-edit-guard.sh` |
 | `SYG_ALLOW_LOCAL_FULL_SUITE` | Set anywhere in the command text (the bare name counts, even as NAME=0 or inside another value — a job runner's --env carries it) to bypass local-suite-guard for a deliberate local full-suite run, e.g. a cloud outage. | `hooks/lib/checks/local-suite-guard.py`, `hooks/local-suite-guard.sh` |
