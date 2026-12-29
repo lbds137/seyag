@@ -30,7 +30,6 @@ import json_fields
 
 TEMPORAL_PATTERN = r'PR #[0-9]+|\bPR [0-9]+\b|PR-[0-9]+(\.[0-9a-z]+)*|GH-[0-9]+|[Bb]ug #[0-9]+|[Ii]ssue #[0-9]+|\(#[0-9]+\)|(fix(e[sd])?|close[sd]?|resolve[sd]?) #[0-9]+|#[0-9]{4,5}([^0-9]|$)|202[0-9]-[0-9]{2}-[0-9]{2}|Surfaced 202[0-9]|caught in (round|PR )|flagged by (review|PR)|round[- ][0-9]+ (claude-review|review)|Epic Phase|[Pp]ost-[Pp]hase|Phase [0-9]+[a-z]|Phase [0-9]+ (made|added|introduced|landed|removed|renamed|dropped)'
 
-ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
 MAX_SHOWN = 10
 
 C_EXTS = {"ts", "tsx", "js", "jsx", "mjs", "cjs", "prisma", "go", "rs", "java",
@@ -117,6 +116,7 @@ def check(payload_text):
         # state — reset only what it uses.
         import commit_diff
         commit_diff.reset_top()
+        from approval_token import carries_bypass
         from shell_quotes import command_pipelines, unwrap_runners
 
         violations = {}  # path -> [trimmed line]
@@ -145,13 +145,7 @@ def check(payload_text):
                     continue
                 if sub != "commit":
                     continue
-                prefix_words = argv[: max(0, len(argv) - len(unwrapped))]
-                bypass = False
-                for w in prefix_words:
-                    m = ASSIGN_RE.match(w)
-                    if m and m.group(1) == "SYG_ALLOW_TEMPORAL":
-                        bypass = m.group(2) == "1"
-                if bypass:
+                if carries_bypass(argv, "SYG_ALLOW_TEMPORAL=1", unwrapped=unwrapped):
                     continue
                 top = toplevel(d)
                 if not top:

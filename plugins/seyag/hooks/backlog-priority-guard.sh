@@ -59,8 +59,8 @@
 # project's backlog.md opt-in pin in .claude/settings.json env); anything else
 # exits 0 before python starts.
 #
-# BYPASS: SYG_ALLOW_NO_PRIORITY=1 anywhere in the command text (the owner
-# approved a priority-less task).
+# BYPASS: prefix a command with SYG_ALLOW_NO_PRIORITY=1 (per-command approval
+# via lib/approval_token.py: only that command's pipeline or wrapper is waived).
 #
 # FAIL-OPEN (exit 0): no jq/python3, unparsable JSON or empty command, lib
 # import failure, any python exception. The payload reaches python on the
@@ -70,10 +70,10 @@
 # The walk, the store lookup, the CLI-shape judgment, the violation lines and
 # the banner live in lib/checks/backlog-priority-guard.py's check(), which
 # returns (rc, stdout, stderr) with the same bytes this file used to print.
-# This wrapper keeps only the cheap prefilters (the activation exit, the
-# bypass substring, the backlog mention) and delegates; bundle mode
+# This wrapper keeps only the cheap prefilters (the activation exit and the
+# backlog mention) and delegates; bundle mode
 # (hooks/run.sh with runner "python") runs check() directly — it repeats the
-# activation, bypass and prefilter — and never sees this file. Only Python
+# activation and prefilter — and never sees this file. Only Python
 # stdlib is imported there (plus lib/json_fields.py, which the loaders put on
 # sys.path), so -I -B writes zero bytecode.
 #
@@ -114,8 +114,6 @@ INPUT=$(cat)
 CMD=$(jq -r '.tool_input.command // empty' <<<"$INPUT" 2>/dev/null) || CMD=""
 [ -n "$CMD" ] || exit 0
 
-# Bypass: the owner approved a priority-less task.
-case "$CMD" in *SYG_ALLOW_NO_PRIORITY=1*) exit 0 ;; esac
 # Cheap prefilter: nothing to judge without a backlog mention at all.
 case "$CMD" in *backlog*) ;; *) exit 0 ;; esac
 

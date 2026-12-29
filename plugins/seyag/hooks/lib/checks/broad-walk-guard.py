@@ -2,10 +2,11 @@
 
 `check(payload_text)` reproduces, byte for byte, what hooks/broad-walk-guard.sh
 printed and exited before its inline python scan moved here: the jq field reads,
-the bypass and walker prefilters, the walker scan itself (the inline body,
-verbatim, with the command on fd 3 and CWD in the environment, the old
-invocation's contract), and the block text. Fail-open like the old wrapper: no
-jq/python3, unparsable input or command, lib import failure -> (0, "", "").
+the walker prefilter, the walker scan itself (the inline body, with per-command
+SYG_ALLOW_BROAD_WALK=1 approval via lib/approval_token.py, the command on fd 3
+and CWD in the environment, the old invocation's contract), and the block text.
+Fail-open like the old wrapper: no jq/python3, unparsable input or command, lib
+import failure -> (0, "", "").
 """
 
 import io
@@ -100,7 +101,8 @@ def _run_scan(cmd, cwd):
         # imports; the old body's inline `import os, sys` would make them
         # function-local and unbind the uses above); hooks/lib is already on
         # sys.path (the one-loader contract) ---
-        from shell_quotes import command_pipelines, strip_redirections, unwrap_runners
+        from approval_token import marked_pipelines
+        from shell_quotes import strip_redirections, unwrap_runners
 
         HOME = os.path.normpath(os.path.expanduser("~"))
         BROAD = {"/", "/home", HOME, os.path.realpath(HOME)}
@@ -198,8 +200,12 @@ def _run_scan(cmd, cwd):
         hits = []
         # With no path operand each walker walks the cwd ("."), except rg fed by a pipe (it reads stdin).
         command = os.fsdecode(open(3, "rb").read()).removesuffix("\n")
-        cmds = [(argv, k == 0) for pipeline in command_pipelines(command)
-                for k, argv in enumerate(pipeline)]
+        cmds = [
+            (argv, k == 0)
+            for pipeline, approved in marked_pipelines(command, "SYG_ALLOW_BROAD_WALK=1")
+            if not approved
+            for k, argv in enumerate(pipeline)
+        ]
         for argv, first_in_pipeline in cmds:
             argv, _ = unwrap_runners(argv)  # assignments, sudo/env/timeout 60/nice -n 5/xargs -n 1/...
             if not argv:
@@ -292,8 +298,6 @@ def check(payload_text):
         return allow
     cmd, cwd = fields
     if not cmd:
-        return allow
-    if "SYG_ALLOW_BROAD_WALK=1" in cmd:
         return allow
     # Cheap prefilter: nothing to do unless a walking command appears at all.
     if not any(word in cmd for word in ("find", "du", "grep", "rg", "fd")):

@@ -295,6 +295,8 @@ fi
 eq_hook broad-walk-guard -- \
   "$PROJ|git status --short" \
   "$PROJ|find / -name no-such-fixture" \
+  "$PROJ|find / -name no-such-fixture # SYG_ALLOW_BROAD_WALK=1" \
+  "$PROJ|SYG_ALLOW_BROAD_WALK=1 find / -name no-such-fixture" \
   "$PROJ|find . -maxdepth 2"
 
 # push-tree fixtures: a repo and a linked worktree of it. The fixture's commit
@@ -581,7 +583,9 @@ eq_hook local-suite-guard -- \
 # --priority allows, one without blocks against the store fixture.
 eq_hook backlog-priority-guard 'SYG_TRACKING_SURFACE=backlog-md' -- \
   "$BL_STORE|backlog task create x --priority high" \
-  "$BL_STORE|backlog task create x"
+  "$BL_STORE|backlog task create x" \
+  "$BL_STORE|backlog task create x # SYG_ALLOW_NO_PRIORITY=1" \
+  "$BL_STORE|SYG_ALLOW_NO_PRIORITY=1 backlog task create x"
 
 # pr-merge: network-free shapes only. The compound and scope-moved refusals
 # resolve from the extraction alone and exit 2 BEFORE any gh call (verified at

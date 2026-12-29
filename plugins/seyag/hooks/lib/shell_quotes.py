@@ -2165,11 +2165,12 @@ def wrapped_command_strings(text):
     return _wrapped_strings(_pipelines(_tokens(text)))
 
 
-def _wrapped_strings(pipelines):
+def _wrapped_strings(pipelines, with_index=False):
     """`wrapped_command_strings` over text already split by `_pipelines`, so
     a caller holding the pipelines does not tokenize the text twice."""
     found = []
     for index, pipeline in enumerate(pipelines):
+        before = len(found)
         upstream = None
         for raw in pipeline:
             argv, info = unwrap_runners(raw)
@@ -2207,6 +2208,7 @@ def _wrapped_strings(pipelines):
                 following = pipelines[index + 1] if index + 1 < len(pipelines) else []
                 found.extend(source_strings(argv, upstream, following))
             upstream = argv
+        if with_index: found[before:] = [(index, s) for s in found[before:]]
     return found
 
 
@@ -3241,16 +3243,20 @@ def simple_commands_context(text):
     ]
 
 
-def command_pipelines(text, body_spans=True):
+def command_pipelines(text, body_spans=True, *, mark=None):
     """`simple_commands`, grouped by pipeline: a list of pipelines, each the
     list of argv lists `|`/`|&` join, in order. A consumer that must know what
     feeds a command's stdin (`find … | xargs rm`) reads this. `body_spans=False`
     leaves out the spans of UNQUOTED-delimiter bodies; `branch_switch`'s
     `_erased_executing_heredoc` reads those itself."""
-    return _command_pipelines(text, 0, body_spans)
+    if mark is None:
+        return _command_pipelines(text, 0, body_spans)
+    marks = []
+    pipes = _command_pipelines_context(text, 0, body_spans, mark, False, marks)
+    return [([argv for argv, _ in p], m) for p, m in zip(pipes, marks)]
 
 
-def _command_pipelines_context(text, depth, body_spans=True):
+def _command_pipelines_context(text, depth, body_spans=True, mark=None, inherited=False, out_marks=None):
     # The heredoc-body regions and substitution-span offsets are shared with
     # both span readers below: each one used to recompute `_strip_heredoc`
     # and `substitution_span_offsets` over the same text, on every call and
@@ -3301,32 +3307,38 @@ def _command_pipelines_context(text, depth, body_spans=True):
             pipelines.append(p)
             if interior not in unsplit_set:
                 line_counts[tuple(tuple(c) for c, _ in p)] += 1
+    marks = [inherited or mark([c for c, _ in p]) for p in pipelines] if mark else None
     if depth < MAX_WRAPPER_DEPTH:
         backtick_seen = set(backtick_interiors)
         for interior in unsplit_interiors:
             if interior in backtick_seen:
                 continue
-            for pipeline in _command_pipelines_context(interior, depth + 1, body_spans):
+            sm = [] if mark else None
+            for si, pipeline in enumerate(_command_pipelines_context(interior, depth + 1, body_spans, mark, inherited, sm)):
                 key = tuple(tuple(c) for c, _ in pipeline)
                 if line_counts[key] > 0:
                     line_counts[key] -= 1
                     continue
                 pipelines.append([(c, True) for c, _ in pipeline])
+                if mark: marks.append(sm[si])
         # A command already read (a body inside a span just walked, a body kept
         # as text) is not listed twice.
         for interior in heredoc_body_spans(raw) if body_spans else ():
-            for pipeline in _command_pipelines_context(interior, depth + 1):
+            sm = [] if mark else None
+            for si, pipeline in enumerate(_command_pipelines_context(interior, depth + 1, True, mark, inherited, sm)):
                 child = [(c, True) for c, _ in pipeline]
                 if child not in pipelines:
                     pipelines.append(child)
+                    if mark: marks.append(sm[si])
     # `plain_pipelines` is built AFTER the interior extensions above, so the
     # wrapper walk descends into `bash -c`/`eval` strings that live inside
     # executed-span and backtick-line interiors. Building it earlier dropped
     # those interior wrappers from the recursion entirely.
     plain_pipelines = [[c for c, _ in pipeline] for pipeline in pipelines]
     if depth < MAX_WRAPPER_DEPTH:
-        for inner in _wrapped_strings(plain_pipelines):
-            pipelines.extend(_command_pipelines_context(inner, depth + 1, body_spans))
+        for idx, inner in _wrapped_strings(plain_pipelines, with_index=True):
+            pipelines.extend(_command_pipelines_context(inner, depth + 1, body_spans, mark, inherited or (marks[idx] if mark else False), marks))
+    if out_marks is not None: out_marks.extend(marks)
     return pipelines
 
 

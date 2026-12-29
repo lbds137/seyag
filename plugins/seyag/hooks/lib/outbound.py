@@ -163,6 +163,7 @@ import re
 import subprocess
 from collections import namedtuple
 
+from approval_token import carries_bypass, own_prefix, prefix_approves
 from shell_quotes import (command_pipelines, strip_redirections,
                           unwrap_runners)
 from shell_state import State, apply_dir_builtin, expand_vars, walk
@@ -1165,11 +1166,11 @@ def prepush_bypasses(cmd, cwd, bypass_assignment=None, dir_filter=None, global_f
             argv = _past_env_operands(raw, unwrapped)
             if not argv:
                 continue
-            prefix = raw[: len(raw) - len(argv)]
-            bypassed = bypass_assignment is not None and bypass_assignment in prefix
+            prefix = own_prefix(raw, argv)
+            bypassed = prefix_approves(prefix, bypass_assignment)
             prog = argv[0].rsplit("/", 1)[-1]
             if bypassed:
-                if _carries_bypass(raw, unwrapped, argv, bypass_assignment):
+                if carries_bypass(raw, bypass_assignment, unwrapped=unwrapped, argv=argv):
                     bypass_raws.append(raw)
                 if hook_skipping_only and prog == "git":
                     for st in by_command.get(tuple(raw), all_states):
@@ -1246,17 +1247,9 @@ def _in_bypassed_prefix(cmd, m, bypass_assignment, bypass_raws):
     if raw not in bypass_raws:
         return False
     unwrapped, _ = unwrap_runners(raw)
-    return n < len(raw) - len(unwrapped) and _carries_bypass(
-        raw, unwrapped, _past_env_operands(raw, unwrapped), bypass_assignment)
-
-
-def _carries_bypass(raw, unwrapped, argv, bypass_assignment):
-    """`raw` carries the bypass for the text-wide scan's waiver: the bypass is in
-    its prefix as unwrap_runners alone reads it (`unwrapped`: the base rule,
-    so this is never wider than it), and it runs a program, not only
-    redirections (`argv`, after `_past_env_operands`)."""
-    return (bool(unwrapped) and bypass_assignment in raw[: len(raw) - len(unwrapped)]
-            and bool(strip_redirections(argv)))
+    return n < len(raw) - len(unwrapped) and carries_bypass(
+        raw, bypass_assignment, unwrapped=unwrapped,
+        argv=_past_env_operands(raw, unwrapped))
 
 
 def outbound_items(cmd, cwd, bypass_assignment, dir_filter=None,
@@ -1329,8 +1322,8 @@ def outbound_items(cmd, cwd, bypass_assignment, dir_filter=None,
             argv, _ = unwrap_runners(raw)
             if not argv:
                 continue
-            prefix = raw[: len(raw) - len(argv)]
-            bypassed = bypass_assignment in prefix
+            prefix = own_prefix(raw, argv)
+            bypassed = carries_bypass(raw, bypass_assignment, unwrapped=argv)
             prog = argv[0].rsplit("/", 1)[-1]
             states = by_command.get(tuple(raw), all_states)
             gh_argv, gh_skipped = (argv, False) if prog == "gh" else _gh_wrapper_argv(argv)

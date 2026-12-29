@@ -300,6 +300,38 @@ run 0 'npx backlog task create x' "" backlog-md "In Progress"
 run 2 'npx backlog task edit 2 -s "in progress"' "" backlog-md "In Progress"
 # The store is looked up from the walked cwd (state.cwd), never the payload cwd.
 run 2 "cd $STORE && npx backlog task create x" "$NOSTORE"
+# Per-command approval token (lib/approval_token.py).
+run 2 'SYG_ALLOW_NO_PRIORITY=1 npx backlog task create x && npx backlog task create y'
+run 2 'npx backlog task create y; SYG_ALLOW_NO_PRIORITY=1 npx backlog task create x'
+run 2 'npx backlog task create x # SYG_ALLOW_NO_PRIORITY=1'
+run 2 'echo "SYG_ALLOW_NO_PRIORITY=1" && npx backlog task create x'
+run 2 'npx backlog task create "SYG_ALLOW_NO_PRIORITY=1"'
+run 2 'export SYG_ALLOW_NO_PRIORITY=1; npx backlog task create x'
+run 2 'SYG_ALLOW_NO_PRIORITY=1; npx backlog task create x'
+run 2 'SYG_ALLOW_NO_PRIORITY=1 | npx backlog task create x'
+run 2 'XSYG_ALLOW_NO_PRIORITY=1 npx backlog task create x'
+run 2 'SYG_ALLOW_NO_PRIORITY=0 npx backlog task create x'
+run 2 'SYG_ALLOW_NO_PRIORITY=1 SYG_ALLOW_NO_PRIORITY=0 npx backlog task create x'
+run 2 'SYG_ALLOW_RM=1 npx backlog task create x'
+run 2 'SYG_ALLOW_NO_PRIORITY=1 ls && npx backlog task create x'
+run 2 'SYG_ALLOW_NO_PRIORITY=1 echo "$(npx backlog task create x)"'
+run 2 'SYG_ALLOW_NO_PRIORITY=1 bash -c "$(npx backlog task create x)"'
+run 2 "SYG_ALLOW_NO_PRIORITY=1 bash -c 'npx backlog task create x' && npx backlog task create x"
+run 2 "npx backlog task create x && SYG_ALLOW_NO_PRIORITY=1 bash -c 'npx backlog task create x'"
+run 2 "cd \"$NOSTORE\" && SYG_ALLOW_NO_PRIORITY=1 bash -c 'npx backlog task create x' && cd \"$STORE\" && npx backlog task create x"
+run 2 "SYG_ALLOW_NO_PRIORITY=1 cd \"$STORE\" && npx backlog task create x" "$NOSTORE"
+run 0 'SYG_ALLOW_NO_PRIORITY=1 npx backlog task create x && SYG_ALLOW_NO_PRIORITY=1 npx backlog task create y'
+run 0 'cd sub/deep && SYG_ALLOW_NO_PRIORITY=1 npx backlog task create x'
+run 0 'env SYG_ALLOW_NO_PRIORITY=1 npx backlog task create x'
+run 0 'FOO=1 SYG_ALLOW_NO_PRIORITY=1 npx backlog task create x'
+run 0 "SYG_ALLOW_NO_PRIORITY=1 bash -c 'npx backlog task create x'"
+run 0 "SYG_ALLOW_NO_PRIORITY=1 bash -c 'x=\$(npx backlog task create x)'"
+run 0 "SYG_ALLOW_NO_PRIORITY=1 eval 'npx backlog task create x'"
+run 0 'SYG_ALLOW_NO_PRIORITY=1 npx backlog task create x | cat'
+run 0 'echo hi | SYG_ALLOW_NO_PRIORITY=1 npx backlog task create x'
+run 0 'echo "$(SYG_ALLOW_NO_PRIORITY=1 npx backlog task create x)"'
+run 0 'B=backlog; SYG_ALLOW_NO_PRIORITY=1 $B task create x'
+run 0 'SYG_ALLOW_NO_PRIORITY=0 SYG_ALLOW_NO_PRIORITY=1 npx backlog task create x'
 # fail-open: unparsable payload.
 printf 'this is not json' | env SYG_TRACKING_SURFACE=backlog-md bash "$HOOK" >/dev/null 2>&1
 if [ $? = 0 ]; then echo "ok   [0]: non-JSON stdin"; else echo "FAIL [want 0]: non-JSON stdin"; fail=1; fi

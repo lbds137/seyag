@@ -699,7 +699,8 @@ def analyze(text):
     Each hit is a dict: `kind` ("rm" or "find"), `line` (the unwrapped argv,
     for messages), `pipeline` (the raw argv lists of the pipeline it is a stage
     of: what an approval token in front of it is matched on,
-    lib/approval_token.py), and
+    lib/approval_token.py), `pipeline_index` (its occurrence index in
+    `command_pipelines(text)`), and
     - rm: `recursive`, `targets`, `stdin` (targets also come from stdin or an
       arg file: xargs/parallel), `stdin_cache` (that stdin is the output of the
       find DIRECTLY upstream in the same pipeline, which selects only cache
@@ -767,6 +768,7 @@ def analyze(text):
                         "targets": targets + ([STDIN] if from_stdin else []),
                         "stdin": from_stdin, "stdin_cache": stdin_cache,
                         "vars": stage_vars, "pipeline": pipeline,
+                        "pipeline_index": pi,
                     })
             elif prog == "find":
                 roots, names, deletes = find_args(argv[1:])
@@ -774,7 +776,8 @@ def analyze(text):
                     hits.append({"kind": "find", "line": " ".join(argv),
                                  "names": names, "roots": roots,
                                  "scratch_paths": find_scratch_shape(argv[1:]),
-                                 "vars": stage_vars, "pipeline": pipeline})
+                                 "vars": stage_vars, "pipeline": pipeline,
+                                 "pipeline_index": pi})
             upstream = raw
     return hits, dir_changed, relinked
 

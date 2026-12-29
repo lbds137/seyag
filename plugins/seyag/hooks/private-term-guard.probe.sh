@@ -333,6 +333,8 @@ run 0 "bypass: assignment in the commit's own prefix" "$PUB" "${T[@]}" -- \
   "SYG_ALLOW_PRIVATE_TERM=1 git commit -m 'add zorbleflux'"
 run 2 "bypass elsewhere in the text does not count" "$PUB" "${T[@]}" -- \
   "echo SYG_ALLOW_PRIVATE_TERM=1; git commit -m 'add zorbleflux'"
+run 2 "bypass last assignment wins (=0)" "$PUB" "${T[@]}" -- \
+  "SYG_ALLOW_PRIVATE_TERM=1 SYG_ALLOW_PRIVATE_TERM=0 git commit -m 'add zorbleflux'"
 
 # =============================================================================
 # Invalid term line

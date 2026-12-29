@@ -10,46 +10,71 @@ the owner approved. The token then counts for that command only:
 
 The same text anywhere else in the command approves nothing: another command
 of a chain, a comment, a quoted string, another program's argument, an
-`export`, or a bare assignment on its own.
+`export`, or a bare assignment on its own. Repeated assignments of the same
+variable follow bash's last-assignment-wins rule.
 """
 
-import shlex
-
-from shell_quotes import command_pipelines, unwrap_runners, wrapped_command_strings
+from shell_quotes import command_pipelines, strip_redirections, unwrap_runners
 
 
-def own_prefix(raw):
+def own_prefix(raw, unwrapped=None):
     """The words of one simple command that come before its program word:
     its assignments and runner words (`env`, `sudo`, `xargs`, ...)."""
-    argv, _ = unwrap_runners(raw)
-    return raw[: len(raw) - len(argv)]
+    if unwrapped is None:
+        unwrapped, _ = unwrap_runners(raw)
+    return raw[: max(0, len(raw) - len(unwrapped))]
 
 
-def key(pipeline):
-    """A hashable form of one `command_pipelines` pipeline."""
-    return tuple(tuple(raw) for raw in pipeline)
-
-
-def approved_pipelines(text, assignment):
-    """The pipelines of `text`, as `key()` values, that `assignment` (the whole
-    word, e.g. "SYG_ALLOW_RM=1") approves."""
-    approved = set()
-    if assignment not in text:
-        return approved
-    for pipeline in command_pipelines(text):
-        if not any(assignment in own_prefix(raw) for raw in pipeline):
-            continue
-        approved.add(key(pipeline))
-        joined = " | ".join(shlex.join(raw) for raw in pipeline)
-        for inner in wrapped_command_strings(joined):
-            approved.update(key(p) for p in command_pipelines(inner))
+def prefix_approves(prefix, assignment):
+    """True when `prefix` leaves `assignment` (e.g. "SYG_ALLOW_RM=1") active
+    for the command, scanning left to right so the last assignment wins."""
+    if not assignment or "=" not in assignment:
+        return False
+    name = assignment.split("=", 1)[0] + "="
+    approved = False
+    for w in prefix:
+        if w.startswith(name):
+            approved = w == assignment
     return approved
 
 
+def carries_bypass(raw, assignment, *, unwrapped=None, argv=None, require_program=True):
+    """True when `raw` carries `assignment` in its own prefix (as
+    `unwrap_runners` reads it, before `_past_env_operands`) and, when
+    `require_program` is True, runs a program rather than only redirections."""
+    if not assignment:
+        return False
+    if unwrapped is None:
+        unwrapped, _ = unwrap_runners(raw)
+    if require_program and (not unwrapped or not strip_redirections(unwrapped if argv is None else argv)):
+        return False
+    return prefix_approves(own_prefix(raw, unwrapped), assignment)
+
+
+def pipeline_approved(pipeline, assignment):
+    """True when any stage of `pipeline` carries `assignment` in its own prefix."""
+    return any(carries_bypass(raw, assignment) for raw in pipeline)
+
+
+def marked_pipelines(text, assignment, body_spans=True):
+    """Return `(pipeline, approved)` pairs for `text` tagged by occurrence."""
+    if not assignment or assignment not in text:
+        return [(p, False) for p in command_pipelines(text, body_spans)]
+    return command_pipelines(text, body_spans, mark=lambda p: pipeline_approved(p, assignment))
+
+
 def unapproved(hits, text, assignment):
-    """`hits` (dicts carrying the `pipeline` they were found in, as
+    """`hits` (dicts carrying `pipeline_index` and `pipeline`, as
     `delete_commands.analyze` builds them) without those `assignment` approves."""
-    approved = approved_pipelines(text, assignment)
-    if not approved:
+    if not hits or not assignment or assignment not in text:
         return hits
-    return [h for h in hits if key(h["pipeline"]) not in approved]
+    tagged = marked_pipelines(text, assignment)
+    approved_idx = {i for i, (_, ok) in enumerate(tagged) if ok}
+    if not approved_idx:
+        return hits
+    return [
+        h for h in hits
+        if (h["pipeline_index"] not in approved_idx
+            if "pipeline_index" in h
+            else not any(ok and p == h["pipeline"] for p, ok in tagged))
+    ]
