@@ -1,0 +1,723 @@
+run-probes: probe timeout: 600s per probe (default)
+PASS  api-credit-ledger
+PASS  ask-command-echo-check
+PASS  ask-pretext-guard
+PASS  ask-pretext-reminder
+PASS  ask-quiet-hours
+PASS  backlog-priority-guard
+PASS  bare-token-binding-reminder
+PASS  blocking-question-channel-check
+PASS  broad-walk-guard
+PASS  cache-rm-redirect
+PASS  claim-shape-guard
+PASS  classifier-ledger
+PASS  clock-stamp-bash-guard
+PASS  clock-stamp-guard
+PASS  command-rules-guard
+PASS  compact-trigger
+PASS  context-block-gate
+PASS  context-size-reminder
+PASS  cwd-drift-guard
+PASS  discard-guard
+PASS  dispatch-posture-gate
+PASS  dispatch-spec-ledger-gate
+PASS  env-print-guard
+PASS  force-push-guard
+PASS  grep-escaped-dollar-guard
+PASS  handback-live-task-gate
+PASS  handoff-pick-check
+PASS  launch-record
+PASS  lesson-claim-check
+PASS  live-checkout-guard
+PASS  local-suite-guard
+PASS  long-job-chain-guard
+FAIL  lossy-pipe-guard (exit 1)
+      PASS  (exit 2)  a piped push past 128 KiB still blocks
+      PASS  (exit 2)  commit piped to tail
+      PASS  (exit 2)  commit piped to grep
+      PASS  (exit 2)  push piped to tail
+      PASS  (exit 2)  push piped to head
+      PASS  (exit 2)  git -C global-flag commit piped
+      PASS  (exit 2)  piped push on the line after another command
+      PASS  (exit 0)  a newline separates a push from a later filtered pipeline
+      PASS  (exit 2)  filter behind a pass-through stage
+      PASS  (exit 2)  commit piped via |& shorthand
+      PASS  (exit 0)  plumbing: commit-tree piped to tail
+      PASS  (exit 0)  plumbing: commit-graph piped to tail
+      PASS  (exit 0)  plumbing: commit-tree behind -C flag
+      PASS  (exit 0)  plumbing: push-all piped to tail
+      PASS  (exit 0)  unpiped commit
+      PASS  (exit 0)  unpiped push
+      PASS  (exit 0)  commit into a pure pass-through
+      PASS  (exit 0)  filter on an unrelated pipeline
+      PASS  (exit 0)  non-git command with a filter
+      PASS  (exit 0)  git log piped to a filter
+      PASS  (exit 0)  commit message merely mentions a pipe
+      PASS  (exit 2)  gh pr checks piped to tail
+      PASS  (exit 2)  gh pr checks piped to head
+      PASS  (exit 2)  gh pr view piped to tail
+      PASS  (exit 2)  gh run list piped to head
+      PASS  (exit 2)  plain gh pr checks piped to tail -5
+      PASS  (exit 0)  wrapper gh:pr-comments, var unset: passes
+      PASS  (exit 2)  wrapper gh:pr-comments, var set: blocks
+      PASS  (exit 0)  wrapper gh:pr-reviews, var unset: passes
+      PASS  (exit 2)  wrapper gh:pr-reviews, var set: blocks
+      PASS  (exit 2)  wrapper gh:pr-comments, SYG spelling: blocks
+      PASS  (exit 0)  opted-in wrapper piped to grep, SYG spelling
+      PASS  (exit 2)  sed -n windowing counts as truncation
+      PASS  (exit 2)  truncator behind a pass-through
+      PASS  (exit 0)  gh pr checks piped to awk predicate
+      PASS  (exit 0)  gh pr checks piped to grep
+      PASS  (exit 0)  gh pr checks piped to grep -c
+      PASS  (exit 0)  opted-in wrapper piped to grep
+      PASS  (exit 0)  gh pr checks unpiped
+      PASS  (exit 2)  gh api comments piped to tail
+      PASS  (exit 0)  gh api runs piped to head is allowed
+      PASS  (exit 0)  truncator on a different segment
+      PASS  (exit 0)  pnpm output piped to head
+      PASS  (exit 2)  odd escaped-quote count, gh rule
+      PASS  (exit 2)  odd escaped-quote count, git rule
+      PASS  (exit 2)  even backslash run, git rule
+      PASS  (exit 2)  even backslash run, push
+      PASS  (exit 2)  even backslash run, gh rule
+      PASS  (exit 2)  backslash before a closing single quote
+      PASS  (exit 2)  quoted substitution hides the commit from the pipe scan
+      PASS  (exit 2)  same via a backtick substitution
+      PASS  (exit 2)  commit beside a ${x:-a #b} in one substitution
+      PASS  (exit 2)  quoted substitution hides the gh read from the pipe scan
+      PASS  (exit 0)  a heredoc BODY inside a span is not a target
+      PASS  (exit 0)  quoted prose in a span is not a target
+      PASS  (exit 0)  a bare heredoc body mentioning a push substitution is data
+      PASS  (exit 2)  unterminated heredoc opener does not truncate a later piped target
+      PASS  (exit 2)  comment-hidden opener does not swallow piped target
+      PASS  (exit 2)  quote-hidden opener does not swallow piped target
+      PASS  (exit 2)  the span scan is command-wide, not per-stage
+      PASS  (exit 0)  a backticked push in single-quoted content is prose
+      PASS  (exit 0)  a $( ) commit in single-quoted content is prose
+      PASS  (exit 2)  the same backticked push in double quotes still blocks
+      PASS  (exit 2)  the same $( ) commit in double quotes still blocks
+      PASS  (exit 2)  skip bypass: $$ is not an ANSI-C opener
+      PASS  (exit 2)  skip bypass: a comment's trailing backslash does not continue it
+      PASS  (exit 2)  skip bypass: a span that ends early cannot desync the quote state
+      PASS  (exit 2)  skip bypass: an apostrophe in a kept heredoc body cannot hide a span
+      PASS  (exit 2)  skip bypass: bash -c executes its single-quoted argument
+      PASS  (exit 2)  skip bypass: eval executes its single-quoted argument
+      PASS  (exit 2)  skip bypass: a real ANSI-C escaped quote cannot hide a live span
+      PASS  (exit 2)  uppercase filter name
+      PASS  (exit 2)  uppercase target command
+      PASS  (exit 2)  uppercase gh target and filter
+      PASS  (exit 2)  leading redirect before the filter
+      PASS  (exit 2)  leading redirect, gh rule
+      PASS  (exit 0)  unrelated command still unaffected
+      PASS  (exit 0)  escaped pipe is a literal, not a stage
+      PASS  (exit 2)  a real pipe still blocks
+      PASS  (exit 2)  escaped filter name still detected
+      PASS  (exit 2)  same on the gh rule
+      PASS  (exit 2)  apostrophes in two double-quoted args
+      PASS  (exit 2)  same shape on the gh rule
+      PASS  (exit 2)  mirror: quotes inside single-quoted
+      PASS  (cpu 40ms)  60 dummy flags, gh side stays well inside the bound
+      PASS  (cpu 39ms)  60 dummy flags, git side stays well inside the bound
+      PASS  (exit 0)  wrapper gh:pr-info, var unset: passes
+      PASS  (exit 2)  wrapper gh:pr-info, var set: blocks
+      PASS  (exit 0)  wrapper gh:ci-gate, var unset: passes
+      PASS  (exit 2)  wrapper gh:ci-gate, var set: blocks
+      PASS  (exit 0)  opted-in wrapper with a predicate
+      PASS  (exit 0)  unlisted write wrapper is out of scope
+      PASS  (exit 0)  a wrapper not in the list passes
+      PASS  (exit 2)  newline/tab-separated list
+      PASS  (exit 2)  opted-in wrapper, uppercase
+      PASS  (exit 2)  opted-in wrapper inside a quoted substitution
+      PASS  (exit 2)  gh --repo before pr checks, truncated
+      PASS  (exit 2)  gh -R shorthand, truncated
+      PASS  (exit 2)  gh --repo before run list, truncated
+      PASS  (exit 0)  gh --repo with a predicate is allowed
+      PASS  (exit 2)  push piped to egrep
+      PASS  (exit 2)  commit piped to fgrep
+      PASS  (exit 2)  push piped to zgrep
+      PASS  (exit 2)  heredoc message + real trailing tail
+      PASS  (exit 2)  INDENTED heredoc + real trailing tail
+      PASS  (exit 2)  UNQUOTED indented heredoc + trailing tail
+      PASS  (exit 0)  here-string is not a heredoc opener to rejoin
+      PASS  (exit 2)  single heredoc rejoins onto an unrelated following statement
+      PASS  (exit 2)  back-to-back heredocs merge onto one scan line
+      PASS  (exit 2)  terminated heredoc before piped heredoc commit + later matching line (M4)
+      PASS  (exit 2)  partly quoted <<E"OF" heredoc inside $(…) + trailing tail
+      PASS  (exit 2)  backtick heredoc on git push + trailing tail
+      PASS  (exit 2)  backtick <<-EOF heredoc on git push + trailing tail
+      PASS  (exit 2)  backtick heredoc commit message + trailing tail
+      PASS  (exit 0)  unpiped backtick heredoc is allowed
+      PASS  (exit 2)  backtick # <<EOF in span + trailing tail
+      PASS  (exit 2)  $(…) # <<EOF in span + trailing tail
+      PASS  (exit 2)  multi-line $(…) on git push + trailing tail
+      PASS  (exit 0)  multi-line $(…) without a target is allowed
+      PASS  (exit 2)  single-quoted $( with trailing # ) does not blank the real pipe
+      PASS  (exit 2)  quoted-paren overrun span does not blank the outer pipe
+      PASS  (exit 2)  mid-word # before a quote does not blank the real pipe
+      PASS  (exit 2)  unquoted $(…) interior holds a push piped to tail
+      PASS  (exit 2)  backtick interior holds a push piped to tail
+      PASS  (exit 2)  gh-rule interior: checks piped to a truncator
+      PASS  (exit 2)  quoted interior holds a push piped to tail (gap closed from main)
+      PASS  (exit 2)  pipe-amp inside a substitution interior blocks
+      PASS  (exit 2)  pipe-amp gh interior blocks
+      PASS  (exit 0)  a quoted mention of a push pipe inside a substitution is prose
+      PASS  (exit 2)  parameter-expansion hash does not blank the later pipe
+      PASS  (exit 2)  mid-word hash with an apostrophed comment does not blank the pipe
+      PASS  (exit 2)  S6: early-end # span does not separate the push from its filter
+      PASS  (exit 2)  S7: nested multi-line span inside the interior keeps one pipeline
+      PASS  (exit 0)  control: a single-line span assignment pipes nothing
+      PASS  (exit 2)  4-level nested $( still surfaces the pushed pipeline
+      PASS  (exit 2)  5-level nested $( with the pipe inside the cap-depth span still surfaces it
+      PASS  (exit 2)  quoted # inside the span keeps the interior scan
+      PASS  (cpu 2462ms, exit 2)  rejoin on 128k <<A openers stays linear (<16000ms CPU)
+      PASS  (cpu 260ms)  20k nested $( around a pushed pipeline stays well inside the bound
+      PASS  (exit 0)  prose quoting a gh read inside a bare heredoc
+      PASS  (exit 0)  fenced git push | tail inside a heredoc body is data
+      PASS  (exit 2)  the SAME text as a real command still blocks
+      PASS  (exit 0)  prose inside an UNQUOTED-delimiter heredoc
+      PASS  (exit 2)  a piped push substituted in an UNQUOTED-delimiter body
+      PASS  (exit 0)  a piped push under a quoted delimiter: not substituted
+      PASS  (exit 2)  sed combined -ne
+      PASS  (exit 2)  sed combined -rn
+      PASS  (exit 2)  sed with -n not first
+      PASS  (exit 2)  sed bare q truncates without -n
+      PASS  (exit 2)  sed Q also truncates
+      PASS  (exit 2)  sed substitution blocked too (cost)
+      PASS  (exit 0)  awk NR truncation is a NAMED gap
+      PASS  (exit 0)  pre-check: pipe but no git token
+      PASS  (exit 0)  pre-check: git commit but no pipe
+      PASS  (exit 2)  pre-check: tokens split across a &&
+      PASS  (exit 2)  check-suite: bash tests/run-probes.sh -j 4 piped to tail
+      PASS  (banner)  check-suite block prints check-suite banner and remedies
+      PASS  (banner)  gh read block keeps its exact gh banner
+      PASS  (exit 2)  check-suite: individual .probe.sh piped to head
+      PASS  (exit 2)  check-suite: pytest piped to tail
+      PASS  (exit 2)  check-suite: vitest piped to sed
+      PASS  (exit 2)  check-suite: python3 -m pytest piped to tail
+      PASS  (exit 2)  check-suite: uv run pytest piped to head
+      PASS  (exit 2)  check-suite: npx vitest piped to tail
+      PASS  (exit 2)  check-suite: cargo test piped to tail
+      PASS  (exit 2)  check-suite: go test piped to head
+      PASS  (exit 2)  check-suite: substitution arm echo "$(pytest -q)" | tail
+      PASS  (exit 2)  check-suite: env-assignment prefix FOO=1 pytest | tail
+      PASS  (exit 2)  check-suite: timeout 600 pytest -q piped to tail
+      PASS  (exit 2)  check-suite: time bash tests/run-probes.sh piped to tail
+      PASS  (exit 2)  check-suite: chained invocation cd x && pytest | tail
+      PASS  (exit 2)  check-suite: ~/ runner prefix piped to tail
+      PASS  (exit 2)  check-suite: $HOME/ runner prefix piped to tail
+      PASS  (exit 2)  check-suite: ${HOME}/ runner prefix piped to tail
+      PASS  (exit 2)  check-suite: ~/ nested runner path piped to tail
+      PASS  (exit 2)  check-suite: $HOME/ nested runner path piped to tail
+      PASS  (exit 2)  check-suite: bash with nested home runner piped to tail
+      PASS  (exit 2)  check-suite: ~/ home-relative probe script piped to tail
+      PASS  (exit 2)  job: ${HOME}/ long-job run piped to tail
+      PASS  (exit 2)  job: $HOME/ nested long-job run piped to tail
+      PASS  (exit 2)  check-suite: command-wide substitution over-block
+      PASS  (exit 0)  check-suite: run-probes piped to grep predicate allowed
+      PASS  (exit 0)  check-suite: run-probes unpiped allowed
+      PASS  (exit 0)  check-suite mention: wc -l x.probe.sh piped to tail
+      PASS  (exit 0)  check-suite mention: ls tests/*.probe.sh piped to head
+      PASS  (exit 0)  check-suite mention: cat pytest.ini piped to head
+      PASS  (exit 0)  check-suite mention: timeout 600 cat pytest.ini to head
+      PASS  (exit 0)  check-suite mention: git log -- jest.config.js to head
+      PASS  (exit 0)  check-suite mention: grep -rn pytest pyproject.toml
+      PASS  (exit 0)  check-suite help read: npx vitest --help | grep | head
+      PASS  (exit 0)  check-suite help read: pytest -h piped to head
+      PASS  (exit 0)  check-suite version read: vitest --version piped to tail
+      PASS  (exit 2)  check-suite help control: npx vitest run (no help flag) | head
+      PASS  (exit 2)  check-suite help control: --help-ish word is not a help flag
+      PASS  (exit 2)  check-suite help control: help read does not exempt git push
+      PASS  (exit 2)  check-suite help control: a probe script ignores --help and runs in full
+      PASS  (exit 2)  check-suite help control: --version beside a span-carried suite still blocks
+      PASS  (exit 0)  check-suite help read: run-probes.sh --help piped to head
+      PASS  (exit 0)  check-suite help read: cargo test --help piped to head
+      PASS  (exit 0)  check-suite help read: go test -h piped to head
+      PASS  (exit 0)  check-suite help read: a flag-runner stage holding a span stays a flag read
+      PASS  (exit 0)  SYG_LOSSY_PIPE_SUITES=0 disables check-suite family
+      PASS  (exit 0)  SYG_LOSSY_PIPE_SUITES=0 disables suite rule in python too
+      PASS  (exit 2)  SYG_LOSSY_PIPE_SUITES=0 keeps gh read rule blocking
+      PASS  (exit 2)  job: long-job run piped to tail
+      PASS  (exit 2)  job: long-job run --heavy piped to grep
+      PASS  (exit 2)  job: path-prefixed runner piped to head
+      PASS  (exit 2)  job: env-prefixed runner piped to awk
+      PASS  (exit 2)  job: SYG_LONG_JOB_CMD alias piped to sed
+      PASS  (exit 2)  job: alias from a path value piped to tail
+      PASS  (exit 2)  job: substitution arm echo "$(long-job run x -- y)" | tail
+      PASS  (banner)  job block prints the long-job runner banner and remedies
+      PASS  (exit 0)  job: long-job run unpiped allowed
+      PASS  (exit 0)  job: long-job run into a pass-through
+      PASS  (exit 0)  job: long-job status is not run
+      PASS  (exit 0)  job: long-job log is not run
+      PASS  (exit 0)  job: argument-position mention allowed
+      PASS  (exit 0)  job: pipe inside the quoted job body
+      PASS  (exit 0)  job: runner words in a quoted for-list item, loop body pipes an echo
+      PASS  (exit 0)  job: runner words in a quoted -d argument, unrelated command piped
+      PASS  (exit 0)  job: runner words in a quoted echo argument piped to head
+      FAIL  (exit 0, expected 2)  job: a real runner in a loop body piped to a filter still blocks
+      PASS  (exit 2)  job: a real runner after an unrelated command still blocks
+      PASS  (exit 0)  job: alias not armed when SYG_LONG_JOB_CMD unset
+      PASS  (exit 0)  SYG_LOSSY_PIPE_JOBS=0 disables the job family
+      PASS  (exit 0)  SYG_LOSSY_PIPE_JOBS=0 disables the job rule in python too
+      PASS  (exit 2)  SYG_LOSSY_PIPE_JOBS=0 keeps the git rule blocking
+      PASS  (exit 0)  state: var unset, listed-shape command passes
+      PASS  (exit 0)  state: empty list passes
+      PASS  (exit 0)  state: whitespace-only list passes (both layers collapse to no list)
+      PASS  (exit 2)  state: listed command piped to tail blocks
+      PASS  (exit 2)  state: grep selection blocks too (rule 1 ANY-filter family)
+      PASS  (exit 2)  state: filter behind a pass-through stage
+      PASS  (exit 2)  state: pipe-amp shorthand
+      PASS  (exit 2)  state: uppercase target and filter
+      PASS  (exit 0)  state: unlisted sibling token passes (exact tokens)
+      PASS  (exit 0)  state: word-prefixed token passes (exact tokens)
+      PASS  (exit 0)  state: unlisted read-only command piped passes
+      PASS  (exit 2)  state: git rule still armed with the list set
+      PASS  (exit 0)  state: filter on a different segment passes
+      PASS  (exit 2)  state: multi-entry list, first entry blocks
+      PASS  (exit 2)  state: multi-entry list, second entry blocks
+      PASS  (exit 2)  state: tab-separated list
+      PASS  (exit 2)  state: newline-separated list
+      PASS  (exit 0)  state: NBSP is not a separator (one dead token, documented)
+      PASS  (exit 0)  state: listed command unpiped passes
+      PASS  (exit 2)  state: regex metachar in token matches literally
+      PASS  (exit 0)  state: re.escape holds: dot does not match another char
+      PASS  (exit 2)  state: one-char token collides with the quote placeholder (accepted, documented)
+      PASS  (exit 2)  state: wrapper-style token mid-invocation
+      PASS  (exit 2)  state: quoted substitution carries the token
+      PASS  (exit 0)  state: quoted prose mentioning the token is data
+      PASS  (exit 2)  state: unquoted prose mention blocks (accepted over-block)
+      PASS  (banner)  state block prints the state-command banner and remedies
+      PASS  (exit 2)  gate: mem-gate | tail && go blocks
+      PASS  (exit 2)  gate: load-gate | grep || exit blocks
+      PASS  (exit 2)  gate: if-condition pipeline blocks
+      PASS  (exit 2)  gate: while-condition pipeline blocks
+      PASS  (exit 2)  gate: negated if-condition blocks
+      PASS  (exit 2)  gate: claude-usage --ok | tail && blocks
+      PASS  (exit 2)  gate: gate-run | sed && blocks
+      PASS  (exit 2)  gate: pass-through stage then filter blocks
+      PASS  (exit 2)  gate: pipe-amp shorthand blocks
+      PASS  (exit 2)  gate: uppercase gate and filter block
+      PASS  (exit 2)  gate: gate later in a chain blocks
+      PASS  (exit 2)  gate: multi-line chain blocks
+      PASS  (exit 2)  gate: knob-listed custom token blocks
+      PASS  (exit 0)  gate: knob replaces the default list
+      PASS  (exit 0)  gate: unlisted custom token passes (knob unset)
+      PASS  (exit 0)  gate: unpiped gate chain passes
+      PASS  (exit 0)  gate: piped gate with no consumer passes
+      PASS  (exit 0)  gate: piped gate ended by semicolon passes
+      PASS  (exit 0)  gate: piped gate ended by newline passes
+      PASS  (exit 0)  gate: piped gate only PRECEDED by && passes
+      PASS  (exit 0)  gate: set -o pipefail before exempts
+      PASS  (exit 0)  gate: set -euo pipefail before exempts
+      PASS  (exit 0)  gate: set -o errexit -o pipefail before exempts
+      PASS  (exit 0)  gate: pipefail set in the same && chain exempts
+      PASS  (exit 2)  gate: pipefail set AFTER the pipeline does not exempt
+      PASS  (exit 2)  gate: set -e without pipefail does not exempt
+      PASS  (exit 0)  gate: toggle off passes
+      PASS  (exit 0)  gate: set-but-empty list passes
+      PASS  (exit 0)  gate: quoted prose is inert data
+      PASS  (exit 0)  gate: sibling token with a dash suffix passes
+      PASS  (exit 0)  gate: gate in argument position of a non-gate stage still needs a filter
+      PASS  (exit 2)  gate: brace group then && blocks
+      PASS  (exit 2)  gate: brace group then || blocks
+      PASS  (exit 2)  gate: brace group as if-condition blocks
+      PASS  (exit 0)  gate: brace group then ; passes
+      PASS  (exit 2)  gate: git family verdict unchanged
+      PASS  (banner)  git family block still prints the git banner
+      PASS  (exit 2)  gate-discard: piped gate; suite launch blocks
+      PASS  (exit 2)  gate-discard: piped gate; long-job launch blocks
+      PASS  (exit 2)  gate-discard: unpiped gate; pytest launch blocks
+      PASS  (exit 2)  gate-discard: knob-listed launch word blocks
+      PASS  (exit 2)  gate-discard: newline form blocks
+      PASS  (exit 2)  gate-discard: launch two segments later blocks
+      PASS  (exit 2)  gate-discard: and-list guards only an echo, then launch blocks
+      PASS  (exit 2)  gate-discard: || true swallows the verdict, then launch blocks
+      PASS  (exit 2)  gate-discard: and-list then newline launch blocks
+      PASS  (exit 0)  gate-discard: && x || exit 1 honours the verdict
+      PASS  (exit 0)  gate-discard: || return 1 honours the verdict
+      PASS  (exit 0)  gate-discard: launch inside the and-or list passes
+      PASS  (exit 2)  gate-discard: set -e does not cover an and-list
+      PASS  (exit 2)  gate-discard: set -e does not cover || true
+      PASS  (exit 2)  gate-discard: set -euo pipefail does not cover an and-list
+      PASS  (exit 0)  gate-discard: set -o errexit before a bare gate passes
+      PASS  (exit 2)  gate-discard: echo rc=$? is not a status test
+      PASS  (exit 2)  gate-discard: echo $? in the and-list is not a status test
+      PASS  (exit 0)  gate-discard: [ $? ] test honours the verdict
+      PASS  (exit 0)  gate-discard: (( $? )) test honours the verdict
+      PASS  (exit 0)  gate-discard: local rc=$? capture honours the verdict
+      PASS  (exit 2)  gate-discard: piped gate's $? is the filter's, not the gate's
+      PASS  (exit 0)  gate-discard: piped gate PIPESTATUS test honours the verdict
+      PASS  (exit 2)  gate-discard: launch after || runs on STOP, blocks
+      PASS  (exit 0)  gate-discard: pipe-less non-gate chain passes
+      PASS  (exit 0)  gate-discard: pipe-less gate chain with no launch passes
+      PASS  (exit 0)  gate-discard: || { echo; exit 1; } group honours the verdict
+      PASS  (exit 0)  gate-discard: multi-line || { ...; exit 1; } group honours
+      PASS  (exit 0)  gate-discard: || { return 1; } group honours the verdict
+      PASS  (exit 0)  gate-discard: ${x} in a group is not its closer
+      PASS  (exit 2)  gate-discard: || { echo; } group without exit blocks
+      PASS  (exit 2)  gate-discard: || ( ...; exit 1 ) subshell does not stop the outer shell
+      PASS  (exit 2)  gate-discard: gate in an if body blocks
+      PASS  (exit 2)  gate-discard: gate in a for body blocks
+      PASS  (exit 0)  gate-discard: if-condition gate still passes
+      PASS  (exit 0)  gate-discard: quoted "$?" test honours the verdict
+      PASS  (exit 0)  gate-discard: quoted rc="$?" capture then test honours
+      PASS  (exit 2)  gate-discard: launch in a for-loop body blocks
+      PASS  (exit 2)  gate-discard: launch in a while body blocks
+      PASS  (exit 0)  gate-discard: if [ $? ] test then exit honours the verdict
+      PASS  (exit 0)  gate-discard: if [[ $? ]] test then exit honours the verdict
+      PASS  (exit 0)  gate-discard: KNOWN GAP bare rc=$? capture with no test is exempt
+      PASS  (exit 2)  gate-discard: launch after an in-list launch blocks
+      PASS  (exit 0)  gate-discard: || exit 1 then two launches passes
+      PASS  (exit 2)  gate-discard: set -e does not cover a negated gate
+      PASS  (exit 0)  gate-discard: piped gate; cat read passes
+      PASS  (exit 0)  gate-discard: gate && launch passes
+      PASS  (exit 0)  gate-discard: gate || exit 1; launch passes
+      PASS  (exit 0)  gate-discard: captured rc=$? then test passes
+      PASS  (exit 0)  gate-discard: set -e before an unpiped gate passes
+      PASS  (exit 2)  gate-discard: set -e alone does not cover a piped gate
+      PASS  (exit 0)  gate-discard: set -eo pipefail covers a piped gate
+      PASS  (exit 0)  gate-discard: gate as an if condition passes
+      PASS  (exit 0)  gate-discard: gate in argument position passes
+      PASS  (exit 0)  gate-discard: toggle off passes
+      PASS  (exit 0)  gate-discard: gate family off passes
+      PASS  (exit 0)  gate-discard: unlisted launch word passes (knob unset)
+      PASS  (exit 0)  gate-discard: if-gate-then-launch in a for body passes
+      PASS  (exit 0)  gate-discard: if-gate-then-launch in a while body passes
+      PASS  (exit 0)  gate-discard: if-gate-then-launch in a multi-line loop passes
+      PASS  (exit 0)  gate-discard: if-gate-then-launch in a then and an else body passes
+      PASS  (exit 0)  gate-discard: wait-for-the-gate loop in a for body passes
+      PASS  (exit 2)  gate-discard: bare gate then launch in a while body blocks
+      PASS  (exit 2)  gate-discard: bare gate in a loop's then body blocks
+      PASS  (exit 2)  gate: piped if-condition in a loop body blocks
+      PASS  (exit 0)  gate-discard: gate && launch in a loop, then a status read passes
+      PASS  (exit 0)  gate-discard: a launch word's help read is not a launch
+      PASS  (exit 2)  gate-discard: a status read does not hide a later launch
+      PASS  (exit 2)  gate-discard: a name starting with a read verb is a launch
+      PASS  (exit 2)  gate-discard: for-in wait loop falling through to launch blocks
+      PASS  (exit 2)  gate-discard: c-style for wait loop falling through blocks
+      PASS  (exit 2)  gate-discard: counted while loop with if-gate break blocks
+      PASS  (exit 2)  gate-discard: until gate || count bound blocks
+      PASS  (exit 2)  gate-discard: until count bound || gate blocks
+      PASS  (exit 2)  gate-discard: while ! gate && count bound blocks
+      PASS  (exit 2)  gate-discard: while count bound && ! gate blocks
+      PASS  (exit 2)  gate-discard: while ! gate with break inside body blocks
+      PASS  (exit 2)  gate-discard: until gate with break inside body blocks
+      PASS  (exit 2)  gate-discard: non-negated while gate exits on STOP, blocks
+      PASS  (exit 2)  gate-discard: piped while ! gate without pipefail blocks
+      PASS  (exit 2)  gate-discard: for loop with && { ok=1; break; } and no guard blocks
+      PASS  (exit 2)  gate-discard: exit in if-gate success arm does not guard failure
+      PASS  (exit 2)  gate-discard: exit in && success arm does not guard failure
+      PASS  (exit 2)  gate-discard: subshell exit after exhausted loop blocks
+      PASS  (exit 2)  gate-discard: || (subshell exit) after exhausted loop blocks
+      PASS  (exit 2)  gate-discard: different gate || exit 1 does not excuse exhausted mem-gate
+      PASS  (exit 2)  gate-discard: discarded fresh gate after exhausted loop blocks
+      PASS  (exit 2)  gate-discard: second unguarded launch after if [ ok = 1 ] ... fi blocks
+      PASS  (exit 2)  gate-discard: second unguarded launch after [ ok = 1 ] && launch; blocks
+      PASS  (exit 2)  gate-discard: bare discarded gate in loop with post-loop exit still blocks
+      PASS  (exit 2)  gate-discard: non-loop unrelated if exit does not honour gate
+      PASS  (exit 0)  gate-discard: my-launch run --help is not a launch
+      PASS  (exit 0)  gate-discard: my-launch --flag --help is not a launch
+      PASS  (exit 0)  gate-discard: my-launch run -h is not a launch
+      PASS  (exit 0)  gate-discard: long-job run --help is not a launch
+      PASS  (exit 0)  gate-discard: long-job run -h is not a launch
+      PASS  (exit 0)  gate-discard: long-job run --version is not a launch
+      PASS  (exit 2)  gate-discard: long-job --help after -- still blocks
+      PASS  (exit 2)  gate-discard: my-launch --help in later pipe stage still blocks
+      PASS  (exit 2)  gate-discard: my-launch -- --help still blocks
+      PASS  (exit 2)  gate-discard: probe script ignores --help, still blocks
+      PASS  (exit 2)  gate-discard: pytest --help in later pipe stage still blocks
+      PASS  (exit 0)  gate-discard: strictly unbounded while ! gate passes
+      PASS  (exit 0)  gate-discard: strictly unbounded until gate passes
+      PASS  (exit 0)  gate-discard: bounded loop && { ok=1; break; } with || exit 1 passes
+      PASS  (exit 0)  gate-discard: bounded loop multi-line brace group with || exit 1 passes
+      PASS  (exit 0)  gate-discard: bounded loop with last-try && exit 1 passes
+      PASS  (exit 0)  gate-discard: bounded loop with if last-try exit 1 passes
+      PASS  (exit 0)  gate-discard: bounded loop with post-loop if ok != 1 exit 1 passes
+      PASS  (exit 0)  gate-discard: bounded loop with || { echo; exit 1; } passes
+      PASS  (exit 0)  gate-discard: bounded loop with [ ok = 1 ] && launch passes
+      PASS  (exit 0)  gate-discard: bounded loop with if [ ok = 1 ]; then launch; fi passes
+      PASS  (exit 0)  gate-discard: bounded loop followed by fresh gate || exit 1 passes
+      PASS  (exit 0)  gate-discard: bounded loop followed by fresh gate && launch passes
+      PASS  (exit 0)  gate-discard: while count && ! gate with post-loop exit 1 passes
+      PASS  (exit 0)  gate-discard: negated if ! gate with exit in then arm passes
+      PASS  (exit 2)  gate-discard: exit in negated gate || success arm does not guard failure
+      PASS  (exit 2)  gate-discard: || true in loop discards verdict despite && ok=1
+      PASS  (exit 0)  gate-discard: redirected brace closer inside bounded loop passes
+      PASS  (exit 2)  gate-discard: negated gate && launch runs on STOP, blocks
+      PASS  (exit 2)  gate-discard: negated gate && launch inside loop blocks
+      PASS  (exit 0)  gate-discard: piped while ! gate with pipefail passes
+      PASS  (exit 2)  gate-discard: nested loop break 2 breaks outer while ! gate, blocks
+      PASS  (exit 2)  gate-discard: bounded select loop falling through blocks
+      PASS  (exit 2)  gate-discard: subshell-wrapped loop exit does not guard outer launch
+      PASS  (banner)  gate-discard block prints its banner and remedies
+      PASS  (banner)  gate-discard banner shows the piped PIPESTATUS remedy
+      PASS  (exit 2)  gate: newline after a pipe still blocks git
+      PASS  (exit 2)  gate: newline after a pipe blocks a consumed gate
+      PASS  (exit 2)  gate: parenthesised group then && blocks
+      PASS  (exit 0)  gate: || true is not a consumer
+      PASS  (exit 0)  gate: || : is not a consumer
+      PASS  (exit 2)  gate: || true && go still consumes the status
+      PASS  (exit 2)  gate: elif condition blocks
+      PASS  (exit 2)  gate: until condition blocks
+      PASS  (exit 2)  gate: negated chain head blocks
+      PASS  (exit 2)  gate: subshell then && blocks
+      PASS  (exit 2)  gate: path-qualified gate blocks
+      PASS  (banner)  gate block prints the gate banner and remedies
+      PASS  (exit 2)  rewrite: knob 0 blocks with empty stdout
+      PASS  (exit 2)  rewrite: knob unset blocks with empty stdout
+      PASS  (exit 2)  rewrite: git
+      PASS  (exit 2)  rewrite: gh
+      PASS  (exit 2)  rewrite: suite
+      PASS  (exit 2)  rewrite: job
+      PASS  (exit 2)  rewrite: --lines N
+      PASS  (exit 2)  rewrite: head
+      PASS  (exit 2)  rewrite: |&
+      PASS  (exit 2)  rewrite: no blanks around the pipe
+      PASS  (exit 2)  rewrite: default count, tail
+      PASS  (exit 2)  rewrite: default count, head
+      PASS  (exit 2)  rewrite: largest count
+      PASS  (exit 2)  rewrite: quoted text that looks like the pipe is untouched
+      PASS  (exit 2)  rewrite: ANSI-C quoted text is untouched
+      PASS  (exit 2)  no rewrite: escaped quote inside ANSI-C quotes (the scan over-blocks it)
+      PASS  (exit 2)  rewrite: heredoc message plus the real tail
+      PASS  (exit 2)  rewrite: only the guilty tail of two is swapped
+      PASS  (exit 2)  rewrite: trailing newlines survive
+      PASS  (exit 2)  rewrite: && before the pipeline
+      PASS  (exit 2)  no rewrite: status consumed by &&
+      PASS  (exit 2)  no rewrite: status consumed by ||
+      PASS  (exit 2)  no rewrite: if condition
+      PASS  (exit 2)  no rewrite: substitution
+      PASS  (exit 2)  no rewrite: subshell
+      PASS  (exit 2)  no rewrite: brace group
+      PASS  (exit 2)  no rewrite: loop body
+      PASS  (exit 2)  no rewrite: negated pipeline
+      PASS  (exit 2)  no rewrite: exec
+      PASS  (exit 2)  no rewrite: tail -n +5
+      PASS  (exit 2)  no rewrite: tail -f
+      PASS  (exit 2)  no rewrite: tail -c 50
+      PASS  (exit 2)  no rewrite: tail -5f
+      PASS  (exit 2)  no rewrite: tail with a file operand
+      PASS  (exit 2)  no rewrite: count 0
+      PASS  (exit 2)  no rewrite: count 100000
+      PASS  (exit 2)  no rewrite: grep
+      PASS  (exit 2)  no rewrite: redirect
+      PASS  (exit 2)  no rewrite: a further pipe
+      PASS  (exit 2)  no rewrite: background
+      PASS  (exit 2)  no rewrite: line continuation then &&
+      PASS  (exit 2)  no rewrite: two guilty pipelines
+      PASS  (exit 2)  no rewrite: clobber redirect to a file named tail
+      PASS  (exit 2)  no rewrite: PATH set in the command
+      PASS  (exit 2)  no rewrite: PATH unset in the command
+      PASS  (exit 2)  no rewrite: keep-tail is not on PATH
+      PASS  (exit 2)  no rewrite: unterminated heredoc
+      PASS  (exit 2)  no rewrite: open quote
+      PASS  (exit 2)  rewrite: an escaped pipe is not a stage
+      PASS  (exit 2)  no rewrite: more than 8 candidate stages
+      PASS  (exit 2)  no rewrite: over 100000 characters
+      PASS  (exit 2)  no rewrite: a state command
+      PASS  (exit 2)  no rewrite: gate
+      PASS  (exit 2)  no rewrite: gate discard
+      PASS  (exit 2)  no rewrite: a git tail beside a gate block
+      PASS  (exit 2)  keep-tail does not hide a gate from &&
+      PASS  (exit 2)  keep-tail does not hide a gate from if
+      PASS  (exit 2)  keep-tail does not hide a gate discard
+      PASS  (exit 0)  keep-tail on git output passes
+      PASS  (exit 2)  t614: filtered push in subst inside bash heredoc blocks
+      PASS  (exit 2)  t614: filtered push in subst inside cat|sh heredoc blocks
+      PASS  (exit 2)  t614: filtered push in subst inside nested bash heredoc blocks
+      PASS  (exit 2)  t614: filtered push in subst inside eval cat heredoc blocks
+      PASS  (exit 2)  t614: filtered push in subst inside nested eval cat heredoc blocks
+      PASS  (exit 2)  t614: unbalanced apostrophe before subst in bash heredoc still blocks
+      PASS  (exit 2)  t614: unquoted bash heredoc with single-quoted subst blocks
+      PASS  (exit 0)  t614: data heredoc cat <<'EOF' with filtered push in subst passes
+      PASS  (exit 0)  t614: data heredoc echo $(cat <<'EOF') with filtered push in subst passes
+      PASS  (exit 2)  no rewrite: input x\u0000 | tail -5
+      PASS  (exit 2)  no rewrite: input x | tail -5\ud800
+      PASS  (exit 2)  no rewrite: input x | tail -5","description":"\ud800
+      PASS  (banner)  names keep-tail: git push | tail -5
+      PASS  (banner)  names keep-tail: gh pr checks 5 | tail -5
+      PASS  (banner)  names keep-tail: pytest -q | tail -5
+      PASS  (banner)  names keep-tail: long-job run x -- make | tail -5
+      PASS  (exit 0)  non-Bash tool passes
+      PASS  (exit 0)  malformed tool-input fails open
+      PASS  (exit 0)  empty stdin fails open
+      
+      1 probe(s) FAILED
+PASS  memory-route-gate
+PASS  owner-command-shape-check
+PASS  pipe-status-guard
+PASS  pr-body-ref-gate-written
+PASS  pr-body-ref-gate
+PASS  pr-merge-review-check-review
+PASS  pr-merge-review-check
+PASS  pr-monitor-reminder
+PASS  pr-parity-gate
+PASS  private-term-guard
+PASS  promise-ledger-check
+PASS  publish-gate
+PASS  push-bypass-guard
+PASS  push-tree-guard
+PASS  python-heredoc-edit-guard
+PASS  queued-message-receipt
+PASS  quoted-cmdsub-guard
+PASS  recursive-rm-guard
+PASS  repo-declaration-guard
+PASS  role-file-size-guard
+PASS  role-start
+PASS  route-check
+PASS  run
+PASS  section-write-guard
+PASS  self-matching-pattern-guard
+PASS  session-start
+PASS  session-url-gate
+PASS  status-claim-cite
+PASS  subagent-alias-notice
+PASS  temporal-marker-guard
+PASS  turn-end-shape-gate
+PASS  unchecked-admission-gate
+PASS  upstream-submission-guard
+PASS  worktree-branch-guard
+PASS  advisor-skill
+PASS  agy-adapter
+PASS  agy-extract
+PASS  agy-plugin-build
+PASS  agy-transcript
+PASS  api-credit
+PASS  backlog-lint
+PASS  backlog-md
+PASS  branch-sweep
+PASS  branch-switch
+PASS  brief-fields
+PASS  card-fate
+PASS  change-class
+PASS  changelog-format
+PASS  checkout-hold
+PASS  chrome-loss-scan
+PASS  classifier-denials
+PASS  claude-role-archive
+PASS  claude-role-escapes
+PASS  claude-role-json
+PASS  claude-role
+PASS  claude-usage
+PASS  cloud-gate
+PASS  cloud-guard
+PASS  cloud-setup
+PASS  commit-location
+PASS  config-env
+PASS  config-hermeticity
+PASS  config-reference
+PASS  context-audit
+PASS  context-block
+PASS  control-chars
+PASS  coupling-lint
+PASS  cpu-time
+PASS  delegation-hang-canary
+PASS  delegation-step0
+PASS  doc-lint
+PASS  docs-coverage
+PASS  driver-busy-hours
+PASS  driver-clone
+PASS  driver-retire-remote
+PASS  driver-retire-resume
+PASS  driver-retire-review
+PASS  driver-retire
+PASS  event-bundle
+PASS  fixup-push-shapes
+PASS  fixup-push
+PASS  gate-lock
+PASS  gate-run
+PASS  gate-sandbox
+PASS  git-hooks
+PASS  harness-coverage
+PASS  homes-check
+PASS  hook-wiring
+PASS  json-line-readers
+PASS  keep-tail
+PASS  keys
+PASS  lines-check
+PASS  lint-checks-doc
+PASS  load-gate
+PASS  long-job-chain-check
+PASS  long-job
+PASS  mem-gate
+PASS  mem-pressure-log
+PASS  mem-watch
+PASS  mining-coverage
+PASS  mutation-canary
+PASS  parity-matrix-lint
+PASS  pin-actions
+PASS  pipe-early-exit
+PASS  plugin-release-check
+PASS  pr-body-check
+PASS  pr-ci-wait
+PASS  pr-closeout
+PASS  pr-fast-forward
+PASS  pr-open
+PASS  pr-state
+PASS  prepush-direct
+PASS  prepush-pr-state
+PASS  prepush-secrets
+PASS  price-table
+PASS  probe-red-check
+PASS  probe-timeout
+PASS  proc-scan
+PASS  process-baseline
+PASS  python-isolation
+PASS  railway-ops
+PASS  relay-ruling
+PASS  release-notes-check
+PASS  removed-identifier-sweep
+PASS  replay-hook
+PASS  replay-stop-hook
+PASS  repo-preset
+PASS  resource-profile
+PASS  review-workflow-diff-fetch
+PASS  review-workflow-draft
+PASS  review-workflow-guard
+PASS  review-workflow-postmerge
+PASS  review-workflow-reviewer-guard
+PASS  review-workflow-route
+PASS  review-workflow-zai-gate
+PASS  reviewer-agent
+PASS  run-probes-runner
+PASS  safe-clean
+PASS  safe-worktree-clean-apply-hold
+PASS  safe-worktree-clean-blast-radius
+PASS  safe-worktree-clean-eligible
+PASS  safe-worktree-clean-hold-refs
+PASS  safe-worktree-clean-keep
+PASS  safe-worktree-clean-roots
+PASS  safe-worktree-clean
+PASS  scanner-parity
+PASS  scope-drift
+PASS  scratch-dir
+PASS  security-sweep
+PASS  session-context
+PASS  session-events
+PASS  session-extract
+PASS  session-log
+PASS  session-stalled
+PASS  seyag-git-hooks
+PASS  shell-state
+PASS  shell-syntax
+PASS  shell_quotes
+PASS  shellcheck-gate
+PASS  skill-body-cap
+PASS  skill-name-lint
+PASS  split-scout
+PASS  statusline-reuse
+PASS  statusline
+PASS  store-lint
+PASS  suite-time
+PASS  test-tiers
+PASS  tr-locale
+PASS  usage-sweep
+PASS  week-burn-window
+PASS  whitespace-only-diff
+PASS  worker-sandbox
+PASS  worker-tree-check
+PASS  worktree-backup-prune
+PASS  worktree-gitfile-check
+PASS  worktree-transfer
+PASS  zai-usage
+---
+209 passed, 1 failed (of 210)
