@@ -16,9 +16,10 @@ lib/claim-shapes.sh, sourced by ONE bash fork, the fence stripper, the
 Acceptance-heading narrowing, and the ack-once-per-UTC-day state), plus the
 three block banners (the old wrapper's stderr heredocs, assembled here).
 
-The bash `-F`/`-b` short-flag helpers moved in whole: find_body_file_flag
-keeps its `grep -obP` byte-offset fallback for the python-exits-nonzero
-path, and has_gh_pr_short_flag keeps its masked-view grep.
+The bash `-F`/`-b` short-flag helpers moved in whole: has_gh_pr_short_flag
+keeps its masked-view grep. Unexpected errors out of `_find_body_file_flag`,
+`_command_view`, and `_has_gh_pr_short_flag` propagate to the check runner
+and fail closed under `run.sh` (`lib/fail_closed.py`).
 
 This file is ALSO exec'd directly by the wrapper's `--check <body-file>`
 preflight (`python3 -I -B checks/pr-body-ref-gate.py --check`, body text on
@@ -162,11 +163,6 @@ _INLINE_FIELD_LADDER_RE = (
     r"""(-f|-F|--field|--raw-field)[[:space:]]+body='\K[^']*""",
     r"""(-f|-F|--field|--raw-field)[[:space:]]+body=\K\S+""",
 )
-# find_body_file_flag's bash grep -obP fallback (python3-exits-nonzero path).
-_FB_LONG_RE = r"--body-file(?:=|[[:blank:]]+)[^\s&|;()<>]+"
-_FB_SHORT_RE = (
-    GH_PR_CMD_PREFIX + r"(?:[^\n;&|]*[[:space:]])?\K-F(?:=|[[:blank:]]*)[^\s&|;()<>]+"
-)
 _FB_SHORT_TEST_RE = GH_PR_CMD_PREFIX + r"-(b|F)"
 
 
@@ -248,48 +244,7 @@ def _find_body_file_flag(cmd, gh_write):
     if "--body-file" not in cmd:
         if "-F" not in cmd or not gh_write:
             return None
-    try:
-        return _find_flag_py(cmd, gh_write)
-    except Exception:
-        pass
-    # The helper's python-exits-nonzero path: the raw byte-offset scan, only
-    # for a command with none of the characters that make it unsafe.
-    if any(ch in cmd for ch in "'\"`#\\") or "<<" in cmd or "$(" in cmd:
-        return None
-    lines = []
-    _rc, out = _grep(["-obP", "--", _FB_LONG_RE], _enc(cmd))
-    if out:
-        lines.append(out.decode("utf-8", "surrogateescape").rstrip("\n"))
-    if gh_write:
-        _rc, out = _grep(["-obP", "--", _FB_SHORT_RE], _enc(cmd))
-        if out:
-            lines.append(out.decode("utf-8", "surrogateescape").rstrip("\n"))
-    best_offset = -1
-    best_match = ""
-    for line in "\n".join(lines).split("\n"):
-        if not line:
-            continue
-        offset, _sep, match = line.partition(":")
-        try:
-            off = int(offset)
-        except ValueError:
-            continue
-        if off > best_offset:
-            best_offset = off
-            best_match = match
-    if not best_match:
-        return None
-    if best_match.startswith("--body-file"):
-        rest = best_match[len("--body-file"):]
-    elif best_match.startswith("-F"):
-        rest = best_match[len("-F"):]
-    else:
-        return None
-    if rest.startswith("="):
-        return (False, rest[1:])
-    if rest[:1] in (" ", "\t"):
-        return (True, rest.lstrip(" \t"))
-    return (False, rest)
+    return _find_flag_py(cmd, gh_write)
 
 
 _RESOLVE_QUOTED_RE = (
@@ -405,48 +360,45 @@ def _command_view(cmd, cwd):
     command with a body word (see `_is_pr_write`); a read such as `gh pr
     view` takes no snapshot.
 
-    A walk or import that raises gives names {}, no snapshots, so the
-    environment decides every name and nothing is written."""
+    A walk or import that raises propagates so the runner fails closed under
+    `run.sh` (`lib/fail_closed.py`)."""
     recorded = {}
     snapshots = []
 
-    try:
-        from prose_skip import prose_skip_safe
-        from shell_state import State, apply_dir_builtin, expand_home, expand_vars, walk
-        from written_files import WriteLog
+    from prose_skip import prose_skip_safe
+    from shell_state import State, apply_dir_builtin, expand_home, expand_vars, walk
+    from written_files import WriteLog
 
-        log = WriteLog(cmd)
+    log = WriteLog(cmd)
 
-        def run_command(argv, state, ctx):
-            if _is_pr_write(argv):
-                for i, word in enumerate(argv):
-                    if not word.startswith(("--body-file", "-F")):
-                        continue
-                    scanned = [word]
-                    if word in ("--body-file", "-F") and i + 1 < len(argv):
-                        scanned.append(argv[i + 1])
-                    for text in scanned:
-                        for name in _body_word_names(text):
-                            val = (
-                                None
-                                if state.vars_disabled
-                                else state.vars.get(name, _ABSENT)
-                            )
-                            recorded.setdefault(name, []).append(val)
-                words = tuple(expand_home(expand_vars(w, state)) for w in argv)
-                snapshots.append((state.cwd, state.unknown, dict(log.written), words))
-            log.record(argv, state)
-            apply_dir_builtin(argv, state)
+    def run_command(argv, state, ctx):
+        if _is_pr_write(argv):
+            for i, word in enumerate(argv):
+                if not word.startswith(("--body-file", "-F")):
+                    continue
+                scanned = [word]
+                if word in ("--body-file", "-F") and i + 1 < len(argv):
+                    scanned.append(argv[i + 1])
+                for text in scanned:
+                    for name in _body_word_names(text):
+                        val = (
+                            None
+                            if state.vars_disabled
+                            else state.vars.get(name, _ABSENT)
+                        )
+                        recorded.setdefault(name, []).append(val)
+            words = tuple(expand_home(expand_vars(w, state)) for w in argv)
+            snapshots.append((state.cwd, state.unknown, dict(log.written), words))
+        log.record(argv, state)
+        apply_dir_builtin(argv, state)
 
-        class _Ctx:
-            def __init__(self):
-                self.visited = set()
-                self.leftovers = []
+    class _Ctx:
+        def __init__(self):
+            self.visited = set()
+            self.leftovers = []
 
-        walk(log.text, 0, State(cwd, payload_cwd=cwd), _Ctx(), run_command,
-             skip_single_quoted_spans=prose_skip_safe(cmd))
-    except Exception:
-        return _View({}, [])
+    walk(log.text, 0, State(cwd, payload_cwd=cwd), _Ctx(), run_command,
+         skip_single_quoted_spans=prose_skip_safe(cmd))
     names = {}
     for name, values in recorded.items():
         if all(v is _ABSENT for v in values):
@@ -602,21 +554,18 @@ def _has_gh_pr_short_flag(cmd, cmd_joined):
     if not re.search(r"\s-b", cmd, re.ASCII) and not re.search(r"\s-F", cmd,
                                                                re.ASCII):
         return False
-    try:
-        chunks = []
+    chunks = []
 
-        def emit(text, depth):
-            chunks.append(masked_view(text, join_continuations=True) + "\n")
-            if depth < MAX_WRAPPER_DEPTH:
-                for inner in wrapped_command_strings(text):
-                    emit(inner, depth + 1)
+    def emit(text, depth):
+        chunks.append(masked_view(text, join_continuations=True) + "\n")
+        if depth < MAX_WRAPPER_DEPTH:
+            for inner in wrapped_command_strings(text):
+                emit(inner, depth + 1)
 
-        emit(cmd, 0)
-        if any(_argv_has_short_flag(a) for a in simple_commands(cmd)):
-            chunks.append("gh pr create -b\n")
-        masked = "".join(chunks)
-    except Exception:
-        masked = cmd_joined
+    emit(cmd, 0)
+    if any(_argv_has_short_flag(a) for a in simple_commands(cmd)):
+        chunks.append("gh pr create -b\n")
+    masked = "".join(chunks)
     rc, _out = _grep(["-P", "--", _FB_SHORT_TEST_RE], _enc(masked))
     return rc == 0
 

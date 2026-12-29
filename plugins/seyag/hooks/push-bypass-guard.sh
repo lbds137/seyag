@@ -93,7 +93,8 @@
 #   limit of 3 s or less always blocks.
 #
 # FAIL-OPEN / FAIL-CLOSED: no jq/python3 or unparsable JSON -> exit 0. An
-#   internal python error exits 1, which run.sh blocks on (events.json
+#   internal python error (other than SyntaxError, which stays fail-open per
+#   lib/fail_closed.py) exits 1, which run.sh blocks on (events.json
 #   "onFailure": "block"). Without jq only this fork path passes: event-bundle
 #   mode calls check() in-process, needs no jq and still judges.
 #

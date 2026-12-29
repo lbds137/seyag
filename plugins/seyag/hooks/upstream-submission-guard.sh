@@ -203,8 +203,10 @@
 #     ARE FOUND) is judged against every state the text visits, so a later
 #     `cd` into a fork can over-block it.
 #
-# FAIL-OPEN: no jq/python3, unparsable JSON or command, an internal python
-# error, or no own-owner information → exit 0 (allow). A command with
+# FAIL-OPEN / FAIL-CLOSED: no jq/python3, unparsable JSON or command, or no
+# own-owner information → exit 0 (allow). An internal python error (other than
+# SyntaxError) propagates through the check runner and blocks under `run.sh`
+# (`events.json` `"onFailure": "block"`). A command with
 # no WORD-BOUNDED `gh` mention skips straight past a cheap bash prefilter
 # without spawning python — the sub-100ms path for the overwhelming majority
 # of commands ("night", "high" and similar words that merely CONTAIN the

@@ -849,6 +849,18 @@ assert_out "except Exception (non-empty record): names git did not answer" prese
 assert_out "except Exception (non-empty record): names diff" present "diff"
 run 1 "except Exception with empty git record propagates non-zero exit (1)" "$WORK" SHIM_RECORD=0 -- \
   "git commit -m clean"
+
+SYN_DIR="$TMP/syn_copy"
+mkdir -p "$SYN_DIR/lib/checks"
+cp "$HOOK" "$SYN_DIR/session-url-gate.sh"
+cp "$SCRIPT_DIR"/lib/*.py "$SYN_DIR/lib/"
+cp "$SCRIPT_DIR"/lib/checks/*.py "$SYN_DIR/lib/checks/"
+cat >"$SYN_DIR/lib/outbound.py" <<'PYEOF'
+def broken(:
+PYEOF
+HOOK="$SYN_DIR/session-url-gate.sh"
+run 0 "SyntaxError in lazily imported lib stays fail-open (exit 0)" "$WORK" -- \
+  "git commit -m clean"
 HOOK="$ORIG_HOOK"
 
 if [ "$FAILURES" -ne 0 ]; then

@@ -681,12 +681,9 @@ def scan_invocations(text):
     for _ in range(MAX_WRAPPER_DEPTH):
         nxt_strs = []
         for s in level_strs:
-            try:
-                for w in wrapped_command_strings(s):
-                    view_parts.append(_quote_stripped_view(w))
-                    nxt_strs.append(w)
-            except Exception:
-                pass
+            for w in wrapped_command_strings(s):
+                view_parts.append(_quote_stripped_view(w))
+                nxt_strs.append(w)
         level_strs = nxt_strs
         if not level_strs:
             break
@@ -1196,19 +1193,13 @@ def deep_wrapper_args(text):
     for _ in range(MAX_WRAPPER_DEPTH):
         nxt = []
         for s in strings:
-            try:
-                nxt.extend(wrapped_command_strings(s))
-            except Exception:
-                pass
+            nxt.extend(wrapped_command_strings(s))
         strings = nxt
         if not strings:
             return []
     deep = []
     for s in strings:
-        try:
-            deep.extend(wrapped_command_strings(s))
-        except Exception:
-            pass
+        deep.extend(wrapped_command_strings(s))
     return deep
 
 
@@ -1281,22 +1272,14 @@ def extract(text):
     off an over-arm — a false block with no way out, or a lookup against a
     repo or selector a textual scan guessed at.
     """
-    try:
-        merges, numberless, first_flag, repo, selector, invoke_count, \
-            selector_repo, numberless_count, chdir, fanout, unresolvable, \
-            branchmove = scan_invocations(text)
-    except Exception:
-        return legacy_scan(text) + (
-            False, "", "", 0, "", 0, False, False, False, False
-        )
+    merges, numberless, first_flag, repo, selector, invoke_count, \
+        selector_repo, numberless_count, chdir, fanout, unresolvable, \
+        branchmove = scan_invocations(text)
     root_hit = False
-    try:
-        if root_sub_merge(text):
-            root_hit = True
-            unresolvable = True
-            invoke_count = max(invoke_count, 1)
-    except Exception:
-        pass
+    if root_sub_merge(text):
+        root_hit = True
+        unresolvable = True
+        invoke_count = max(invoke_count, 1)
     if merges:
         number, flag = merges[0]
         return number, flag, [m[0] for m in merges], numberless, repo, \
@@ -1364,7 +1347,7 @@ def check(payload_text):
     # --- payload ----------------------------------------------------------
     try:
         payload = json.loads(payload_text)
-    except Exception:
+    except ValueError:
         return allow
     payload = json_fields.normalize_surrogates(payload)
     if not isinstance(payload, dict):
@@ -1408,14 +1391,7 @@ def check(payload_text):
         return allow
 
     # --- extraction -------------------------------------------------------
-    try:
-        fields = extract(cmd) if _SYG_LIBS_LOADED else None
-    except Exception:
-        # The whole extraction, not just one stage — the old except branch
-        # fell back rather than arming nothing.
-        fields = None
-    if fields is None:
-        fields = _legacy_fields(cmd)
+    fields = extract(cmd) if _SYG_LIBS_LOADED else _legacy_fields(cmd)
     (number, flag, all_numbers, numberless, repo_arg, selector,
      invoke_count, selector_repo, numberless_count, chdir, fanout,
      unresolvable, branchmove) = fields

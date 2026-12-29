@@ -137,9 +137,11 @@
 #     an EARLIER Bash tool call is invisible; the other sibling gaps about
 #     subshell scope, run-time values and stdin-fed operands apply here too.
 #
-# FAIL-OPEN: no jq/python3/git, unparsable JSON or command, or an internal
-# python error → exit 0 (allow). A command with no WORD-BOUNDED `gh` mention
-# skips straight past a cheap bash prefilter without spawning python.
+# FAIL-OPEN / FAIL-CLOSED: no jq/python3 or unparsable JSON → exit 0 (allow).
+# An internal python error exits non-zero (blocking under events.json
+# "onFailure": "block" and run.sh fail-closed). A command with no WORD-BOUNDED
+# `gh` mention skips straight past a cheap bash prefilter without spawning
+# python.
 #
 # The command goes to python on fd 3, never through the environment: Linux
 # caps one env string at 128 KiB (MAX_ARG_STRLEN). Python's own stderr is
@@ -582,30 +584,27 @@ def parse_github_remote_url(url):
     candidate (contains "github", case-insensitive, after stripping a
     leading www./ssh.), else None. Userinfo (a token) is discarded, never
     returned or logged."""
-    try:
-        if "://" in url:
-            m = re.match(r"^\w+://(?:[^@/]+@)?([^/:]+)(?::\d+)?/(.+)$", url)
-            if not m:
-                return None
-            host, path = m.group(1), m.group(2)
-        else:
-            m = re.match(r"^(?:[^@/]+@)?([^:/]+):(.+)$", url)
-            if not m:
-                return None
-            host, path = m.group(1), m.group(2)
-        host = host.lower()
-        host = re.sub(r"^(www\.|ssh\.)", "", host)
-        if "github" not in host:
+    if "://" in url:
+        m = re.match(r"^\w+://(?:[^@/]+@)?([^/:]+)(?::\d+)?/(.+)$", url)
+        if not m:
             return None
-        path = path.rstrip("/")
-        if path.endswith(".git"):
-            path = path[: -len(".git")]
-        parts = path.split("/")
-        if len(parts) != 2 or not parts[0] or not parts[1]:
+        host, path = m.group(1), m.group(2)
+    else:
+        m = re.match(r"^(?:[^@/]+@)?([^:/]+):(.+)$", url)
+        if not m:
             return None
-        return (parts[0], parts[1])
-    except Exception:
+        host, path = m.group(1), m.group(2)
+    host = host.lower()
+    host = re.sub(r"^(www\.|ssh\.)", "", host)
+    if "github" not in host:
         return None
+    path = path.rstrip("/")
+    if path.endswith(".git"):
+        path = path[: -len(".git")]
+    parts = path.split("/")
+    if len(parts) != 2 or not parts[0] or not parts[1]:
+        return None
+    return (parts[0], parts[1])
 
 
 def git_argv(dir_, git_dir, work_tree):
@@ -627,7 +626,7 @@ def git_run(base, *args):
             base + list(args),
             capture_output=True, text=True, errors="replace", timeout=5,
         )
-    except Exception:
+    except (OSError, subprocess.SubprocessError):
         return None
     return r.stdout if r.returncode == 0 else None
 
@@ -919,7 +918,11 @@ print(":".join(sorted(slugs)))
 print("1" if create_unresolvable else "0")
 print("1" if other_unresolvable else "0")
 PYEOF
-) || exit 0
+) || PY_RC=$?
+if [ "${PY_RC:-0}" -ne 0 ]; then
+  [ "$PY_RC" -eq 2 ] && exit 1
+  exit "$PY_RC"
+fi
 
 [ -n "$RESULT" ] || exit 0
 
