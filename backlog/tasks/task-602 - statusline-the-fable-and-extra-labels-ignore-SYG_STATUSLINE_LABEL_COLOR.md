@@ -1,7 +1,7 @@
 ---
 id: TASK-602
 title: 'statusline: the fable and extra labels ignore SYG_STATUSLINE_LABEL_COLOR'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-26T01:15:00Z'
 labels: []
@@ -18,7 +18,7 @@ Evidence (reading of origin/main, 2026-12-25 ~20:25 local): plugins/seyag/lib/st
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 With the option set, fable and extra draw in the label colour like 5h and wk
-- [ ] #2 With it unset, output is identical to today
-- [ ] #3 One probe row per label with the option set and one unset; docs and changelog updated
+- [x] #1 With the option set, fable and extra draw in the label colour like 5h and wk
+- [x] #2 With it unset, output is identical to today
+- [x] #3 One probe row per label with the option set and one unset; docs and changelog updated
 <!-- AC:END -->

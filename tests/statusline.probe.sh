@@ -1228,6 +1228,14 @@ grep -qF "fable: ${esc}[0m${esc}[31m${esc}[1m89%!${esc}[0m" <<< "$raw" \
 raw=$(nr "$(plan_in 50 56)" SYG_STATUSLINE_CRITICAL_MARK=0)
 grep -qF "fable: ${esc}[0m${esc}[31m89%${esc}[0m" <<< "$raw" && ! grep -qF '89%!' <<< "$raw" \
     && ok "critical mark: SYG_STATUSLINE_CRITICAL_MARK=0 leaves the fable cap unmarked" || bad "critical mark fable off: $raw"
+# TASK-602: the fable label takes the opt-in label colour like 5h: and wk:; unset keeps the gray bytes.
+fb_set 50
+raw=$(nr "$(plan_in 50 56)" SYG_STATUSLINE_LABEL_COLOR=d0d0d0)
+grep -qF "${lc}fable: ${esc}[0m${esc}[33m50%${esc}[0m" <<< "$raw" && ! grep -qF "${esc}[90mfable:" <<< "$raw" \
+    && ok "label colour: d0d0d0 colours the fable label; its figure keeps the traffic light" || bad "label colour fable set: $raw"
+raw=$(nr "$(plan_in 50 56)")
+grep -qF "${esc}[90mfable: ${esc}[0m${esc}[33m50%${esc}[0m" <<< "$raw" && ! grep -qF "${lc}fable" <<< "$raw" \
+    && ok "label colour: unset leaves the fable label gray" || bad "label colour fable unset: $raw"
 if [ -f "$h/fb-uc.aside" ]; then mv "$h/fb-uc.aside" "$fb_uc"; else rm -f "$fb_uc"; fi
 rm -f "$h/cache/claude-statusline/zai-usage.json"
 
@@ -1495,6 +1503,28 @@ extra_cache '{"is_enabled":true,"spend_limit_reached":false,"disabled_reason":nu
 raw=$(render "$extra_wk"); out=$(strip <<< "$raw")
 grep -qF 'extra: $7.50 used' <<< "$out" && grep -qF $'\x1b[90m$7.50 used' <<< "$raw" \
     && ok "extra: no budget -> gray 'extra: \$7.50 used'" || bad "extra used-only: $out"
+# E3b. TASK-602: the extra label takes the opt-in label colour in every shape (left, used-only,
+# over, off); unset keeps it gray. The figures and their colours do not change.
+xlc=$'\x1b[38;2;208;208;208m'
+xrender() { printf '%s' "$extra_wk" | env "${scrub_env[@]}" SYG_STATUSLINE_WEEK_SOURCE=stdin "$@" bash "$SL"; }
+extra_cache '{"is_enabled":true,"spend_limit_reached":false,"disabled_reason":null}' '{"currency":"USD","amount_minor":750,"exponent":2}'
+raw=$(xrender SYG_STATUSLINE_LABEL_COLOR=d0d0d0)
+grep -qF "${xlc}extra: ${esc}[0m${esc}[90m\$7.50 used" <<< "$raw" && ! grep -qF "${esc}[90mextra:" <<< "$raw" \
+    && ok "label colour: d0d0d0 colours the extra label (used-only); the figure stays gray" || bad "label colour extra used set: $raw"
+raw=$(xrender)
+grep -qF "${esc}[90mextra: ${esc}[0m${esc}[90m\$7.50 used" <<< "$raw" && ! grep -qF "${xlc}" <<< "$raw" \
+    && ok "label colour: unset leaves the extra label gray" || bad "label colour extra used unset: $raw"
+raw=$(xrender SYG_STATUSLINE_LABEL_COLOR=d0d0d0 SYG_EXTRA_USAGE_BUDGET_USD=50)
+grep -qF "${xlc}extra: ${esc}[0m${esc}[32m\$42.50 left" <<< "$raw" \
+    && ok "label colour: the extra label is coloured in the budget-left shape" || bad "label colour extra left set: $raw"
+extra_cache '{"is_enabled":true,"spend_limit_reached":false,"disabled_reason":null}' '{"currency":"USD","amount_minor":6000,"exponent":2}'
+raw=$(xrender SYG_STATUSLINE_LABEL_COLOR=d0d0d0 SYG_EXTRA_USAGE_BUDGET_USD=50)
+grep -qF "${xlc}extra: ${esc}[0m${esc}[31mover \$10.00" <<< "$raw" \
+    && ok "label colour: the extra label is coloured in the over shape" || bad "label colour extra over set: $raw"
+extra_cache '{"is_enabled":true,"spend_limit_reached":true,"disabled_reason":null}' '{"currency":"USD","amount_minor":1234,"exponent":2}'
+raw=$(xrender SYG_STATUSLINE_LABEL_COLOR=d0d0d0)
+grep -qF "${xlc}extra: ${esc}[0m${esc}[31moff" <<< "$raw" \
+    && ok "label colour: the extra label is coloured in the off shape" || bad "label colour extra off set: $raw"
 # E4. off: spend_limit_reached wins over any dollar figure at a maxed week.
 extra_cache '{"is_enabled":true,"spend_limit_reached":true,"disabled_reason":null}' '{"currency":"USD","amount_minor":1234,"exponent":2}'
 raw=$(render "$extra_wk"); out=$(strip <<< "$raw")
