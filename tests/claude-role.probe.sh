@@ -2568,7 +2568,7 @@ ready_to="$t19/ready-timeout"
 python3 -I -B - "$REPO/plugins/seyag/lib" "$rf" "$ready_to" <<'PY' &
 import sys, time
 sys.path.insert(0, sys.argv[1])
-from role_text import role_lock
+from role_lock import role_lock
 with role_lock(sys.argv[2]):
     open(sys.argv[3], "w").close()
     time.sleep(0.6)
@@ -2577,7 +2577,7 @@ p_hold=$!
 to_res=$(python3 -I -B - "$REPO/plugins/seyag/lib" "$home/t19-link/race.md" "$ready_to" 2>&1 <<'PY'
 import os, sys, time
 sys.path.insert(0, sys.argv[1])
-from role_text import role_lock
+from role_lock import role_lock
 deadline = time.monotonic() + 5.0
 while not os.path.exists(sys.argv[3]) and time.monotonic() < deadline:
     time.sleep(0.01)
@@ -2597,34 +2597,58 @@ wait "$p_hold" || true
   && ok "role_lock: timeout fires across symlinked path (realpath canonicalization)" \
   || bad "role_lock timeout: got [$to_res]"
 
-# 19b. Contended CLI write waits for an active holder and lands once released.
+# 19b. Contended CLI write waits for an active holder and finishes after the holder releases.
 ready_w="$t19/ready-wait"
-python3 -I -B - "$REPO/plugins/seyag/lib" "$rf" "$ready_w" <<'PY' &
+release_ns_file="$t19/release-ns"
+python3 -I -B - "$REPO/plugins/seyag/lib" "$rf" "$ready_w" "$release_ns_file" <<'PY' &
 import sys, time
 sys.path.insert(0, sys.argv[1])
-from role_text import role_lock
+from role_lock import role_lock
 with role_lock(sys.argv[2]):
     open(sys.argv[3], "w").close()
     time.sleep(0.25)
+    with open(sys.argv[4], "w") as f:
+        f.write(str(time.monotonic_ns()))
 PY
 p_whold=$!
 for _ in $(seq 1 500); do [ -e "$ready_w" ] && break; sleep 0.01; done
 rc_wait=0
 "$CR" --note "waited-note" --file "$rf" >/dev/null 2>&1 || rc_wait=$?
+cli_end_ns=$(python3 -I -B -c 'import time; print(time.monotonic_ns())')
 wait "$p_whold" || true
-[ "$rc_wait" = 0 ] && grep -qF "waited-note" "$rf" \
-  && ok "role_lock: contended CLI --note waits for holder and lands" \
-  || bad "role_lock contended CLI --note: rc_wait=$rc_wait"
+release_ns=$(cat "$release_ns_file" 2>/dev/null || echo "")
+[ "$rc_wait" = 0 ] && [ -n "$release_ns" ] && [ "$cli_end_ns" -ge "$release_ns" ] && grep -qF "waited-note" "$rf" \
+  && ok "role_lock: contended CLI --note waits until holder releases and lands" \
+  || bad "role_lock contended CLI --note: rc_wait=$rc_wait cli_end_ns=$cli_end_ns release_ns=[$release_ns]"
 
-# 19c. Fallback lock dir when XDG_STATE_HOME points at a non-directory blocker.
+# 19c. Cross-environment writers with differing XDG_STATE_HOME and TMPDIR share the directory lock
+# and leave zero .lock files anywhere under $home.
+ce_file="$t19/cross-env.md"
+printf -- '---\nrole: "Cross env"\nsyg_role: true\nstatus: "init"\n---\n\n## Handoff\n- seed\n\n## Next\n- first\n' > "$ce_file"
 printf 'block\n' > "$t19/state-blocker"
-fb_tmp="$home/fb-tmp"; mkdir -p "$fb_tmp"
-rc_fb=0
-TMPDIR="$fb_tmp" XDG_STATE_HOME="$t19/state-blocker" "$CR" --note "fallback-note" --file "$rf" >/dev/null 2>&1 || rc_fb=$?
-fb_locks=$(find "$fb_tmp" -name '*.lock')
-[ "$rc_fb" = 0 ] && grep -qF "fallback-note" "$rf" && [ -n "$fb_locks" ] \
-  && ok "role_lock: falls back to TMPDIR when XDG_STATE_HOME is blocked" \
-  || bad "role_lock fallback: rc_fb=$rc_fb fb_locks=[$fb_locks]"
+mkdir -p "$home/tmp-a" "$home/tmp-b" "$home/state-b"
+pids=()
+for i in 1 2 3 4; do
+    XDG_STATE_HOME="$t19/state-blocker" TMPDIR="$home/tmp-a" \
+        "$CR" --note "xenv-a-$i" --file "$ce_file" >/dev/null 2>&1 &
+    pids+=("$!")
+done
+for i in 1 2 3 4; do
+    XDG_STATE_HOME="$home/state-b" TMPDIR="$home/tmp-b" \
+        "$CR" --note "xenv-b-$i" --file "$ce_file" >/dev/null 2>&1 &
+    pids+=("$!")
+done
+rc_ce=0
+for p in "${pids[@]}"; do wait "$p" || rc_ce=1; done
+found_ce=0
+for i in 1 2 3 4; do
+    grep -qF "xenv-a-$i" "$ce_file" && found_ce=$((found_ce + 1))
+    grep -qF "xenv-b-$i" "$ce_file" && found_ce=$((found_ce + 1))
+done
+home_locks=$(find "$home" -name '*.lock')
+[ "$rc_ce" = 0 ] && [ "$found_ce" = 8 ] && [ -z "$home_locks" ] \
+  && ok "concurrent cross-env writers: all 8 landed and no .lock files under test home" \
+  || bad "concurrent cross-env writers: rc_ce=$rc_ce found=$found_ce/8 home_locks=[$home_locks]"
 
 lock_litter=$(find "$t19" "$roles" -name '*.lock')
 [ -z "$lock_litter" ] \

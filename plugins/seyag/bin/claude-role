@@ -421,7 +421,7 @@ head_text() {
 
 # due_lines <file>: SessionStart "Due now" lines for ## Next bullets with (due YYYY-MM-DD[ HH:MM])
 # at or before now (SYG_ROLE_NOW_EPOCH overrides the clock in tests); nothing when none is due.
-CR_LIB="$bin_dir/../lib"   # next_due.py (due-time Next items), role_head.py, role_text.py, role_write.py
+CR_LIB="$bin_dir/../lib"   # next_due.py (due-time Next items), role_head.py, role_lock.py, role_text.py, role_write.py
 CR_CLOCK_LIB="$bin_dir/../hooks/lib/clock_stamp.py"   # the checker that judges stamps a write adds
 due_lines() {
     [ -f "$1" ] || return 0
@@ -684,7 +684,8 @@ case "${1:-}" in
         CR_LIB="$CR_LIB" python3 -I -B - "$dry_run" "$has_file" "$file" "$ROLES" <<'PYEOF'
 import errno, os, re, stat, sys, tempfile
 sys.path.insert(0, os.environ["CR_LIB"])
-from role_text import frontmatter_role_info, role_lock
+from role_lock import role_lock
+from role_text import frontmatter_role_info
 
 dry_run = sys.argv[1] == "1"
 single_mode = sys.argv[2] == "1"
@@ -712,14 +713,48 @@ def process_file(p, single):
     if dry_run:
         _process_file(p, single, base)
         return
+    # Cheap pre-lock checks so symlinks, non-regular files, missing files and single-mode archives
+    # never acquire a lock on the target directory; _process_file repeats O_NOFOLLOW + fstat inside.
     try:
-        with role_lock(p):
-            _process_file(p, single, base)
-    except (TimeoutError, OSError) as exc:
+        st = os.lstat(p)
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR):
+            if single:
+                sys.exit(f"claude-role --migrate: no role file at {p}")
+            sys.stderr.write(f"claude-role --migrate: skipping {p}: {exc}\n")
+        else:
+            if single:
+                sys.exit(f"claude-role --migrate: cannot read {p}: {exc}")
+            sys.stderr.write(f"claude-role --migrate: skipping {p}: {exc}\n")
+        errors += 1
+        return
+    if stat.S_ISLNK(st.st_mode):
+        if single:
+            sys.exit(f"claude-role --migrate: {p} is a symlink; pass the target file instead")
+        sys.stderr.write(f"claude-role --migrate: skipping {p}: symlink\n")
+        errors += 1
+        return
+    if not stat.S_ISREG(st.st_mode):
+        if single:
+            sys.exit(f"claude-role --migrate: no role file at {p}")
+        sys.stderr.write(f"claude-role --migrate: skipping {p}: not a regular file\n")
+        errors += 1
+        return
+    if single and ARCHIVE_RE.match(base):
+        sys.exit(f"claude-role --migrate: {p} is a dated archive copy, not a role file")
+    cm = role_lock(p)
+    try:
+        cm.__enter__()
+    except OSError as exc:
         if single:
             sys.exit(f"claude-role --migrate: cannot lock {p}: {exc}")
         sys.stderr.write(f"claude-role --migrate: skipping {p}: {exc}\n")
         errors += 1
+        return
+    try:
+        _process_file(p, single, base)
+    finally:
+        cm.__exit__(None, None, None)
 
 def _process_file(p, single, base):
     global stamped, already_marked, skipped, errors
