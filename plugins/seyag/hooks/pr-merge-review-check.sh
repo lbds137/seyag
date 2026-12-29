@@ -52,11 +52,10 @@
 # missing claim-shape lib (the hook stands down entirely). Exceptions inside
 # `extract`, `scan_invocations`, `root_sub_merge`, `deep_wrapper_args`, and
 # `sub_view` propagate to the runner and fail closed under `run.sh`. The
-# ack-state WRITE on
-# a healthy state file fails CLOSED with the escape named: an allow would print
-# the review to a stream nobody sees. The ack state itself fails CLOSED: a
-# symlink or an unreadable file at the state path is treated as NOT acked and
-# is never written through — see the state section below.
+# ack-state WRITE on a healthy state file fails CLOSED with the escape named:
+# an allow would print the review to a stream nobody sees. The ack state itself
+# fails CLOSED: a symlink or an unreadable file at the state path is treated as
+# NOT acked and is never written through — see the state section below.
 #
 # The extraction tokenizer, every refusal banner, the ack state, the review
 # fetch and the inject block live in

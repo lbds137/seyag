@@ -1333,9 +1333,9 @@ def _int_or_zero(raw):
 
 
 def _legacy_fields(cmd):
-    """The old import-failure / extract-exception fallback, as a 13-tuple:
+    """The _SYG_LIBS_LOADED-false fallback, as a 13-tuple:
     legacy_scan's three facts, everything else empty — byte-for-byte what
-    the old 13-line protocol printed on those paths."""
+    the old 13-line protocol printed on that path."""
     number, flag, all_numbers = legacy_scan(cmd)
     return (number, flag, all_numbers, False, "", "", 0, "", 0,
             False, False, False, False)

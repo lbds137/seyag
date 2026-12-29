@@ -185,6 +185,8 @@
 # emits one `<rc><TAB><base64(stderr-text)>` record line per input payload on stdout (exit 0;
 # stderr text is base64-encoded because jq-file deny messages embed filter and file text that
 # may contain newlines or tabs, while env-dump deny messages embed only a fixed command word).
+# Batch mode still ignores scanner return codes (fails open on a scanner crash), unlike the
+# production single-payload path through cli_runner.py.
 
 set -uo pipefail
 
@@ -201,11 +203,10 @@ _ADMIT_RE='(^|[^A-Za-z0-9_])(env|printenv|set|jq)([^A-Za-z0-9_]|$)|\.[eE][nN][vV
 
 LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
 
-# TASK-438 port: the scanner heredoc moved to lib/checks/env-print-guard.py
-# (check() for the payload path; this file's batch mode and single path run
-# that module file directly — see _batch_entry there). SCAN_SRC is the
-# module FILE now, exec'd per payload by the batch scan phase and run
-# no-args by the single path below.
+# TASK-438 port: the scanner heredoc moved to lib/checks/env-print-guard.py.
+# SCAN_SRC is used only by SYG_EPG_BATCH=1 batch mode below (exec'd per
+# payload via _batch_entry); the single-payload path runs check() through
+# lib/cli_runner.py.
 SCAN_SRC="$LIB_DIR/checks/env-print-guard.py"
 
 if [ "${SYG_EPG_BATCH:-}" = "1" ]; then

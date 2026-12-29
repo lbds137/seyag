@@ -12,16 +12,16 @@ commands. A payload with no command is judged only as a Read tool call on a
 secrets file (`_read_tool_reason`; the wrapper reads `.tool_input.file_path`
 for it), the tool form of the `cat .env` shape the scanner stops.
 
-This file is ALSO run directly, twice, by the wrapper's SYG_EPG_BATCH batch
-mode (its own probe infrastructure; production wiring never sets the knob):
-the batch scan phase exec's this source per admitted payload and calls
-`_batch_entry()`, and the single payload path execs it with no arguments —
-both read the command on fd 3 and `SYG_EPG_CWD` from the environment and
-print the deny reason (nothing on allow), exactly what the old flat
-scanner heredoc did. The lib import below self-bootstraps hooks/lib onto
-sys.path when no loader did — guarded, so under the loaders (cli_runner /
-event_bundle put hooks/lib first) it is a no-op; the batch driver injects
-`__file__` into the exec globals so the bootstrap can resolve it.
+This file is ALSO run directly by the wrapper's SYG_EPG_BATCH=1 batch mode
+(its own probe infrastructure; production wiring never sets the knob): the
+batch scan phase exec's this source per admitted payload and calls
+`_batch_entry()`, reading the command on fd 3 and `SYG_EPG_CWD` from the
+environment and printing the deny reason (nothing on allow). The production
+single-payload path runs `check()` via `lib/cli_runner.py`. The lib import
+below self-bootstraps hooks/lib onto sys.path when no loader did — guarded,
+so under the loaders (cli_runner / event_bundle put hooks/lib first) it is a
+no-op; the batch driver injects `__file__` into the exec globals so the
+bootstrap can resolve it.
 
 Fail-open on bad JSON, an empty command, or a non-admitted command word
 -> (0, "", ""). Unexpected errors out of `_scan` (including `command_pipelines`
@@ -1320,10 +1320,11 @@ def _scan(cmd, cwd):
     return secret_file_print_reason()
 
 def _batch_entry():
-    """The old flat scanner's top level, for the wrapper's direct runs: the
+    """The old flat scanner's top level, for SYG_EPG_BATCH=1 batch mode only
+    (the single-payload path now runs check() via lib/cli_runner.py): the
     command on fd 3, the cwd from SYG_EPG_CWD, the deny reason on stdout
-    (nothing on allow), always exit 0 — the batch driver and the single
-    payload path both treat any rc as advisory and read only the stdout."""
+    (nothing on allow), always exit 0 — the batch driver treats any rc as
+    advisory and reads only the stdout."""
     cmd = os.fsdecode(open(3, "rb").read()).removesuffix("\n")
     reason = _scan(cmd, os.environ.get("SYG_EPG_CWD", ""))
     if reason:
