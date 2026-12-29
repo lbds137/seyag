@@ -1147,7 +1147,9 @@ eq_hook env-print-guard -- \
   "$PROJ|env | cut -s -d= -f1" \
   "$PROJ|env | tail -1" \
   "$PROJ|cat .ENV" \
-  "$PROJ|cat PROD.ENV"
+  "$PROJ|cat PROD.ENV" \
+  "$PROJ|cat ~/.netrc" \
+  "$PROJ|rg KEY .env"
 
 # Absolute verdict row: the bulk-dump deny through BUNDLE mode must exit 2
 # with the ENV-PRINT BLOCKED reason on stderr.

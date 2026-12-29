@@ -8,9 +8,10 @@ heredoc verbatim in shape) returns a deny reason or "", and check() maps a
 reason to the rc-2 stderr message the wrapper's `printf '%s\n'` emitted.
 Unlike most guards this hook never gated on tool_name — the old wrapper
 read only `.tool_input.command` and `.cwd` — and check() keeps that for
-commands. A payload with no command is judged only as a Read tool call on a
-secrets file (`_read_tool_reason`; the wrapper reads `.tool_input.file_path`
-for it), the tool form of the `cat .env` shape the scanner stops.
+commands. A payload with no command is judged only as a Read or Grep tool call
+on a secrets file (`secret_file_reads.tool_read_or_grep_reason`; the wrapper
+reads the tool fields for it), the tool form of the `cat .env` shape the
+scanner stops.
 
 This file is ALSO run directly by the wrapper's SYG_EPG_BATCH=1 batch mode
 (its own probe infrastructure; production wiring never sets the knob): the
@@ -30,7 +31,6 @@ closed when `run.sh` names this hook fail-closed (`lib/fail_closed.py`).
 The allowance helpers keep their own fail-closed catch-alls.
 """
 
-import collections
 import json
 import os
 import re
@@ -42,20 +42,26 @@ if _LIB not in sys.path:
     sys.path.append(_LIB)
 
 import json_fields
+import secret_file_reads
 from shell_quotes import (  # noqa: E402
     command_pipelines,
     strip_backtick_glue,
     strip_redirections as _lib_strip_redirections,
-    substitution_spans,
     unwrap_runners,
-    wrapped_command_strings,
 )
 
 # The wrapper's pure-bash admission regex, applied again here so the module
 # called directly in bundle mode skips the scan for the same commands the
 # wrapper's fast path skipped the python spawn for (command words lowercase
-# only; an env file's name counts in any case).
-_ADMIT_RE = re.compile(r"(^|[^A-Za-z0-9_])(env|printenv|set|jq)([^A-Za-z0-9_]|$)|\.[eE][nN][vV]([^A-Za-z0-9_]|$)")
+# only; secret file names count in any case).
+_ADMIT_RE = re.compile(
+    r"(^|[^A-Za-z0-9_])(env|printenv|set|jq)([^A-Za-z0-9_]|$)"
+    r"|\.[eE][nN][vV]([^A-Za-z0-9_]|$)"
+    r"|[._][nN][eE][tT][rR][cC]([^A-Za-z0-9_]|$)"
+    r"|\.([pP][eE][mM]|[kK][eE][yY]|[pP]12|[pP][fF][xX]|[pP]8|[jJ][kK][sS]|[kK][eE][yY][sS][tT][oO][rR][eE]|[pP][pP][kK])([^A-Za-z0-9_]|$)"
+    r"|(^|[^A-Za-z0-9_])[iI][dD]_([rR][sS][aA]|[eE][dD]25519|[eE][cC][dD][sS][aA]|[dD][sS][aA])([^A-Za-z0-9]|$)"
+    r"|\.[sS][sS][hH]/"
+)
 
 # The read matcher is a token scanner, not a regex: the flag run's regex
 # spelling keeps a quantified alternation that static analysis flags as
@@ -77,26 +83,8 @@ _READ_ARGFLAG_RE = re.compile(r"-(?:[A-Za-z]*[dinNptu])")   # used with .fullmat
 _READ_NAMES_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_ ]*")
 
 # A name part that marks an env file as a placeholder with no real values.
-_EXAMPLE_PARTS = frozenset({
-    "example", "sample", "template", "tmpl", "dist", "defaults", "schema",
-})
-
-
-def _secret_env_file(path):
-    """The basename when `path` names an env file that holds real values
-    (`.env`, `.env.<x>`, `<x>.env`; a trailing `*` glob counts), else None.
-    Not one: a folder (`.env/`), or a name with an example-like part
-    (`.env.example`, `.env.local.sample`, `template.env`)."""
-    path = path.rstrip("*")
-    if not path or path.endswith("/"):
-        return None
-    base = os.path.basename(path)
-    low = base.lower()
-    if not (low == ".env" or low.startswith(".env.") or low.endswith(".env")):
-        return None
-    if _EXAMPLE_PARTS & set(low.split(".")):
-        return None
-    return base
+_EXAMPLE_PARTS = secret_file_reads._EXAMPLE_PARTS
+_secret_env_file = secret_file_reads.secret_env_file
 
 
 def _match_read_at(cmd, start):
@@ -1038,11 +1026,12 @@ def _scan(cmd, cwd):
     
     def is_sensitive_env_file(path: str) -> str | None:
         base = os.path.basename(path)
-        if base.startswith("settings") and base.endswith(".json"):
+        low = base.lower()
+        if low.startswith("settings") and low.endswith(".json"):
+            if _EXAMPLE_PARTS & set(low.split(".")):
+                return None
             return base
-        if base == ".env" or base.startswith(".env.") or base.endswith(".env"):
-            return base
-        return None
+        return secret_file_reads.secret_env_file(path, allow_glob=False)
     
     
     _DOTTED_IDENT_CHAIN_RE = re.compile(r"^(\.[A-Za-z_][A-Za-z0-9_]*\??)+$")
@@ -1057,7 +1046,9 @@ def _scan(cmd, cwd):
         return True
     
     
-    def detect_jq_bulk_file_dump(seg: list[str]) -> tuple[str, str] | None:
+    def detect_jq_bulk_file_dump(
+        seg: list[str], var_map: dict[str, set[str]] | None = None
+    ) -> tuple[str, str] | None:
         if "SYG_ALLOW_ENV_PRINT=1" in seg:
             return None
         words, _ = unwrap_runners(strip_redirections(seg))
@@ -1072,207 +1063,15 @@ def _scan(cmd, cwd):
         ):
             return None
         for fpath in files:
-            kind = is_sensitive_env_file(fpath)
-            if kind is not None and is_bulk_jq_filter(filt or "", kind):
-                return (filt or "", fpath)
+            raw_f = _strip_outer_quotes(fpath)
+            for cand in secret_file_reads.expand_word(raw_f, var_map):
+                kind = is_sensitive_env_file(cand)
+                if kind is not None and is_bulk_jq_filter(filt or "", kind):
+                    return (filt or "", cand)
         return None
     
     
-    # --- Printing a secrets file ------------------------------------------------
-    # `cat`/`tac`/`head`/`tail`/`less`/`more`/`nl` and `grep` on an env file
-    # (`_secret_env_file`) put its values in the transcript. Judged by a rule of
-    # its own, looser than the dump rules above: this shape is a careless read,
-    # so anything that plainly does not print passes.
-    _FILE_PRINTERS = frozenset({"cat", "tac", "head", "tail", "less", "more", "nl"})
-    _FILE_GREPS = frozenset({"grep", "egrep", "fgrep"})
-    _GREP_VALUE_LONG = frozenset({
-        "--max-count", "--after-context", "--before-context", "--context",
-        "--include", "--exclude", "--exclude-dir", "--exclude-from", "--label",
-        "--devices", "--directories", "--binary-files",
-    })
-    _GREP_SILENT_LONG = frozenset({
-        "--count", "--quiet", "--silent", "--files-with-matches",
-        "--files-without-match",
-    })
-    _TRANSCRIPT_TARGETS = frozenset({
-        "/dev/stdout", "/dev/stderr", "/dev/tty", "/dev/fd/1", "/dev/fd/2",
-        "/proc/self/fd/1", "/proc/self/fd/2",
-    })
-
-
-    def _grep_files(args: list[str]) -> tuple[list[str], bool]:
-        """(file operands, silent): the pattern operand is not a file, and
-        `-c`/`-q`/`-l`/`-L` print no line of the file."""
-        files: list[str] = []
-        silent = False
-        have_pattern = False
-        opts = True
-        i = 0
-        while i < len(args):
-            a = args[i]
-            i += 1
-            if opts and a == "--":
-                opts = False
-            elif opts and a.startswith("--"):
-                name = a.split("=", 1)[0]
-                if name in _GREP_SILENT_LONG:
-                    silent = True
-                if name in ("--regexp", "--file"):
-                    have_pattern = True
-                if "=" not in a and (name in _GREP_VALUE_LONG or name in ("--regexp", "--file")):
-                    i += 1
-            elif opts and a.startswith("-") and len(a) > 1:
-                for k, ch in enumerate(a[1:]):
-                    if ch in "cqlL":
-                        silent = True
-                    if ch in "efmABCdD":
-                        if ch in "ef":
-                            have_pattern = True
-                        if k == len(a) - 2:
-                            i += 1
-                        break
-            elif not have_pattern:
-                have_pattern = True
-            else:
-                files.append(a)
-        return files, silent
-
-
-    def _stdin_files(seg: list[str]) -> list[str]:
-        """The targets of the segment's `< file` redirections."""
-        found = []
-        for i, w in enumerate(seg):
-            m = _REDIRECT_PARSE_RE.match(w)
-            if m is None or m.group(2) != "<" or m.group(1) not in ("", "0"):
-                continue
-            target = m.group(3) or (seg[i + 1] if i + 1 < len(seg) else "")
-            if target:
-                found.append(target)
-        return found
-
-
-    def _stdout_redirected_away(seg: list[str]) -> bool:
-        """True when the segment's last stdout redirection names a file or
-        /dev/null; a duplicate (`>&2`) or a terminal/transcript device keeps the
-        output where the session reads it."""
-        away = False
-        i = 0
-        while i < len(seg):
-            m = _REDIRECT_PARSE_RE.match(seg[i])
-            if m is None:
-                i += 1
-                continue
-            digits, op, rem = m.groups()
-            target = rem or (seg[i + 1] if i + 1 < len(seg) else "")
-            i += 1 if rem else 2
-            if op in ("<", "<<", "<<<", "<&", "<>"):
-                continue
-            if op in ("&>", "&>>") or digits in ("", "1"):
-                away = (
-                    op != ">&"
-                    and bool(target)
-                    and _strip_outer_quotes(target) not in _TRANSCRIPT_TARGETS
-                )
-        return away
-
-
-    def _grep_is_silent(seg: list[str]) -> bool:
-        words, _ = unwrap_runners(strip_redirections(seg))
-        return (
-            bool(words)
-            and os.path.basename(words[0]) in _FILE_GREPS
-            and _grep_files(words[1:])[1]
-        )
-
-
-    def detect_secret_file_print(seg: list[str]) -> tuple[str, str] | None:
-        """(program, file) when the segment prints a secrets file."""
-        if "SYG_ALLOW_ENV_PRINT=1" in seg:
-            return None
-        words, _ = unwrap_runners(strip_redirections(seg))
-        if not words:
-            return None
-        base = os.path.basename(words[0])
-        args = words[1:]
-        if base == "busybox" and args:
-            base, args = os.path.basename(args[0]), args[1:]
-        if base in _FILE_PRINTERS:
-            files = [a for a in args if not a.startswith("-")]
-        elif base in _FILE_GREPS:
-            files, silent = _grep_files(args)
-            if silent:
-                return None
-        else:
-            return None
-        for f in files + _stdin_files(seg):
-            f = _strip_outer_quotes(f)
-            if _secret_env_file(f) is not None:
-                return (base, f)
-        return None
-
-
-    def secret_print_reaches_transcript(pipeline: list[list[str]], idx: int) -> bool:
-        """False when the rest of the pipeline keeps the values out of the
-        transcript: a names-only selector, a silent grep, a stage this guard
-        does not model (a consumer or a redaction: not judged), or a stdout
-        redirection to a file on the printing stage or a pure transform after it."""
-        chain = [pipeline[idx]]
-        for s in pipeline[idx + 1:]:
-            if is_transcript_tee(s):
-                return True
-            if is_names_only_selector(s) or _grep_is_silent(s):
-                return False
-            if not _is_pure_transform(s):
-                return False
-            chain.append(s)
-        return not any(_stdout_redirected_away(s) for s in chain)
-
-
-    def _captured_pipelines() -> collections.Counter:
-        """How often each pipeline occurs inside a `$(...)` or backtick span,
-        whose output a variable or another command's argument takes."""
-        def count(texts) -> collections.Counter:
-            found: collections.Counter = collections.Counter()
-            for text in texts:
-                for span in substitution_spans(text):
-                    for p in command_pipelines(span):
-                        found[tuple(tuple(strip_backtick_glue(s)) for s in p)] += 1
-            return found
-
-        try:
-            # A span inside a wrapper string (`bash -c '...'`) can show in both
-            # readings: the larger count per pipeline, never the sum.
-            return count([cmd]) | count(wrapped_command_strings(cmd))
-        except Exception:
-            return collections.Counter()
-
-
-    def secret_file_print_reason() -> str:
-        captured = None
-        total: collections.Counter = collections.Counter()
-        for pipeline in pipelines:
-            for idx, seg in enumerate(pipeline):
-                hit = detect_secret_file_print(seg)
-                if hit is None:
-                    continue
-                if captured is None:
-                    captured = _captured_pipelines()
-                    total = collections.Counter(tuple(tuple(s) for s in p) for p in pipelines)
-                key = tuple(tuple(s) for s in pipeline)
-                if captured[key] >= total[key]:
-                    continue   # every occurrence sits inside a substitution
-                if secret_print_reaches_transcript(pipeline, idx):
-                    prog, fpath = hit
-                    shown = fpath if "$" in fpath else shlex.quote(fpath)
-                    return (
-                        f"ENV-PRINT BLOCKED: '{prog}' on '{fpath}' prints a secrets file's "
-                        "values into the transcript. "
-                        f"Read only the variable names (`cut -s -d= -f1 {shown}`), "
-                        "count or test for a key (`grep -c`, `grep -q`), send the output to a "
-                        "file, or prefix with `SYG_ALLOW_ENV_PRINT=1` if intentional."
-                    )
-        return ""
-
+    jq_var_map: dict[str, set[str]] = {}
     for pipeline in pipelines:
         for idx, seg in enumerate(pipeline):
             dump_cmd = detect_env_dump_command(seg)
@@ -1286,7 +1085,7 @@ def _scan(cmd, cwd):
                         "or `env | wc -l`), read a single variable by name (`printenv VAR_NAME`), "
                         "or prefix with `SYG_ALLOW_ENV_PRINT=1` if intentional."
                     )
-            jq_hit = detect_jq_bulk_file_dump(seg)
+            jq_hit = detect_jq_bulk_file_dump(seg, jq_var_map)
             if jq_hit is not None:
                 downstream = pipeline[idx + 1:]
                 if not has_downstream_names_only_selector(downstream, json_stream=True):
@@ -1304,7 +1103,7 @@ def _scan(cmd, cwd):
                     _base = os.path.basename(fpath)
                     _fields = (
                         ".hooks' %s | jq '.PreToolUse[]"
-                        if _base.startswith("settings") and _base.endswith(".json")
+                        if _base.lower().startswith("settings") and _base.lower().endswith(".json")
                         else ".FIELD' %s | jq '.SUBFIELD[]"
                     ) % shlex.quote(fpath)
                     return (
@@ -1317,7 +1116,14 @@ def _scan(cmd, cwd):
                         f"{sink_clause}"
                         "or prefix with `SYG_ALLOW_ENV_PRINT=1` if intentional."
                     )
-    return secret_file_print_reason()
+            secret_file_reads.update_vars(seg, jq_var_map)
+    return secret_file_reads.secret_file_print_reason(
+        cmd,
+        pipelines,
+        is_transcript_tee=is_transcript_tee,
+        is_names_only_selector=is_names_only_selector,
+        is_pure_transform=_is_pure_transform,
+    )
 
 def _batch_entry():
     """The old flat scanner's top level, for SYG_EPG_BATCH=1 batch mode only
@@ -1358,29 +1164,6 @@ def _fields(payload_text):
     return json_fields.s(command), json_fields.s(cwd)
 
 
-def _read_tool_reason(payload_text):
-    """The deny reason for a Read tool call on a secrets file (the same names
-    the command scan stops `cat` on), else "". The Read tool has no command to
-    prefix, so the reason names the shell routes instead."""
-    try:
-        payload = json.loads(payload_text)
-    except ValueError:
-        return ""
-    if not isinstance(payload, dict) or payload.get("tool_name") != "Read":
-        return ""
-    tool_input = payload.get("tool_input")
-    path = tool_input.get("file_path") if isinstance(tool_input, dict) else None
-    if not isinstance(path, str) or "*" in path or _secret_env_file(path) is None:
-        return ""
-    shown = shlex.quote(path)
-    return (
-        f"ENV-PRINT BLOCKED: the Read tool on '{path}' puts a secrets file's values "
-        "into the transcript. Read only the variable names in a shell command "
-        f"(`cut -s -d= -f1 {shown}`), or, when the owner approved seeing the values, "
-        f"print the file there with the override (`SYG_ALLOW_ENV_PRINT=1 cat {shown}`)."
-    )
-
-
 def check(payload_text):
     allow = (0, "", "")
     fields = _fields(payload_text)
@@ -1388,7 +1171,7 @@ def check(payload_text):
         return allow
     cmd, cwd = fields
     if not cmd:
-        reason = _read_tool_reason(payload_text)
+        reason = secret_file_reads.tool_read_or_grep_reason(payload_text)
         return (2, "", reason + "\n") if reason else allow
     if not _ADMIT_RE.search(cmd):
         return allow

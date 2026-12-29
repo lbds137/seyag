@@ -1040,6 +1040,161 @@ expect_allow "cat of an unrelated file" "cat environment.md"
 expect_allow "cat .envrc" "cat .envrc"
 expect_allow "head of a script" "head -20 scripts/load-env.sh"
 
+# --- #987 L5: jq aligns with secret_env_file on case and example names ---
+expect_allow "jq . .env.example" "jq . .env.example"
+expect_deny "jq . .ENV" "jq . .ENV" "bulk jq filter"
+expect_allow "jq . settings.example.json" "jq . settings.example.json"
+
+# --- TASK-627: rg, sed, awk, downstream printers, vars, .netrc, key files ---
+# rg
+expect_deny "rg KEY .env" "rg KEY .env" "'rg' on '.env'"
+expect_deny "rg -i KEY .env" "rg -i KEY .env" "prints a secrets file"
+expect_deny "rg -e KEY .env" "rg -e KEY .env" "prints a secrets file"
+expect_deny "rg -A 2 KEY .env" "rg -A 2 KEY .env" "prints a secrets file"
+expect_deny "rg -g .env KEY" "rg -g .env KEY" "prints a secrets file"
+expect_deny "rg --glob=*.key SECRET" "rg --glob=*.key SECRET" "prints a secrets file"
+expect_deny "rg KEY < .env" "rg KEY < .env" "prints a secrets file"
+expect_allow "rg -c KEY .env" "rg -c KEY .env"
+expect_allow "rg -l KEY .env" "rg -l KEY .env"
+expect_allow "rg -q KEY .env" "rg -q KEY .env"
+expect_allow "rg --files .env" "rg --files .env"
+expect_allow "rg -g '!.env' KEY" "rg -g '!.env' KEY"
+expect_allow "rg pattern .env in docs" "rg '.env' docs/"
+expect_allow "rg in .env.example" "rg KEY .env.example"
+expect_allow "SYG_ALLOW_ENV_PRINT=1 rg KEY .env" "SYG_ALLOW_ENV_PRINT=1 rg KEY .env"
+expect_allow "rg KEY .env | wc -l" "rg KEY .env | wc -l"
+expect_allow "rg KEY .env > /tmp/out" "rg KEY .env > /tmp/out"
+
+# sed / gsed / busybox sed
+expect_deny "sed -n 1,5p .env" "sed -n '1,5p' .env" "'sed' on '.env'"
+expect_deny "sed empty script .env" "sed '' .env" "prints a secrets file"
+expect_deny "sed -e script .env" "sed -e 'p' .env" "prints a secrets file"
+expect_deny "sed -ne script .env" "sed -ne '1p' .env" "prints a secrets file"
+expect_deny "gsed -n p .env" "gsed -n 'p' .env" "'gsed' on '.env'"
+expect_deny "busybox sed .env" "busybox sed -n 'p' .env" "prints a secrets file"
+expect_deny "sed < .env" "sed '' < .env" "prints a secrets file"
+expect_allow "sed -i .env" "sed -i 's/A/B/' .env"
+expect_allow "sed -i.bak .env" "sed -i.bak 's/A/B/' .env"
+expect_allow "sed --in-place .env" "sed --in-place 's/A/B/' .env"
+expect_allow "sed -ni .env" "sed -ni '1,5p' .env"
+expect_allow "sed .env.example" "sed -n '1,5p' .env.example"
+expect_allow "sed replacing .env in README" "sed 's/\\.env/x/' README.md"
+expect_allow "sed .env > /tmp/out" "sed -n 'p' .env > /tmp/out"
+expect_allow "sed .env | wc -l" "sed -n 'p' .env | wc -l"
+
+# awk / gawk / busybox awk
+expect_deny "awk 1 .env" "awk 1 .env" "'awk' on '.env'"
+# shellcheck disable=SC2016
+expect_deny "awk print .env" 'awk '\''{print}'\'' .env' "prints a secrets file"
+# shellcheck disable=SC2016
+expect_deny "awk -F= print fields .env" 'awk -F= '\''{print $1,$2}'\'' .env' "prints a secrets file"
+expect_deny "gawk < .env" "gawk 1 < .env" "'gawk' on '.env'"
+expect_deny "awk -f prog.awk .env" "awk -f prog.awk .env" "prints a secrets file"
+expect_deny "awk 1 x=1 .env" "awk 1 x=1 .env" "prints a secrets file"
+expect_deny "busybox awk 1 .env" "busybox awk 1 .env" "prints a secrets file"
+expect_allow "gawk -i inplace .env" "gawk -i inplace '{print}' .env"
+expect_allow "awk pattern .env in README" "awk '/\\.env/' README.md"
+expect_allow "awk 1 .env.example" "awk 1 .env.example"
+expect_allow "awk 1 .env | wc -l" "awk 1 .env | wc -l"
+expect_allow "awk 1 .env > /tmp/out" "awk 1 .env > /tmp/out"
+
+# #987 L3: downstream printers stay judged
+expect_deny "cat .env | less" "cat .env | less" "prints a secrets file"
+expect_deny "cat .env | more" "cat .env | more" "prints a secrets file"
+expect_deny "cat .env | tac" "cat .env | tac" "prints a secrets file"
+expect_deny "cat .env | nl" "cat .env | nl" "prints a secrets file"
+expect_deny "cat .env | column -t" "cat .env | column -t" "prints a secrets file"
+expect_deny "cat .env | awk 1" "cat .env | awk 1" "prints a secrets file"
+expect_deny "cat .env | tr a a" "cat .env | tr a a" "prints a secrets file"
+expect_deny "cat .env | rg KEY" "cat .env | rg KEY" "prints a secrets file"
+expect_deny "cat .env | sed -n 1,5p" "cat .env | sed -n '1,5p'" "prints a secrets file"
+expect_deny "cat .env | sed s/foo/bar/" "cat .env | sed 's/foo/bar/'" "prints a secrets file"
+expect_allow "cat .env | less > /tmp/out" "cat .env | less > /tmp/out"
+expect_allow "cat .env | nl | wc -l" "cat .env | nl | wc -l"
+expect_allow "cat .env | rg -c KEY" "cat .env | rg -c KEY"
+expect_allow "cat .env | rg -q KEY" "cat .env | rg -q KEY"
+
+# #987 L4: >& file and >&- redirect away; >& /dev/stderr and 1>&file keep output
+expect_allow "cat .env >& /tmp/out" "cat .env >& /tmp/out"
+expect_allow "cat .env >&-" "cat .env >&-"
+expect_deny "cat .env >& /dev/stderr" "cat .env >& /dev/stderr" "prints a secrets file"
+expect_deny "cat .env 1>& /tmp/out" "cat .env 1>& /tmp/out" "prints a secrets file"
+
+# Variable-held paths
+# shellcheck disable=SC2016
+expect_deny 'f=.env; cat "$f"' 'f=.env; cat "$f"' "prints a secrets file"
+# shellcheck disable=SC2016
+expect_deny 'export F=.env.local && head -5 "$F"' 'export F=.env.local && head -5 "$F"' "prints a secrets file"
+# shellcheck disable=SC2016
+expect_deny 'd=app; f=.env; cat "$d/$f"' 'd=app; f=.env; cat "$d/$f"' "prints a secrets file"
+# shellcheck disable=SC2016
+expect_deny 'f=.env; rg KEY "$f"' 'f=.env; rg KEY "$f"' "prints a secrets file"
+# shellcheck disable=SC2016
+expect_deny 'f=.env; sed -n 1,5p "$f"' 'f=.env; sed -n '\''1,5p'\'' "$f"' "prints a secrets file"
+# shellcheck disable=SC2016
+expect_deny 'f=.env; awk 1 "$f"' 'f=.env; awk 1 "$f"' "prints a secrets file"
+# shellcheck disable=SC2016
+expect_deny 'f=.env; cat < "$f"' 'f=.env; cat < "$f"' "prints a secrets file"
+# shellcheck disable=SC2016
+expect_deny 'for f in README.md .env; do cat "$f"; done' 'for f in README.md .env; do cat "$f"; done' "prints a secrets file"
+# shellcheck disable=SC2016
+expect_deny 'f=.env; jq . "$f"' 'f=.env; jq . "$f"' "bulk jq filter"
+# shellcheck disable=SC2016
+expect_deny 'cat "${ENV_FILE:-.env}"' 'cat "${ENV_FILE:-.env}"' "prints a secrets file"
+# shellcheck disable=SC2016
+expect_deny 'f=.env; f+=.local; cat "$f"' 'f=.env; f+=.local; cat "$f"' "prints a secrets file"
+# shellcheck disable=SC2016
+expect_deny 'f=~/.netrc; cat "$f"' 'f=~/.netrc; cat "$f"' "prints a secrets file"
+# shellcheck disable=SC2016
+expect_deny 'f=.env bash -c cat $f' 'f=.env bash -c '\''cat "$f"'\''' "prints a secrets file"
+# shellcheck disable=SC2016
+expect_allow 'f=.env; f=README.md; cat "$f"' 'f=.env; f=README.md; cat "$f"'
+# shellcheck disable=SC2016
+expect_allow 'f=.env; unset f; cat "$f"' 'f=.env; unset f; cat "$f"'
+# shellcheck disable=SC2016
+expect_allow 'f=.env.example; cat "$f"' 'f=.env.example; cat "$f"'
+# shellcheck disable=SC2016
+expect_allow 'f=.env; x=$(cat "$f")' 'f=.env; x=$(cat "$f")'
+# shellcheck disable=SC2016
+expect_allow 'f=.env; cat "$f" | wc -l' 'f=.env; cat "$f" | wc -l'
+# shellcheck disable=SC2016
+expect_allow 'f=.env; cat "$f" > /tmp/out' 'f=.env; cat "$f" > /tmp/out'
+# shellcheck disable=SC2016
+expect_allow 'f=.env; SYG_ALLOW_ENV_PRINT=1 cat "$f"' 'f=.env; SYG_ALLOW_ENV_PRINT=1 cat "$f"'
+# shellcheck disable=SC2016
+expect_allow 'cat "${ENV_FILE:-.env.example}"' 'cat "${ENV_FILE:-.env.example}"'
+
+# .netrc and private key files
+expect_deny "cat ~/.netrc" "cat ~/.netrc" "contents into the transcript"
+expect_deny "cat _netrc" "cat _netrc" "contents into the transcript"
+expect_deny "cat .netrc.bak" "cat .netrc.bak" "contents into the transcript"
+expect_deny "cat ~/.ssh/id_rsa" "cat ~/.ssh/id_rsa" "contents into the transcript"
+expect_deny "cat ~/.ssh/id_ed25519" "cat ~/.ssh/id_ed25519" "contents into the transcript"
+expect_deny "cat ~/.ssh/id_ed25519_work" "cat ~/.ssh/id_ed25519_work" "contents into the transcript"
+expect_deny "cat ~/.ssh/id_deploy" "cat ~/.ssh/id_deploy" "contents into the transcript"
+expect_deny "cat ~/.ssh/identity" "cat ~/.ssh/identity" "contents into the transcript"
+expect_deny "cat server.key" "cat server.key" "contents into the transcript"
+expect_deny "cat privkey.pem" "cat privkey.pem" "contents into the transcript"
+expect_deny "cat aws.pem" "cat aws.pem" "contents into the transcript"
+expect_deny "cat client.p12" "cat client.p12" "contents into the transcript"
+expect_deny "cat cert.pfx" "cat cert.pfx" "contents into the transcript"
+expect_deny "cat AuthKey.p8" "cat AuthKey.p8" "contents into the transcript"
+expect_deny "head server.KEY" "head server.KEY" "contents into the transcript"
+expect_deny "rg password ~/.netrc" "rg password ~/.netrc" "contents into the transcript"
+expect_allow "cat id_rsa.pub" "cat id_rsa.pub"
+expect_allow "cat id_ed25519.pub" "cat id_ed25519.pub"
+expect_allow "cat ~/.ssh/config" "cat ~/.ssh/config"
+expect_allow "cat ~/.ssh/known_hosts" "cat ~/.ssh/known_hosts"
+expect_allow "cat cert.pem" "cat cert.pem"
+expect_allow "cat fullchain.pem" "cat fullchain.pem"
+expect_allow "cat ca.pem" "cat ca.pem"
+expect_allow "cat public.key" "cat public.key"
+expect_allow "cat .netrc.example" "cat .netrc.example"
+expect_allow "cat server.key.sample" "cat server.key.sample"
+expect_allow "cat identity outside .ssh/" "cat identity"
+expect_allow "cat server.crt" "cat server.crt"
+expect_allow "cat id_rsa.md" "cat id_rsa.md"
+
 # --- Fail-open on malformed JSON ---
 out=$(printf 'not json {' | env -i PATH="$PATH" HOME="$HOME" PYTHONDONTWRITEBYTECODE=1 bash "$HOOK" 2>&1)
 rc=$?
@@ -1112,6 +1267,57 @@ read_case 2 "Read .ENV" Read /tmp/proj/.ENV
 read_case 2 "Read PROD.ENV" Read /srv/app/PROD.ENV
 read_case 0 "Read .ENV.EXAMPLE" Read /tmp/proj/.ENV.EXAMPLE
 
+# Read tool on .netrc and key files
+read_tool_case() { # read_tool_case <want-rc> <label> <file_path> [needle]
+  local want="$1" label="$2" fpath="$3" needle="${4:-}" err rc
+  err=$(jq -nc --arg f "$fpath" '{tool_name:"Read",cwd:"/tmp/proj",tool_input:{file_path:$f}}' \
+    | env -i PATH="$PATH" HOME="$HOME" PYTHONDONTWRITEBYTECODE=1 bash "$HOOK" 2>&1 >/dev/null)
+  rc=$?
+  if [ "$rc" -eq "$want" ] && { [ "$want" -eq 0 ] && [ -z "$err" ] || [[ "$err" == *"$needle"* ]]; }; then
+    pass=$((pass + 1))
+  else
+    echo "FAIL [$label]: expected rc=$want ($needle), got rc=$rc stderr=$err" >&2
+    fail=$((fail + 1))
+  fi
+}
+read_tool_case 2 "Read .netrc" /home/user/.netrc "contents into the transcript"
+read_tool_case 2 "Read ~/.ssh/id_rsa" /home/user/.ssh/id_rsa "contents into the transcript"
+read_tool_case 2 "Read server.key" /tmp/proj/server.key "contents into the transcript"
+read_tool_case 2 "Read privkey.pem" /tmp/proj/privkey.pem "contents into the transcript"
+read_tool_case 0 "Read id_rsa.pub" /home/user/.ssh/id_rsa.pub
+read_tool_case 0 "Read cert.pem" /tmp/proj/cert.pem
+read_tool_case 0 "Read .netrc.example" /tmp/proj/.netrc.example
+
+# Grep tool on secrets files
+grep_tool_case() { # grep_tool_case <want-rc> <label> <tool_input_json> [needle]
+  local want="$1" label="$2" ti="$3" needle="${4:-}" err rc
+  err=$(jq -nc --argjson ti "$ti" '{tool_name:"Grep",cwd:"/tmp/proj",tool_input:$ti}' \
+    | env -i PATH="$PATH" HOME="$HOME" PYTHONDONTWRITEBYTECODE=1 bash "$HOOK" 2>&1 >/dev/null)
+  rc=$?
+  if [ "$rc" -eq "$want" ] && { [ "$want" -eq 0 ] && [ -z "$err" ] || [[ "$err" == *"$needle"* ]]; }; then
+    pass=$((pass + 1))
+  else
+    echo "FAIL [$label]: expected rc=$want ($needle), got rc=$rc stderr=$err" >&2
+    fail=$((fail + 1))
+  fi
+}
+grep_tool_case 2 "Grep content .env" '{"pattern":"KEY","path":"/tmp/proj/.env","output_mode":"content"}' "Grep tool on '/tmp/proj/.env'"
+grep_tool_case 2 "Grep default mode .env" '{"pattern":"KEY","path":"/tmp/proj/.env"}' "Grep tool on '/tmp/proj/.env'"
+grep_tool_case 2 "Grep .netrc" '{"pattern":"password","path":"/home/user/.netrc"}' "contents into the transcript"
+grep_tool_case 2 "Grep id_rsa" '{"pattern":"BEGIN","path":"/home/user/.ssh/id_rsa"}' "contents into the transcript"
+grep_tool_case 2 "Grep server.key" '{"pattern":"BEGIN","path":"/tmp/proj/server.key"}' "contents into the transcript"
+grep_tool_case 2 "Grep glob *.env" '{"pattern":"KEY","glob":"*.env"}' "Grep tool on '*.env'"
+grep_tool_case 2 "Grep glob **/.env*" '{"pattern":"KEY","glob":"**/.env*"}' "Grep tool on '**/.env*'"
+grep_tool_case 2 "Grep glob *.key" '{"pattern":"BEGIN","glob":"*.key"}' "Grep tool on '*.key'"
+grep_tool_case 2 "Grep glob {.env,README.md}" '{"pattern":"KEY","glob":"{.env,README.md}"}' "Grep tool on '{.env,README.md}'"
+grep_tool_case 0 "Grep files_with_matches .env" '{"pattern":"KEY","path":"/tmp/proj/.env","output_mode":"files_with_matches"}'
+grep_tool_case 0 "Grep count .env" '{"pattern":"KEY","path":"/tmp/proj/.env","output_mode":"count"}'
+grep_tool_case 0 "Grep .env.example" '{"pattern":"KEY","path":"/tmp/proj/.env.example"}'
+grep_tool_case 0 "Grep docs/ for .env pattern" '{"pattern":".env","path":"docs/"}'
+grep_tool_case 0 "Grep negated glob !.env" '{"pattern":"KEY","glob":"!.env"}'
+grep_tool_case 0 "Grep glob *.env.example" '{"pattern":"KEY","glob":"*.env.example"}'
+grep_tool_case 0 "Grep glob *.ts" '{"pattern":"KEY","glob":"*.ts"}'
+
 # A Read of an ordinary file starts no python in the wired event; a Read of a
 # secrets file does (the control: the stub sees a start when there is one).
 mkdir -p "$PROBE_TMP/stub"
@@ -1133,7 +1339,27 @@ py_starts_case() { # py_starts_case <none|some> <label> <file_path>
   fi
 }
 py_starts_case none "a Read of an ordinary file starts no python" /tmp/proj/README.md
+py_starts_case none "a Read under a .env.d folder starts no python (#987 r2 L-g)" /tmp/foo.env.d/README.md
 py_starts_case some "a Read of .env starts python" /tmp/proj/.env
+
+grep_py_starts_case() { # grep_py_starts_case <none|some> <label> <tool_input_json>
+  local got=none starts="$PROBE_TMP/py-starts"
+  : >"$starts"
+  jq -nc --argjson ti "$3" '{tool_name:"Grep",cwd:"/tmp",tool_input:$ti}' \
+    | env -i PATH="$PROBE_TMP/stub:$PATH" HOME="$HOME" XDG_CACHE_HOME="$PROBE_TMP/cache" SYG_CONFIG=0 PY_STARTS="$starts" \
+      bash "${HOOK%/*}/run.sh" --event PreToolUse >/dev/null 2>&1
+  [ ! -s "$starts" ] || got=some
+  if [ "$got" = "$1" ]; then
+    pass=$((pass + 1))
+  else
+    echo "FAIL [$2]: expected python starts: $1, got $got" >&2
+    fail=$((fail + 1))
+  fi
+}
+grep_py_starts_case none "an ordinary Grep starts no python" '{"pattern":"foo","path":"/tmp/proj/src"}'
+grep_py_starts_case none "a Grep files_with_matches on .env starts no python" '{"pattern":"KEY","path":"/tmp/proj/.env","output_mode":"files_with_matches"}'
+grep_py_starts_case some "a Grep content on .env starts python" '{"pattern":"KEY","path":"/tmp/proj/.env","output_mode":"content"}'
+grep_py_starts_case some "a Grep with glob *.env starts python" '{"pattern":"KEY","glob":"*.env"}'
 
 # --- Equivalence: batch vs single ---
 EQ_KIND=()
@@ -1254,6 +1480,14 @@ queue_equiv "allow" "equiv: uppercase ENV as a bare word allow" "ENV | tail -1" 
 # shellcheck disable=SC2016
 queue_equiv "deny" "equiv: double-quoted substitution deny" 'echo "$(env)"' "bulk environment dump via"
 queue_equiv "deny" "equiv: multi-line command deny" $'echo start\nenv\necho end' "bulk environment dump via"
+queue_equiv "deny" "equiv: rg KEY .env" "rg KEY .env" "prints a secrets file"
+queue_equiv "deny" "equiv: sed -n 1,5p .env" "sed -n '1,5p' .env" "prints a secrets file"
+queue_equiv "deny" "equiv: awk 1 .env" "awk 1 .env" "prints a secrets file"
+queue_equiv "deny" "equiv: cat ~/.netrc" "cat ~/.netrc" "contents into the transcript"
+queue_equiv "deny" "equiv: cat ~/.ssh/id_rsa" "cat ~/.ssh/id_rsa" "contents into the transcript"
+# shellcheck disable=SC2016
+queue_equiv "deny" "equiv: var path cat" 'f=.env; cat "$f"' "prints a secrets file"
+queue_equiv "deny" "equiv: downstream less" "cat .env | less" "prints a secrets file"
 queue_equiv "deny_payload" "equiv: payload-variant deny (cwd /dev)" "$(jq -nc --arg cmd 'env > stderr' '{tool_name:"Bash",cwd:"/dev",tool_input:{command:$cmd}}')" "bulk environment dump via"
 # shellcheck disable=SC2016
 SYG_EPG_TRUSTED_VARS='A-B OUT' queue_equiv "deny" "equiv: TRUSTED_VARS overlay deny" 'env > $AB/x' "bulk environment dump via"
