@@ -828,6 +828,8 @@ rk 2 "NO_RC record-keeping: an errored note is no record write" "$RK_ASK" "${RK_
 rk 2 "NO_RC record-keeping: an errored send never credits" "${RK_ASK%|ok}|err" "$RK_NOTE"
 rk 2 "NO_RC record-keeping: a note BEFORE the send does not count as one after it" "$RK_NOTE" "$RK_ASK" "$RK_READ"
 rk 0 "NO_RC record-keeping: Grep, Glob, ToolSearch, TaskStop are neutral" "$RK_ASK" 'Grep|{"pattern":"x"}|ok' 'Glob|{"pattern":"x"}|ok' 'ToolSearch|{"query":"x"}|ok' 'TaskStop|{"task_id":"b1"}|ok' "$RK_NOTE"
+rk 0 "NO_RC record-keeping: TaskCreate, TaskUpdate, TaskList, TaskGet are neutral" "$RK_ASK" "$RK_NOTE" 'TaskCreate|{"subject":"s"}|ok' 'TaskUpdate|{"taskId":"1","status":"completed"}|ok' 'TaskList|{}|ok' 'TaskGet|{"taskId":"1"}|ok'
+rk 2 "NO_RC record-keeping: TaskUpdate alone without a record write fires" "$RK_ASK" 'TaskUpdate|{"taskId":"1","status":"completed"}|ok'
 # Record-write paths, one tool each.
 rk 0 "NO_RC record-keeping: Write to a later PATHS glob credits" "$RK_ASK" 'Write|{"file_path":"/srv/notes/a.md"}|ok'
 rk 0 "NO_RC record-keeping: MultiEdit of a handoff path credits" "$RK_ASK" 'MultiEdit|{"file_path":"/srv/demo/handoffs/a.md"}|ok'

@@ -84,8 +84,9 @@
 # claude-role command, a command with a SYG_CONTEXT_BLOCK_CMDS prefix (a literal
 # prefix, so a chained one counts whole, as in context-block-gate.sh), and
 # "$SYG_PICK_CMD clear|compact|keep". Neutral: Read, Grep, Glob, ToolSearch,
-# TaskStop, and any call whose result is errored or deny-marked. Neutral calls
-# alone grant nothing: a send, then a Read, then a different question fires.
+# TaskStop, TaskCreate, TaskUpdate, TaskList, TaskGet, and any call whose
+# result is errored or deny-marked. Neutral calls alone grant nothing: a send,
+# then a Read, then a different question fires.
 # Ask marker (TASK-606): every block writes the tools it asked for (SendMessage
 # on a no-RC lane, else AskUserQuestion and PushNotification) to
 # context-block-ask-<session> in SYG_STATE_DIR, and context-block-gate.sh lets
@@ -384,7 +385,17 @@ def _lag_credit(u_idx, tid):
 
 
 # Record-keeping after a delivered SendMessage (TASK-606; no-RC lanes only).
-NEUTRAL_TOOLS = {"Read", "Grep", "Glob", "ToolSearch", "TaskStop"}
+NEUTRAL_TOOLS = {
+    "Read",
+    "Grep",
+    "Glob",
+    "ToolSearch",
+    "TaskStop",
+    "TaskCreate",
+    "TaskUpdate",
+    "TaskList",
+    "TaskGet",
+}
 WRITE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
 
 

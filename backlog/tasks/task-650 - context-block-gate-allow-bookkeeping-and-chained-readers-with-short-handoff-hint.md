@@ -45,6 +45,7 @@ Also folds carried low `#840 (3)` by updating the `SYG_CONTEXT_BLOCK_STOP` knob 
 - `plugins/seyag/config/knobs.tsv`: raised `user-ceiling` `306 -> 307`, added `SYG_CONTEXT_BLOCK_SIZE_HINT` (`scope=user`, `group=session`), and folded carried low `#840 (3)` into `SYG_CONTEXT_BLOCK_STOP` (218 chars <= 220). Regenerated `docs/config.md`; updated `docs/hooks.md`.
 - Note: caught a bash bracket-expression bug during verification (`"${W//[$qchars]/}"` failed to strip `\`/`'`/`"`); replaced with sequential `"${W//"$sq"/}"` / `"$dq"` / `"$bs"` expansions and verified directly.
 - Machine note: local execution of `plugins/seyag/hooks/context-block-gate.probe.sh` was denied by `agy-command-guard` (`TASK-1144` false positive on `'$TMPDIR_PROBE/err'`); full probe verification runs via `cloud-test` and CI.
+- Round-1 review fixes (PR #1019, `claude[bot]`): added `TaskCreate`, `TaskUpdate`, `TaskList`, `TaskGet` to `NEUTRAL_TOOLS` in `blocking-question-channel-check.sh` (with comment + probe rows); documented unmodelled brace/parameter expansions and Python splitter siblings in `context-block-gate.sh`; set `local LC_ALL=C` inside `split_reader_chain` for O(n) byte indexing; updated stale Case 4 probe comment; added probe rows for `$"..."`, `&&;`, `git branch -D x; date`, `git stash drop && date`, >8192-char chain, and CR hint in `tests/context-block.probe.sh`; added `host` flag on `SYG_CONTEXT_BLOCK_SIZE_HINT` and tidied `SYG_CONTEXT_BLOCK_STOP` description (214 chars <= 220).
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

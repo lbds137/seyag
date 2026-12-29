@@ -513,6 +513,10 @@ SYG_CONTEXT_BLOCK_SIZE_HINT=$'under 10000\nrm -rf /' SYG_CONTEXT_BLOCK=250000 SY
     run_reminder hint4 "$T"
 assert_eq "$(context_of)" "$(expected_instruction 300 "$PATHS_LIST" "$CMDS_LIST")" \
     "SIZE_HINT multi-line: ignored"
+SYG_CONTEXT_BLOCK_SIZE_HINT=$'under 10000\rrm -rf /' SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS="$PATHS_LIST" SYG_CONTEXT_BLOCK_CMDS="$CMDS_LIST" \
+    run_reminder hint5 "$T"
+assert_eq "$(context_of)" "$(expected_instruction 300 "$PATHS_LIST" "$CMDS_LIST")" \
+    "SIZE_HINT CR: ignored"
 
 # ---- Case 12: a refused handoff write is not a handoff -------------------------
 # The gate writes "<epoch> <tool_use_id>" on the handoff write; when that call's

@@ -279,8 +279,10 @@ run_gate idle Bash "$(jq -nc --arg c "rg 'a|b' /tmp/x" '{command: $c}')"
 assert_blocked "pipe character inside quotes still blocks (no shell parser)" "Bash"
 run_gate idle Bash '{"command": "sudo cat /tmp/x"}'
 assert_blocked "unknown first word (sudo) blocked" "Bash"
-# Every compound shape, one case each: deleting a pattern from the gate's
-# compound test must redden exactly its own line here.
+# Compound/disallowed shapes, one case each: deleting a pattern from the
+# gate's global reject test must redden the |, ||, >, <, $(, backtick and
+# newline lines; the && and ; rows use rm /tmp/y so they pin the reader
+# allowlist (Case 17 owns full ; and && chain coverage).
 for shape in 'cat /tmp/a | head -1' 'cat /tmp/a && rm /tmp/y' 'cat /tmp/a || head -1' \
     'cat /tmp/a; rm /tmp/y' 'cat /tmp/a > /tmp/y' 'cat /tmp/a < /tmp/y' \
     'cat $(which cat)' 'cat `which cat`' 'cat /tmp/a'$'\n''head -1'; do
@@ -1137,6 +1139,10 @@ for cmd in 'date; rm -rf /tmp/x' \
     'git diff "a; date " --output=/tmp/x' \
     'rg "a; date " --pre=sh pat' \
     $'git diff $\x27a\\\x27; date \x27 --output=/tmp/x \x27HEAD\x27' \
+    'git diff $"a; date " --output=/tmp/x' \
+    'date &&; date' \
+    'git branch -D x; date' \
+    'git stash drop && date' \
     'git diff a\; date --output=/tmp/x' \
     "find . '-exec' rm {} +" \
     "git diff '--output=/tmp/x'" \
@@ -1148,6 +1154,12 @@ for cmd in 'date; rm -rf /tmp/x' \
     stop_gate tlstop Bash "$(bash_json "$cmd")"
     assert_stop_blocked "stopped: unsafe/non-reader chain blocked: $(printf '%q' "$cmd")" "Bash"
 done
+LONG_PAD=$(printf '%8200s' '')
+LONG_CHAIN="date; date ${LONG_PAD// /a}"
+run_gate tlarm Bash "$(bash_json "$LONG_CHAIN")"
+assert_blocked "armed: chained reader over 8192-char cap blocked" "Bash"
+stop_gate tlstop Bash "$(bash_json "$LONG_CHAIN")"
+assert_stop_blocked "stopped: chained reader over 8192-char cap blocked" "Bash"
 
 # (3) Up-front short-handoff wording and SYG_CONTEXT_BLOCK_SIZE_HINT.
 arm_old hint1
