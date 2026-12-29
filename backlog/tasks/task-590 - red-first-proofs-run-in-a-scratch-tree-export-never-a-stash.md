@@ -4,7 +4,7 @@ title: 'red-first proofs run in a scratch tree export, never a stash'
 status: Done
 assignee: []
 created_date: '2026-12-25T02:41:04Z'
-updated_date: '2026-12-29T07:38:00Z'
+updated_date: '2026-12-29T08:16:47Z'
 labels:
   - process
   - testing
@@ -29,4 +29,4 @@ Work: run the three commands once (the rule: commands written into skills are ru
 
 ## Final Summary
 
-Added the scratch-export red-first method (naming `git stash` as the thing not to do) to `plugins/seyag/skills/delegation/spec-template.md` § Verification gates, and verified it by running `git archive HEAD | tar -x -C <scratch>` and `git show <base>:<path> > <scratch>/<path>` into a scratch directory.
+Added the scratch-export red-first method (naming `git stash` as the thing not to do) to `plugins/seyag/skills/delegation/spec-template.md` § Verification gates, and verified it by running `git archive HEAD | tar -x -C <scratch>` and `git show <base>:<path> > <scratch>/<path>` into a scratch directory. Note: the proof run quoted in PR #1010 exported HEAD (the pre-PR base) and overwrote spec-template.md with itself, so it demonstrated the command sequence without producing a red result.

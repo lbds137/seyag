@@ -54,6 +54,7 @@ line or byte budgets, API field limits>.>
 <Known traps: formatters that rewrite the file, gated baselines, hooks,
 fixture shapes. <PROJECT: standing landmines>. Edit files with the Edit tool,
 never an interpreter rewrite script.>
+Watch for `\uXXXX` escapes in written content: they can decode in transport, so build non-ASCII escapes via character codes (e.g. `String.fromCodePoint(0x…)` or `\u{…}`) and verify the written code points (see `harness-facts.md`).
 <Scratch: `<absolute path from scratch-dir <unit>>`, minted by the driver; the worker writes scratch only there. The driver removes it with `rm -r <that literal path>` when the unit closes (recursive-rm-guard allows it).>
 <Background waits: any loop waiting on a log line has a timeout and a liveness check on the watched PID each poll; the worker stops every background task it started before handing back (handback-live-task-gate enforces the last part).>
 
@@ -90,7 +91,7 @@ never an interpreter rewrite script.>
   falsifies it, cut strictly inside the fixture, never on the boundary tested.
   When a canary mutation can hang or spin, wrap the runner with the recipe in
   `### Hang canaries` below>
-- Manual red-first proofs (without `probe-red-check`): export the tree to a scratch folder (`git archive HEAD | tar -x -C <scratch>`), overwrite the file with the pre-fix version (`git show <base>:<path> > <scratch>/<path>` — or copy an uncommitted new test into the `HEAD` archive), and run the probe there; never `git stash` the working tree.
+- Manual red-first proofs (without `probe-red-check`): export the tree to a scratch folder (`git archive HEAD | tar -x -C <scratch>`), overwrite each file the fix changed with its pre-fix version (`git show <base>:<path> > <scratch>/<path>` — or copy an uncommitted new test into the `HEAD` archive), and run the probe there; never `git stash` the working tree.
 
 ~~~brief-fields
 schema: 1
