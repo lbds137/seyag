@@ -16,6 +16,7 @@ export SYG_CONFIG=0   # the host's config.toml must not leak into the fixtures
 export SYG_PRE_PUSH_PR_STATE=0   # the PR-state check (TASK-84) calls gh too; its rows count this file's gh calls
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOOKS="$REPO/plugins/seyag/git-hooks"
+SGH="$REPO/plugins/seyag/bin/seyag-git-hooks"
 export PYTHONDONTWRITEBYTECODE=1
 
 TMP=$(mktemp -d) || { echo "FAIL: mktemp"; exit 1; }
@@ -358,6 +359,147 @@ printf -- '---\nid: TASK-1\ntitle: a\nstatus: To Do\n---\n' >"$R/backlog/tasks/t
 git -C "$R" add -A && git -C "$R" commit -q -m badtask
 push origin main
 expect_block "exempt backlog push with a lint failure is still refused" "backlog-lint"
+
+# --- new branch: unprotected push & repeat cache (#793/#794 low (3)) --------
+fresh; FAKE_GH_MODE=none; commit backlog/tasks/x.md
+push origin HEAD:feat/n
+rc1=$RC; c1=$(calls)
+push origin HEAD:feat/n
+rc2=$RC; c2=$(calls)
+if [ "$rc1" -eq 0 ] && [ "$c1" = 1 ] && [ "$rc2" -eq 0 ] && [ "$c2" = 1 ]; then
+  ok "new branch: unprotected push makes 1 gh call and repeat hits cache"
+else
+  bad "new branch: unprotected push makes 1 gh call and repeat hits cache (rc1=$rc1 c1=$c1 rc2=$rc2 c2=$c2)"
+fi
+
+# --- fresh none cache skips change-class (#792 r1/r2 low (6)) ---------------
+fresh; FAKE_GH_MODE=none; commit code.txt
+push origin main
+: >"$GHLOG"
+CCLOG="$TMP/cc.log"; : >"$CCLOG"
+cat >"$TMP/fake-cc" <<SHIM
+#!/bin/bash
+echo "\$*" >>"$CCLOG"
+exit 1
+SHIM
+chmod +x "$TMP/fake-cc"
+printf '%s %s refs/heads/main %s\n' \
+  "$(git -C "$R" rev-parse HEAD)" "$(git -C "$R" rev-parse HEAD)" "$(git -C "$R" rev-parse HEAD~1)" >"$TMP/buf"
+ERR=$(cd "$R" && FAKE_GH_MODE="pr" python3 -I -B "$REPO/plugins/seyag/hooks/lib/prepush_direct.py" \
+  "$TMP/buf" origin "$GHURL" "$TMP/fake-cc" 2>&1 >/dev/null); RC=$?
+cc_calls=$(wc -l <"$CCLOG" | tr -d ' ')
+if [ "$RC" -eq 0 ] && [ "$cc_calls" = 0 ] && [ "$(calls)" = 0 ]; then
+  ok "cache: fresh none cache skips change-class (0 invocations, 0 gh calls)"
+else
+  bad "cache: fresh none cache skips change-class (0 invocations, 0 gh calls) (rc=$RC cc=$cc_calls gh=$(calls) err=$ERR)"
+fi
+
+# --- husky-style repo-local core.hooksPath (TASK-471) -----------------------
+MARKER="$TMP/husky-next.ran"
+hfresh() { # like fresh, but installs .husky/_/pre-push calling seyag-git-hooks direct-push
+  fresh
+  git -C "$R" config core.hooksPath .husky/_
+  mkdir -p "$R/.husky/_"
+  cat >"$R/.husky/_/pre-push" <<HOOK
+#!/bin/sh
+"$SGH" direct-push "\$1" "\$2" || exit \$?
+: >"$MARKER"
+HOOK
+  chmod +x "$R/.husky/_/pre-push"
+  rm -f "$MARKER"
+}
+hpush() { # hpush ARGS...: runs git push with NO global hooksPath (only .husky/_/pre-push)
+  rm -f "$MARKER"
+  ERR=$(cd "$R" && PATH="${HPUSH_PATH:-$PATH}" GIT_CONFIG_GLOBAL="$TMP/gbase" FAKE_GH_MODE="$FAKE_GH_MODE" \
+    SYG_DIRECT_PUSH_URL_OVERRIDE="${URLO-$GHURL}" git push "$@" 2>&1 >/dev/null)
+  RC=$?
+}
+
+# 1. Protected branch code push -> blocks and stops the repo hook
+hfresh; FAKE_GH_MODE="pr"; commit code.txt
+hpush origin main
+if [ "$RC" -ne 0 ] && [ ! -e "$MARKER" ] \
+  && [[ "$ERR" == *"main"* && "$ERR" == *"pull request"* && "$ERR" == *"42"* && "$ERR" == *"SYG_ALLOW_DIRECT_PUSH=1"* ]]; then
+  ok "husky: protected main code push is refused and stops the repo hook"
+else
+  bad "husky: protected main code push is refused and stops the repo hook (rc=$RC marker=$( [ -e "$MARKER" ] && echo yes || echo no ) err=$ERR)"
+fi
+
+# 2. Protected branch ledger-only fast-forward -> passes (0 gh calls) and runs the repo hook
+hfresh; FAKE_GH_MODE="pr"; commit backlog/tasks/t1.md
+hpush origin main
+if [ "$RC" -eq 0 ] && [ "$(calls)" = 0 ] && [ -e "$MARKER" ]; then
+  ok "husky: ledger-only fast-forward passes (0 gh calls) and runs the repo hook"
+else
+  bad "husky: ledger-only fast-forward passes (0 gh calls) and runs the repo hook (rc=$RC gh=$(calls) marker=$( [ -e "$MARKER" ] && echo yes || echo no ) err=$ERR)"
+fi
+
+# 3. Protected branch with SYG_ALLOW_DIRECT_PUSH=1 in env -> passes (0 gh calls)
+hfresh; FAKE_GH_MODE="pr"; commit code.txt
+SYG_ALLOW_DIRECT_PUSH=1 hpush origin main
+expect_pass "husky: SYG_ALLOW_DIRECT_PUSH=1 in env passes (0 gh calls)" 0
+
+# 4. User config.toml syg_allow_direct_push = "1" -> still blocks
+hfresh; FAKE_GH_MODE="pr"; commit code.txt
+mkdir -p "$TMP/xdgcfg/seyag"; printf 'syg_allow_direct_push = "1"\n' >"$TMP/xdgcfg/seyag/config.toml"
+SYG_CONFIG=1 hpush origin main
+expect_block "husky: user config.toml cannot set SYG_ALLOW_DIRECT_PUSH" "pull request"
+
+# 5. Env SYG_DIRECT_PUSH=0 -> passes (0 gh calls)
+hfresh; FAKE_GH_MODE="pr"; commit code.txt
+SYG_DIRECT_PUSH=0 hpush origin main
+expect_pass "husky: SYG_DIRECT_PUSH=0 in env passes (0 gh calls)" 0
+
+# 6. User config.toml syg_direct_push = "0" -> passes (0 gh calls)
+hfresh; FAKE_GH_MODE="pr"; commit code.txt
+printf 'syg_direct_push = "0"\n' >"$TMP/xdgcfg/seyag/config.toml"
+SYG_CONFIG=1 hpush origin main
+expect_pass "husky: user config.toml syg_direct_push = 0 passes (0 gh calls)" 0
+: >"$TMP/xdgcfg/seyag/config.toml"
+
+# 7. Project .claude/seyag.toml syg_direct_push = "0" -> warns host knob and still blocks
+hfresh; FAKE_GH_MODE="pr"; commit code.txt
+mkdir -p "$R/.claude"; printf 'syg_direct_push = "0"\n' >"$R/.claude/seyag.toml"
+SYG_CONFIG=1 hpush origin main
+expect_block "husky: project seyag.toml cannot switch the guard off" "pull request" "host knob"
+
+# 8. Foreign --git-dir push from foreign cwd with malformed .claude/seyag.toml
+hfresh; FAKE_GH_MODE="pr"; commit code.txt
+git -C "$R" config core.hooksPath "$R/.husky/_"
+mkdir -p "$TMP/foreign/.claude"
+git init -q "$TMP/foreign"
+printf 'not valid toml [[[\n' >"$TMP/foreign/.claude/seyag.toml"
+ERR=$(cd "$TMP/foreign" && GIT_CONFIG_GLOBAL="$TMP/gbase" SYG_CONFIG=1 FAKE_GH_MODE="pr" \
+  SYG_DIRECT_PUSH_URL_OVERRIDE="$GHURL" git --git-dir="$R/.git" push origin main 2>&1 >/dev/null)
+RC=$?
+if [ "$RC" -ne 0 ] && [[ "$ERR" == *"pull request"* ]] && [[ "$ERR" != *"seyag config:"* ]]; then
+  ok "husky: foreign --git-dir push ignores foreign .claude/seyag.toml"
+else
+  bad "husky: foreign --git-dir push ignores foreign .claude/seyag.toml (rc=$RC err=$ERR)"
+fi
+
+# 9. Non-github.com remote with malformed user config.toml -> passes (0 gh calls), no config warning
+hfresh; FAKE_GH_MODE="pr"; commit code.txt
+printf 'not valid toml [[[\n' >"$TMP/xdgcfg/seyag/config.toml"
+SYG_CONFIG=1 URLO="" hpush origin main
+if [ "$RC" -eq 0 ] && [ "$(calls)" = 0 ] && [[ "$ERR" != *"seyag config:"* ]]; then
+  ok "husky: non-github remote skips config load"
+else
+  bad "husky: non-github remote skips config load (rc=$RC gh=$(calls) err=$ERR)"
+fi
+: >"$TMP/xdgcfg/seyag/config.toml"
+
+# 10. No python3 (and no readlink/rm/touch) on PATH=$TMP/nopy
+hfresh; FAKE_GH_MODE="pr"; commit code.txt
+TMPDIR="$TMP" HPUSH_PATH="$TMP/nopy" hpush origin main
+expect_block "husky: no python3 blocks main" "python3 not found"
+hfresh; FAKE_GH_MODE="pr"; commit code.txt
+TMPDIR="$TMP" HPUSH_PATH="$TMP/nopy" hpush origin HEAD:feat/np
+if [ "$RC" -eq 0 ] && [[ "$ERR" == *"note: python3 not found"* ]] && [ -e "$MARKER" ]; then
+  ok "husky: no python3 passes feat/np with note"
+else
+  bad "husky: no python3 passes feat/np with note (rc=$RC marker=$( [ -e "$MARKER" ] && echo yes || echo no ) err=$ERR)"
+fi
 
 echo
 [ "$fail" -eq 0 ] && echo "prepush-direct probe: ALL PASSED" || echo "prepush-direct probe: FAILURES"
