@@ -127,7 +127,7 @@ def _scan(cmd, cwd):
     """The structural scan: returns the deny reason text (the old heredoc's
     print argument; the caller adds the trailing newline) or "" to allow."""
     
-    _ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+    _ASSIGN_RE = secret_file_reads.NAME_ASSIGN_RE
     _ENV_ARG_FLAGS = secret_file_reads.ENV_ARG_FLAGS
     _INFO_FLAGS = frozenset({
         "--version", "-V", "--help", "-h",
