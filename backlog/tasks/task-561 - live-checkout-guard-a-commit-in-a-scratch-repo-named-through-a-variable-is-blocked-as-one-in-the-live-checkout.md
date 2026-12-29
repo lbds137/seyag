@@ -3,7 +3,7 @@ id: TASK-561
 title: >-
   live-checkout-guard: a commit in a scratch repo named through a variable is
   blocked as one in the live checkout
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-23T13:18:00Z'
 updated_date: '2026-12-27T22:25:00Z'
@@ -24,12 +24,14 @@ Inferred, not checked in the code: the guard cannot resolve the folder and falls
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Both commands above pass from a cwd in the live checkout
-- [ ] #2 A commit whose folder cannot be resolved is still blocked there
+- [x] #1 Both commands above pass from a cwd in the live checkout
+- [x] #2 A commit whose folder cannot be resolved is still blocked there
 <!-- AC:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
 2026-12-27: also seen with no variable: one command doing git init on a literal scratch path and then git -C <that path> commit is blocked (likely because the repo does not exist when the hook judges it; not checked in code). Splitting init into its own call passes.
+
+2026-12-29: built. `lib/live_checkout.py` resolves two cases to a new repository: a `$NAME` assigned once from `mktemp -d` (parent outside every live root, NAME written nowhere else in the command), and a path an earlier `git init` in the same command creates outside every live root. Unknown targets still fall back to the cwd and block (a reassigned or read-into variable, a relative or cwd-rooted template, `-p` into a live root, a different unknown path). Not covered, so still blocked: backtick-style `NAME=`mktemp -d``, `cd $NAME`, and `mkdir -p X && cd X` before the commit (the cd target does not exist when the hook judges it).
 <!-- SECTION:NOTES:END -->

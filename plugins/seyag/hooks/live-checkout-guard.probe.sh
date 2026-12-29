@@ -707,6 +707,45 @@ check_bash 2 "issue-69 shape: real-position switch in a non-repo, cap-depth span
 check_bash 0 "issue-69 dedup pin: same argv in the same dir is still deduped" \
   "$LC_PIN" "$NOREPO"
 
+# TASK-561: a scratch repository the command makes itself is not the live checkout. A
+# directory from `mktemp -d` (assigned once, outside every live root) and a path
+# that `git init` creates earlier in the same command resolve as new repositories;
+# a target that stays unknown keeps falling back to the cwd and blocks.
+check_bash 0 "TASK-561: mktemp -d var, init and git -C commit from the live checkout allows" \
+  "R=\$(mktemp -d $TMP/gr.XXXX); git init -q \$R; git -C \$R commit -q --allow-empty -m x" "$LIVE"
+check_bash 0 "TASK-561: mktemp -d with no template, quoted var in init and -C allows" \
+  "R=\$(mktemp -d); git init -q \"\$R\"; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 0 "TASK-561: mktemp -d --tmpdir=<scratch> var in -C allows" \
+  "R=\$(mktemp -d --tmpdir=$TMP); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 0 "TASK-561: git init on a literal scratch path then git -C <path> commit allows" \
+  "git init -q $TMP/lit && git -C $TMP/lit commit -q --allow-empty -m x" "$LIVE"
+check_bash 0 "TASK-561: cd <scratch> && git init r && git -C r commit allows" \
+  "cd $NOREPO && git init -q r && git -C r commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: a commit with no target in the live checkout still blocks" \
+  "git commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: -C through a variable nothing assigned still blocks" \
+  "git -C \$UNKNOWN_DIR commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: mktemp -d var reassigned to the live checkout still blocks" \
+  "R=\$(mktemp -d); R=$LIVE; git -C \$R commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: mktemp -d var rebound by read still blocks" \
+  "R=\$(mktemp -d); read R; git -C \$R commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: mktemp -d template under the cwd (live) still blocks" \
+  "R=\$(mktemp -d \$PWD/x.XXXX); git -C \$R commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: mktemp -d relative template (lands in the cwd) still blocks" \
+  "R=\$(mktemp -d x.XXXX); git -C \$R commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: mktemp -d -p <live checkout> still blocks" \
+  "R=\$(mktemp -d -p $LIVE); git -C \$R commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: a var path climbing out of the scratch dir into the live checkout still blocks" \
+  "R=\$(mktemp -d); git -C \$R/../../$LIVE commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: a bare commit after a scratch commit still blocks in the live checkout" \
+  "R=\$(mktemp -d); git -C \$R commit -q --allow-empty -m x; git commit -q --allow-empty -m y" "$LIVE"
+check_bash 2 "TASK-561: git init inside the live checkout then -C into it still blocks" \
+  "git init -q $LIVE/sub && git -C $LIVE/sub commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: an init'd scratch path does not excuse a different, unknown -C path" \
+  "git init -q $TMP/a && git -C $TMP/b commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: cd into a mktemp -d var still falls back to the cwd and blocks" \
+  "R=\$(mktemp -d); cd \$R; git commit -q --allow-empty -m x" "$LIVE"
+
 echo "---"
 echo "$count cases"
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }
