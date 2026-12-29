@@ -26,6 +26,8 @@ classifies and applies reviewer findings).
   under core.md § Fix what you touch's constraints. A carried low folds
   in here or re-carries.
 - **Parity rows, before the first push:** where the repo has `docs/harness-parity.md`, run `parity-matrix-lint --diff-base origin/<default> --pr-body FILE` on the draft body and cite each row id it names; a body edited after the push does not re-run CI.
+- **The PR body reviewers read is the one on GitHub.** After any change to a local body file, run `gh pr edit <N> --body-file <file>` in the same step.
+- **After `gh pr create` you are still on the PR branch.** Bookkeeping meant for the base branch goes there only after `git switch <base> && git pull --ff-only`.
 - **Verify the push landed first** (the `-> <branch>` ref-update line, or
   `git status -sb` showing the branch in sync with its upstream) — a watcher
   armed on a push that never landed reports a stale run as fresh.
@@ -94,6 +96,10 @@ handling covers `startup_failure`, completed
 `CONFLICTING` PR causes GitHub to create 0 workflow runs at all — rebase onto
 the base branch and push rather than waiting for runs that never dispatch.
 
+- **A release PR that lands while CI runs** can turn the release-notes check red on every open PR, because their branches predate the new changelog section. Run `gh pr update-branch <N> --rebase` (omit `--rebase` on repos that merge by merge commit), then run the suite again on the new head.
+- **MERGEABLE is not the same as rebasable.** A merge commit in the PR's history makes `gh pr merge --rebase` fail with "This branch can't be rebased". Close the PR with the reason, push the linear commit as a new branch and open a successor (or see § Merge mechanics). Rebase the next branch onto the base before its first push.
+- **A rerun replays the workflow file from the original trigger.** A workflow fix merged to the base does not reach `gh run rerun` of an older run. Send a fresh `pull_request` event (an empty commit, or a rebase and push), and confirm which version ran from the job's step list, not from its colour.
+
 ## When the Monitor (or background watcher) fires
 
 `"Monitor script failed (exit 1)"` can be cosmetic: `pr-ci-wait` exits 1 on
@@ -115,7 +121,7 @@ stop after step 1 even if every check is green:
 |---|---|---|
 | `CI_COMPLETE` | CI settled with nothing in flight and the review run completed. | Proceed to the steps below. |
 | `CI_GATE_TIMEOUT` | `pr-ci-wait` hit its give-up ceiling (25 min default). | Re-arm; do **not** assume CI passed. |
-| `CI_GATE_STARTUP_FAILURE` | A workflow died before dispatch (`startup_failure`) or failed with zero jobs; either is invisible in `gh pr checks`. | Run `gh run rerun <run-id>`, then re-arm; a zero-job failure that repeats points at the workflow file (check the run page). |
+| `CI_GATE_STARTUP_FAILURE` | A workflow died before dispatch (`startup_failure`) or failed with zero jobs; either is invisible in `gh pr checks`. | Run `gh run rerun <run-id>`, then re-arm (not after a workflow fix on the base: a rerun replays the old file); a zero-job failure that repeats points at the workflow file (check the run page). |
 | `CI_GATE_REVIEW_MISSING` | CI settled, but no review workflow run appeared within the 5-min grace window. | Re-query the run list; if still absent, the workflow never dispatched (`gh run rerun` has nothing to rerun and re-pushing is not a reliable lever) — check its `on:` filter against the PR event. |
 | `CI_GATE_AUTOMERGE_SKIPPED` | CI is green and the review run is green, but the review run's automerge job (`SYG_CI_AUTOMERGE_JOB`) was skipped on an open non-draft PR authored by the authenticated gh user, so it will not merge itself. | Re-trigger with `gh pr close <N> && gh pr reopen <N>` and re-arm; never merge by hand over the gate. Exception: a PR that edits the review workflow can be held on purpose (its review check says so); re-triggering changes nothing, and the hand merge is the owner's call. |
 | _(none printed)_ | The watcher's own timeout (e.g. Monitor's 30-min `timeout_ms`) killed the process first. | Re-arm. |
@@ -205,6 +211,7 @@ gh api "repos/{owner}/{repo}/actions/runs/<run-id>/jobs?per_page=100" \
   branch behind silently. Check the easy-to-forget checkouts before running
   `gh pr merge`: any **worker worktree** and the **main checkout** still
   sitting on the branch after a local review.
+- **A ready PR merges itself.** Where the review workflow has an `automerge` job, opening a PR as ready, or marking it ready, is the merge decision: the job merges it minutes later. To hold a PR (a freeze, a wording check, an order between PRs), open it with `gh pr create --draft`. Before any manual merge, run `grep -l 'automerge:' .github/workflows/*.yml`; a match means the workflow merges, and `gh pr merge --auto` there would skip the gate. The exceptions are a PR that changes the review workflow itself, and a review that failed for reasons outside the PR once checks are green and a fresh-context review has passed. The watcher's line `automerge: no check (SYG_CI_AUTOMERGE_JOB unset)` only means that the watcher doesn't know the job's name, not that the repo has no such job.
 - **Merge gate is green-only.** Every check must be green before
   `gh pr merge`, release PRs included; infrastructure-shaped failures get
   `gh run rerun <run-id> --failed` and a re-armed watcher, never a merge
@@ -327,19 +334,4 @@ gh api "repos/{owner}/{repo}/actions/runs/<run-id>/jobs?per_page=100" \
 
 ## Why the gate is shaped this way
 
-The `--sha $(git rev-parse ...)` substitution resolves when the Monitor
-executes, not when the push ran, eliminating hand-transcription errors (which
-pass format checks and require `git cat-file -e` to reject). A bare `HEAD` can
-drift if the checkout hops branches between push and arm or if the shell cwd
-sits in a different checkout than the worktree holding the branch; pinning
-`'refs/heads/<branch>'` from a surviving checkout that holds the branch closes
-both hazards. `pr-ci-wait` also compares `--sha` against GitHub's PR head (with
-one re-read for replication lag) and refuses a mismatch so drift costs a
-re-arm rather than a mis-watch (fail-open if GitHub is unreachable, so arming
-promptly still matters), and refuses an empty `--sha` as a substitution
-misfire rather than defaulting to the previous head before GitHub indexes the
-push. Finally, `sleep` and hand-rolled poll loops were measured emitting
-premature `CI_COMPLETE`, and an "anything in flight?" check alone releases
-before a not-yet-created review workflow dispatches — so `pr-ci-wait` requires
-both CI settlement and positive existence/completion of the review workflow
-run.
+See `rationale.md` for why `pr-ci-wait` pins `--sha` and waits on both CI settlement and the review workflow run.

@@ -90,6 +90,7 @@ never an interpreter rewrite script.>
   falsifies it, cut strictly inside the fixture, never on the boundary tested.
   When a canary mutation can hang or spin, wrap the runner with the recipe in
   `### Hang canaries` below>
+- Manual red-first proofs (without `probe-red-check`): export the tree to a scratch folder (`git archive HEAD | tar -x -C <scratch>`), overwrite the file with the pre-fix version (`git show <base>:<path> > <scratch>/<path>` — or copy an uncommitted new test into the `HEAD` archive), and run the probe there; never `git stash` the working tree.
 
 ~~~brief-fields
 schema: 1

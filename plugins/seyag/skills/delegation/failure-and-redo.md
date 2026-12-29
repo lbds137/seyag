@@ -10,3 +10,4 @@
 - **Command-text guards cannot see through wrapper scripts.** A `bash script.sh` call inside a worktree cwd leaves the command clean while the child commits; verify the staged diff yourself after any wrapper run.
 - **Review-round cap ~6 per PR.** Past it, stop iterating in this context: hand the open findings plus the round history to a fresh implementer, or bring the owner the round ledger when the scope looks wrong rather than the execution.
 - If a reviewer or the worker catches you mis-reporting the unit, say so first (core rules § Reviews are collaborators).
+- **Read a written spec back from disk before dispatching it.** A write can report success while the file holds damaged text. Check that each section heading appears once, that no line repeats in a run, and that the length is plausible. Repair with a full rewrite.

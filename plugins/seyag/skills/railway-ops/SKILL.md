@@ -33,6 +33,7 @@ description: 'Railway operations via the railway-ops CLI: explicit env on every 
 - **`railway domain` has no `--environment` flag** (observed CLI 4.11.2): like `redeploy`, it acts on the LINKED environment. Fix: `railway status` first, `railway environment <target>`, then restore the link you found.
 - **`railway run -s SVC -e ENV CMD` runs a LOCAL command with that service's variables** — the way a local script gets a secret at run time without the value on argv or in a file you wrote (the command itself must still never print or persist it). Always pass `-e`: it defaults to the linked environment. Never run a dev-mode or schema-generating migration (one that diffs and writes migrations) against a remote environment this way.
 - **Override blindness.** A service list can't tell an inherited shared value from an override, so rotate-secret redeploys an overriding service, which keeps its own value.
+- **Railway's MCP connector.** `set-variables` puts values in the transcript: never use it for a secret. Every tool defaults to production when `environmentId` is missing: always pass it. `list-variables` and `describe-service` return names only (audit-safe). `set-variables` without `serviceId` writes a shared variable.
 
 ## 3. Deploy path and service layout
 

@@ -24,6 +24,8 @@ The blocking gates below run in order; a fail in any one stops the flip until it
 
 Repo settings (issues, wiki), stale branch names, pinned issues. Advisory by default; flip-blocking only if the owner rules them so for that repo. Repo settings preset: `bin/repo-preset apply <owner/repo>` — rebase-only by default (`SYG_REPO_PRESET_MERGE_METHODS`), wiki off, minimal protection.
 
+**Issues and PRs in other people's projects.** Read the project's contributing guide, its AI policy and how it treated recent AI-assisted posts, and cite what you found. Receptive or neutral: the owner still decides, with that evidence. Hostile or banned: don't post, and record "ruled out: upstream does not take AI contributions". A security finding goes through private disclosure whatever the stance.
+
 ## The writing standard
 
 Public docs in a repo are written for a general audience — a stranger who finds the repo. Nothing in them assumes the reader knows the maintainer, the machine, or the private workflow; every rule below follows from that.
