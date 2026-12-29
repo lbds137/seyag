@@ -43,7 +43,7 @@ import tempfile
 # Run as a script under `python3 -I`, which leaves this folder off sys.path.
 _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _HERE)
-sys.path.insert(0, os.path.normpath(os.path.join(_HERE, "..", "..", "lib")))
+sys.path.insert(1, os.path.normpath(os.path.join(_HERE, "..", "..", "lib")))
 import prepush_env  # noqa: E402
 from backlog_notes import (  # noqa: E402
     NOTES_BEGIN,
