@@ -41,8 +41,16 @@ import sys
 import tempfile
 
 # Run as a script under `python3 -I`, which leaves this folder off sys.path.
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, _HERE)
+sys.path.insert(0, os.path.normpath(os.path.join(_HERE, "..", "..", "lib")))
 import prepush_env  # noqa: E402
+from backlog_notes import (  # noqa: E402
+    NOTES_BEGIN,
+    NOTES_END,
+    NOTES_HEADINGS,
+    notes_text as _notes_text,
+)
 
 ZERO = re.compile(r"^0+$")
 REGULAR_MODES = ("100644", "100755")
@@ -52,13 +60,9 @@ FINISHED_DIRS = ("backlog/completed", "backlog/archive/tasks")
 # checks read (`.md` names directly in these directories); the finished folders
 # are part of the task tree, so TASK_DIRS is derived from FINISHED_DIRS.
 TASK_DIRS = ("backlog/tasks", *FINISHED_DIRS)
-# The notes check (TASK-608): a card's notes are the text between the section
-# markers, or under a `## Implementation Notes`/`## Notes` heading; notes under
-# NOTES_MIN_WORDS words are not judged, and the push is refused when the commit
-# keeps less than NOTES_KEEP_MIN of the notes' shingles in the changed text.
-NOTES_BEGIN = "<!-- SECTION:NOTES:BEGIN -->"
-NOTES_END = "<!-- SECTION:NOTES:END -->"
-NOTES_HEADINGS = ("implementation notes", "notes")
+# The notes check (TASK-608): a card's notes are extracted by lib/backlog_notes.py;
+# notes under NOTES_MIN_WORDS words are not judged, and the push is refused when the
+# commit keeps less than NOTES_KEEP_MIN of the notes' shingles in the changed text.
 NOTES_MIN_WORDS = 30
 NOTES_SHINGLE = 4
 NOTES_KEEP_MIN = 0.5
@@ -499,28 +503,6 @@ def check_reused_ids(commit, remote):
 def reused_ids(commit, remote):
     """`(id, mine, theirs)` file paths for each reused task id; [] when none."""
     return check_reused_ids(commit, remote)[1]
-
-
-def _notes_text(text):
-    """The notes text of a card file: between `<!-- SECTION:NOTES:BEGIN -->` and
-    `<!-- SECTION:NOTES:END -->` when both markers are present in that order,
-    else the lines under the first `## Implementation Notes` or `## Notes`
-    heading up to the next `## ` heading or the end; "" when neither shape is
-    there."""
-    begin = text.find(NOTES_BEGIN)
-    end = text.find(NOTES_END)
-    if begin != -1 and end != -1 and begin < end:
-        return text[begin + len(NOTES_BEGIN):end]
-    under = []
-    in_notes = False
-    for line in text.splitlines():
-        if in_notes:
-            if line.startswith("## "):
-                break
-            under.append(line)
-        elif line.startswith("## ") and line[3:].strip().casefold() in NOTES_HEADINGS:
-            in_notes = True
-    return "\n".join(under)
 
 
 def _words(text):

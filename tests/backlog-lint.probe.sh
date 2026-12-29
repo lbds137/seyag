@@ -33,6 +33,7 @@ unset SYG_CONFIG
 unset SYG_BACKLOG_PRIORITY_STATUSES
 unset SYG_BACKLOG_DEFERRED_STATUSES
 unset SYG_BACKLOG_DONE_OPEN_STATUSES
+unset SYG_BACKLOG_NOTES_CHECK
 unset SYG_BACKLOG_URGENT_MAX
 
 make_store() {
@@ -1351,5 +1352,376 @@ out19p=$(printf 'refs/heads/main %s\n' "$sha19i" \
   && [ "$rc19p" = 1 ] && grep -q 'over the cap of 1' <<<"$out19p" \
   && ok "case 19i: the cap from the project seyag.toml refuses two open urgent tasks, directly and at pre-push" \
   || bad "case 19i: project cap of 1 (direct rc=$rc19i out=$out19i; pre-push rc=$rc19p out=$out19p)"
+
+# 20. Notes-section line-loss check against HEAD (TASK-634, SYG_BACKLOG_NOTES_CHECK).
+notes_store() {
+  local dir=$1
+  make_store "$dir"
+  cat >"$dir/backlog/tasks/task-1 - notes.md" <<'EOF'
+---
+id: TASK-1
+title: Notes card
+status: To Do
+priority: medium
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Initial description.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+First note line.
+Second note line.
+<!-- SECTION:NOTES:END -->
+EOF
+  git -C "$dir" init -q
+  git -C "$dir" config user.name probe
+  git -C "$dir" config user.email probe@example.invalid
+  git -C "$dir" add backlog
+  git -C "$dir" commit -q -m init
+}
+
+# 20a. Replacing 2 note lines inside SECTION:NOTES markers with 1 new line -> exit 1 naming card, count, --append-notes, SYG_BACKLOG_NOTES_CHECK=0, summary.
+s="$t/n-a"; notes_store "$s"
+cat >"$s/backlog/tasks/task-1 - notes.md" <<'EOF'
+---
+id: TASK-1
+title: Notes card
+status: To Do
+priority: medium
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Initial description.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Replacement line only.
+<!-- SECTION:NOTES:END -->
+EOF
+out=$("$LINT" --store "$s" 2>&1); rc=$?
+[ "$rc" = 1 ] \
+  && grep -qF "backlog/tasks/task-1 - notes.md" <<<"$out" \
+  && grep -qF "TASK-1" <<<"$out" \
+  && grep -qF "lost 2 notes-section line(s) compared with HEAD" <<<"$out" \
+  && grep -qF -- "--append-notes" <<<"$out" \
+  && grep -qF "SYG_BACKLOG_NOTES_CHECK=0" <<<"$out" \
+  && grep -qF "1 task file(s) lost notes-section lines compared with HEAD" <<<"$out" \
+  && ok "case 20a: replacing 2 note lines with 1 fails with card, count, --append-notes, SYG_BACKLOG_NOTES_CHECK=0, and summary" \
+  || bad "case 20a: lines lost (rc=$rc out=$out)"
+
+# 20b. Replacing 2 old lines with 3 different lines still loses 2 lines compared with HEAD.
+s="$t/n-b"; notes_store "$s"
+cat >"$s/backlog/tasks/task-1 - notes.md" <<'EOF'
+---
+id: TASK-1
+title: Notes card
+status: To Do
+priority: medium
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Initial description.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+New line one.
+New line two.
+New line three.
+<!-- SECTION:NOTES:END -->
+EOF
+out=$("$LINT" --store "$s" 2>&1); rc=$?
+[ "$rc" = 1 ] \
+  && grep -qF "lost 2 notes-section line(s) compared with HEAD" <<<"$out" \
+  && ok "case 20b: replacing 2 old lines with 3 new lines still reports 2 lost lines" \
+  || bad "case 20b: replacement with more lines (rc=$rc out=$out)"
+
+# 20c. Appending new note lines (with extra blank separator lines) passes silently.
+s="$t/n-c"; notes_store "$s"
+cat >"$s/backlog/tasks/task-1 - notes.md" <<'EOF'
+---
+id: TASK-1
+title: Notes card
+status: To Do
+priority: medium
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Initial description.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+First note line.
+
+Second note line.
+
+Third note line.
+<!-- SECTION:NOTES:END -->
+EOF
+out=$("$LINT" --store "$s" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] \
+  && ok "case 20c: adding note lines with blank separators passes silently" \
+  || bad "case 20c: lines only added (rc=$rc out=$out)"
+
+# 20d. SYG_BACKLOG_NOTES_CHECK=0 (env and .claude/seyag.toml) lets a rewrite through while keeping priority checks active.
+s="$t/n-d"; notes_store "$s"
+cat >"$s/backlog/tasks/task-1 - notes.md" <<'EOF'
+---
+id: TASK-1
+title: Notes card
+status: To Do
+priority: medium
+---
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Rewritten intentionally.
+<!-- SECTION:NOTES:END -->
+EOF
+out_env=$(SYG_BACKLOG_NOTES_CHECK=0 "$LINT" --store "$s" 2>&1); rc_env=$?
+mkdir -p "$t/proj20d/.claude"
+printf 'syg_backlog_notes_check = "0"\n' >"$t/proj20d/.claude/seyag.toml"
+out_cfg=$(CLAUDE_PROJECT_DIR="$t/proj20d" "$LINT" --store "$s" 2>&1); rc_cfg=$?
+cat >"$s/backlog/tasks/task-2 - noprio.md" <<'EOF'
+---
+id: TASK-2
+title: Missing priority
+status: To Do
+---
+EOF
+out_prio=$(SYG_BACKLOG_NOTES_CHECK=0 "$LINT" --store "$s" 2>&1); rc_prio=$?
+[ "$rc_env" = 0 ] && [ -z "$out_env" ] \
+  && [ "$rc_cfg" = 0 ] && [ -z "$out_cfg" ] \
+  && [ "$rc_prio" = 1 ] && grep -qF "has no priority" <<<"$out_prio" \
+  && ok "case 20d: SYG_BACKLOG_NOTES_CHECK=0 (env and config) bypasses notes check while keeping priority checks" \
+  || bad "case 20d: opt-out (env rc=$rc_env out=$out_env; cfg rc=$rc_cfg out=$out_cfg; prio rc=$rc_prio out=$out_prio)"
+
+# 20e. New cards (untracked and staged) pass silently.
+s="$t/n-e"; notes_store "$s"
+cat >"$s/backlog/tasks/task-2 - untracked.md" <<'EOF'
+---
+id: TASK-2
+title: Untracked card
+status: To Do
+priority: low
+---
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Brand new note.
+<!-- SECTION:NOTES:END -->
+EOF
+out_u=$("$LINT" --store "$s" 2>&1); rc_u=$?
+git -C "$s" add "backlog/tasks/task-2 - untracked.md"
+out_s=$("$LINT" --store "$s" 2>&1); rc_s=$?
+[ "$rc_u" = 0 ] && [ -z "$out_u" ] && [ "$rc_s" = 0 ] && [ -z "$out_s" ] \
+  && ok "case 20e: new cards (untracked and staged) pass silently" \
+  || bad "case 20e: new card (untracked rc=$rc_u out=$out_u; staged rc=$rc_s out=$out_s)"
+
+# 20f. Plain ## Implementation Notes heading: losing a line fails; upgrading to markers while keeping lines passes.
+s="$t/n-f"; make_store "$s"
+cat >"$s/backlog/tasks/task-1 - plain.md" <<'EOF'
+---
+id: TASK-1
+title: Plain notes
+status: To Do
+priority: medium
+---
+
+## Implementation Notes
+Plain line one.
+Plain line two.
+EOF
+git -C "$s" init -q
+git -C "$s" config user.name probe
+git -C "$s" config user.email probe@example.invalid
+git -C "$s" add backlog
+git -C "$s" commit -q -m init
+cat >"$s/backlog/tasks/task-1 - plain.md" <<'EOF'
+---
+id: TASK-1
+title: Plain notes
+status: To Do
+priority: medium
+---
+
+## Implementation Notes
+Plain line one.
+EOF
+out_drop=$("$LINT" --store "$s" 2>&1); rc_drop=$?
+cat >"$s/backlog/tasks/task-1 - plain.md" <<'EOF'
+---
+id: TASK-1
+title: Plain notes
+status: To Do
+priority: medium
+---
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Plain line one.
+Plain line two.
+Added line three.
+<!-- SECTION:NOTES:END -->
+EOF
+out_upg=$("$LINT" --store "$s" 2>&1); rc_upg=$?
+[ "$rc_drop" = 1 ] && grep -qF "lost 1 notes-section line(s) compared with HEAD" <<<"$out_drop" \
+  && [ "$rc_upg" = 0 ] && [ -z "$out_upg" ] \
+  && ok "case 20f: plain ## Implementation Notes catches drops and allows upgrading to markers" \
+  || bad "case 20f: plain notes (drop rc=$rc_drop out=$out_drop; upg rc=$rc_upg out=$out_upg)"
+
+# 20g. Removing the whole notes section fails with all lines lost; editing non-notes passes.
+s="$t/n-g"; notes_store "$s"
+cat >"$s/backlog/tasks/task-1 - notes.md" <<'EOF'
+---
+id: TASK-1
+title: Notes card updated
+status: To Do
+priority: high
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Updated description only.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+First note line.
+Second note line.
+<!-- SECTION:NOTES:END -->
+EOF
+out_ok=$("$LINT" --store "$s" 2>&1); rc_ok=$?
+cat >"$s/backlog/tasks/task-1 - notes.md" <<'EOF'
+---
+id: TASK-1
+title: Notes card updated
+status: To Do
+priority: high
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Updated description only.
+<!-- SECTION:DESCRIPTION:END -->
+EOF
+out_del=$("$LINT" --store "$s" 2>&1); rc_del=$?
+[ "$rc_ok" = 0 ] && [ -z "$out_ok" ] \
+  && [ "$rc_del" = 1 ] && grep -qF "lost 2 notes-section line(s) compared with HEAD" <<<"$out_del" \
+  && ok "case 20g: non-notes edit passes while removing the whole notes section reports all lines lost" \
+  || bad "case 20g: whole section vs non-notes (ok rc=$rc_ok out=$out_ok; del rc=$rc_del out=$out_del)"
+
+# 20h. Staged rename (git mv) and unstaged retitle (rm + new file, same id) losing a note line both fail.
+s="$t/n-h1"; notes_store "$s"
+git -C "$s" mv "backlog/tasks/task-1 - notes.md" "backlog/tasks/task-1 - renamed.md"
+cat >"$s/backlog/tasks/task-1 - renamed.md" <<'EOF'
+---
+id: TASK-1
+title: Renamed notes card
+status: To Do
+priority: medium
+---
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+First note line.
+<!-- SECTION:NOTES:END -->
+EOF
+out_mv=$("$LINT" --store "$s" 2>&1); rc_mv=$?
+s="$t/n-h2"; notes_store "$s"
+rm "$s/backlog/tasks/task-1 - notes.md"
+cat >"$s/backlog/tasks/task-1 - retitled.md" <<'EOF'
+---
+id: TASK-1
+title: Retitled notes card
+status: To Do
+priority: medium
+---
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+First note line.
+<!-- SECTION:NOTES:END -->
+EOF
+out_rt=$("$LINT" --store "$s" 2>&1); rc_rt=$?
+[ "$rc_mv" = 1 ] && grep -qF "lost 1 notes-section line(s) compared with HEAD" <<<"$out_mv" \
+  && [ "$rc_rt" = 1 ] && grep -qF "lost 1 notes-section line(s) compared with HEAD" <<<"$out_rt" \
+  && ok "case 20h: staged rename and unstaged retitle losing a note line both fail" \
+  || bad "case 20h: rename/retitle (mv rc=$rc_mv out=$out_mv; rt rc=$rc_rt out=$out_rt)"
+
+# 20i. Adding notes to a card that had none in HEAD passes; unborn HEAD (0 commits) passes.
+s="$t/n-i1"; make_store "$s"
+cat >"$s/backlog/tasks/task-1 - empty.md" <<'EOF'
+---
+id: TASK-1
+title: Initially no notes
+status: To Do
+priority: medium
+---
+EOF
+git -C "$s" init -q
+git -C "$s" config user.name probe
+git -C "$s" config user.email probe@example.invalid
+git -C "$s" add backlog
+git -C "$s" commit -q -m init
+cat >"$s/backlog/tasks/task-1 - empty.md" <<'EOF'
+---
+id: TASK-1
+title: Initially no notes
+status: To Do
+priority: medium
+---
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+First added note.
+<!-- SECTION:NOTES:END -->
+EOF
+out_add=$("$LINT" --store "$s" 2>&1); rc_add=$?
+s="$t/n-i2"; make_store "$s"
+cat >"$s/backlog/tasks/task-1 - unborn.md" <<'EOF'
+---
+id: TASK-1
+title: Unborn repo
+status: To Do
+priority: medium
+---
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Note in unborn repo.
+<!-- SECTION:NOTES:END -->
+EOF
+git -C "$s" init -q
+out_ub=$("$LINT" --store "$s" 2>&1); rc_ub=$?
+[ "$rc_add" = 0 ] && [ -z "$out_add" ] && [ "$rc_ub" = 0 ] && [ -z "$out_ub" ] \
+  && ok "case 20i: adding notes where HEAD had none and unborn HEAD both pass silently" \
+  || bad "case 20i: empty/unborn (add rc=$rc_add out=$out_add; ub rc=$rc_ub out=$out_ub)"
 
 exit "$fail"

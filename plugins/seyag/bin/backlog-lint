@@ -1,7 +1,8 @@
 #!/usr/bin/env -S python3 -I -B
 """backlog-lint: scan a backlog.md store and refuse priority-required tasks without a priority,
 deferred tasks carrying priority high or urgent, open tasks whose acceptance criteria are all checked,
-two task files sharing an id, and Merged tasks without a usable parent.
+two task files sharing an id, Merged tasks without a usable parent, and changed cards that lose
+notes-section lines compared with HEAD.
 
 Usage:
   backlog-lint [--store DIR]
@@ -40,6 +41,14 @@ reported once per broken link, as "backlog-lint: backlog/tasks/<name>: <why>" on
 (the why names a finished card when the broken link is there); a loop running through live and
 finished cards can be reported on more than one live card. Without Merged in the list nothing
 is checked, and the finished folders are not read.
+When a store sits inside a git repository with a HEAD commit and SYG_BACKLOG_NOTES_CHECK is not
+set to "0", each changed task card directly under backlog/tasks/ (modified, type-changed,
+staged-renamed, or unstaged-retitled with the same id:) is compared against HEAD using the
+shared notes extractor (plugins/seyag/lib/backlog_notes.py). Any non-blank line present in
+HEAD's notes section (with multiplicity) that is missing from the working-tree card is
+reported, naming the card, the lost line count, and --append-notes; set
+SYG_BACKLOG_NOTES_CHECK=0 for a deliberate rewrite. Non-git stores, unborn HEAD, and new
+cards pass silently.
 Files without YAML frontmatter are skipped; unreadable task files are reported
 as findings. The project config (.claude/seyag.toml) is read from CLAUDE_PROJECT_DIR,
 else from the store root.
@@ -55,15 +64,30 @@ Exit codes:
   1  One or more task files in a required status lack a priority (or cannot be
      read), a task in a deferred status carries priority high or urgent, an open task has
      every acceptance criterion checked, two task files share an id, a Merged
-     task has no usable parent or no id, or more open urgent tasks than the cap
-     (SYG_BACKLOG_URGENT_MAX); findings and summary lines are printed to stdout.
+     task has no usable parent or no id, more open urgent tasks than the cap
+     (SYG_BACKLOG_URGENT_MAX), or a changed card loses notes-section lines compared
+     with HEAD (SYG_BACKLOG_NOTES_CHECK=0 disables); findings and summary lines are
+     printed to stdout.
   2  Usage error, no backlog/config.yml found, or backlog/tasks/ is missing or
      unreadable (message on stderr).
 """
 import os
 import posixpath
 import re
+import subprocess
 import sys
+
+_SYG_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+_LIB_DIR = os.path.join(_SYG_ROOT, "lib")
+
+
+def _ensure_lib_dir():
+    if _LIB_DIR not in sys.path:
+        sys.path.insert(0, _LIB_DIR)
+
+
+_ensure_lib_dir()
+import backlog_notes  # noqa: E402
 
 CONFIG_CACHE = {}
 
@@ -172,15 +196,150 @@ def load_store_config(store):
     if not os.environ.get("CLAUDE_PROJECT_DIR"):
         os.environ["CLAUDE_PROJECT_DIR"] = store
     try:
-        _SYG_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-        lib_dir = os.path.join(_SYG_ROOT, "lib")
-        if lib_dir not in sys.path:
-            sys.path.insert(0, lib_dir)
+        _ensure_lib_dir()
         import config_env
 
         config_env.syg_config_env(_SYG_ROOT)
     except Exception:
         pass
+
+
+def notes_check_enabled():
+    """True unless SYG_BACKLOG_NOTES_CHECK is explicitly set to 0."""
+    return (os.environ.get("SYG_BACKLOG_NOTES_CHECK") or "").strip() != "0"
+
+
+def _git_stdout(store, args, text=True):
+    try:
+        r = subprocess.run(
+            ["git", "-C", store, *args],
+            capture_output=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    return r.stdout.decode("utf-8", "replace") if text else r.stdout
+
+
+def notes_loss_findings(store, live_files, default_status):
+    """Findings for changed cards in backlog/tasks/ that lost notes-section lines vs HEAD.
+
+    `live_files` maps `name -> (info, text)` for every parsed file in backlog/tasks/.
+    Returns [] for non-git stores, unborn HEAD, or when git commands fail.
+    """
+    git_top = _git_stdout(store, ["rev-parse", "--show-toplevel"])
+    if git_top is None:
+        return []
+    git_top = git_top.strip()
+    if _git_stdout(store, ["rev-parse", "--verify", "HEAD"]) is None:
+        return []
+
+    top_real = os.path.realpath(git_top)
+    tasks_real = os.path.realpath(posixpath.join(store, "backlog", "tasks"))
+    try:
+        rel_tasks = os.path.relpath(tasks_real, top_real)
+    except ValueError:
+        return []
+    if rel_tasks == ".." or rel_tasks.startswith(".." + os.sep) or os.path.isabs(rel_tasks):
+        return []
+    rel_tasks_git = rel_tasks.replace(os.sep, "/")
+    if rel_tasks_git.startswith("./"):
+        rel_tasks_git = rel_tasks_git[2:]
+
+    diff_raw = _git_stdout(
+        store,
+        ["-c", "diff.renames=true", "diff", "--name-status", "-M", "-z",
+         "--no-ext-diff", "--no-textconv", "HEAD", "--", rel_tasks_git],
+        text=False,
+    )
+    if not diff_raw:
+        return []
+
+    def _direct_name(git_path):
+        prefix = "" if rel_tasks_git == "." else rel_tasks_git
+        if posixpath.dirname(git_path) != prefix:
+            return None
+        base = posixpath.basename(git_path)
+        return base if base.endswith(".md") else None
+
+    tokens = [t.decode("utf-8", "replace") for t in diff_raw.split(b"\0") if t]
+    old_for_live = {}
+    deleted_paths = []
+    idx = 0
+    while idx < len(tokens):
+        status = tokens[idx]
+        idx += 1
+        if status.startswith(("R", "C")):
+            if idx + 1 >= len(tokens):
+                break
+            old_p, new_p = tokens[idx], tokens[idx + 1]
+            idx += 2
+            if status.startswith("R"):
+                old_name = _direct_name(old_p)
+                new_name = _direct_name(new_p)
+                if old_name is not None and new_name in live_files:
+                    old_for_live[new_name] = old_p
+        else:
+            if idx >= len(tokens):
+                break
+            p = tokens[idx]
+            idx += 1
+            if status.startswith(("M", "T")):
+                name = _direct_name(p)
+                if name in live_files:
+                    old_for_live[name] = p
+            elif status.startswith("D"):
+                if _direct_name(p) is not None:
+                    deleted_paths.append(p)
+
+    head_cache = {}
+
+    def _read_head_file(git_path):
+        if git_path not in head_cache:
+            head_cache[git_path] = _git_stdout(store, ["show", f"HEAD:{git_path}"])
+        return head_cache[git_path]
+
+    if deleted_paths:
+        unmatched_by_id = {}
+        for name, (info, _) in live_files.items():
+            if name in old_for_live or not info["id"]:
+                continue
+            unmatched_by_id.setdefault(info["id"].casefold(), []).append(name)
+        for old_p in deleted_paths:
+            head_text = _read_head_file(old_p)
+            if head_text is None:
+                continue
+            head_info = parse_task_lines(head_text.splitlines(), default_status)
+            if head_info is None or not head_info["id"]:
+                continue
+            cands = unmatched_by_id.get(head_info["id"].casefold(), [])
+            if len(cands) != 1:
+                continue
+            live_name = cands[0]
+            if live_name in old_for_live:
+                continue
+            live_git_path = live_name if rel_tasks_git == "." else f"{rel_tasks_git}/{live_name}"
+            if _git_stdout(store, ["cat-file", "-e", f"HEAD:{live_git_path}"]) is None:
+                old_for_live[live_name] = old_p
+
+    out = []
+    for name in sorted(old_for_live):
+        head_text = _read_head_file(old_for_live[name])
+        if head_text is None:
+            continue
+        info, cur_text = live_files[name]
+        lost = backlog_notes.lost_notes_lines(head_text, cur_text)
+        if lost > 0:
+            label = info["id"] or name
+            out.append(
+                f"backlog-lint: backlog/tasks/{name}: {label}: lost {lost} "
+                "notes-section line(s) compared with HEAD (use --append-notes to "
+                "add notes without replacing them; set SYG_BACKLOG_NOTES_CHECK=0 "
+                "for a deliberate rewrite)"
+            )
+    return out
 
 
 def done_open_statuses_from_env():
@@ -529,6 +688,7 @@ def main(argv):
     # casefolded id -> [(first-seen spelling, name), ...] in sorted file-name order
     ids = {}
     live = []
+    live_files = {}
     # (name, id or file name, title) of each open urgent task, in file order
     open_urgent = []
 
@@ -536,16 +696,17 @@ def main(argv):
         path = posixpath.join(tasks_dir, name)
         try:
             with open(path, encoding="utf-8", errors="replace") as f:
-                lines = f.read().splitlines()
+                text = f.read()
         except OSError:
             unreadable += 1
             findings.append(f"backlog-lint: backlog/tasks/{name}: cannot read")
             continue
 
-        info = parse_task_lines(lines, default_status)
+        info = parse_task_lines(text.splitlines(), default_status)
         if info is None:
             continue
         live.append((name, info))
+        live_files[name] = (info, text)
 
         ident = info["id"]
         status = info["status"]
@@ -591,6 +752,11 @@ def main(argv):
     if "merged" in declared_list(store, "statuses"):
         no_id, unparented = merged_findings(store, live, default_status)
         findings += no_id + unparented
+
+    notes_loss = []
+    if notes_check_enabled():
+        notes_loss = notes_loss_findings(store, live_files, default_status)
+        findings += notes_loss
 
     # The open-urgent cap: one line per open urgent task when there are more than the cap.
     urgent_over = urgent_max is not None and len(open_urgent) > urgent_max
@@ -645,6 +811,12 @@ def main(argv):
         print(
             f"backlog-lint: {len(unparented)} Merged task file(s) without a usable parent: "
             "set merged_into: <ID> to a task in this store (tasks, completed or archive)"
+        )
+    if notes_loss:
+        print(
+            f"backlog-lint: {len(notes_loss)} task file(s) lost notes-section lines compared "
+            "with HEAD: restore them from HEAD and use backlog task edit <ID> --append-notes "
+            "(or set SYG_BACKLOG_NOTES_CHECK=0 for a deliberate rewrite)"
         )
     if unreadable:
         print(f"backlog-lint: {unreadable} task file(s) could not be read")
