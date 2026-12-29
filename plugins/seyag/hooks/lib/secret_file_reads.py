@@ -44,22 +44,23 @@ _SSH_NON_KEY_EXTS = (
 )
 
 _MAX_EXPAND = 16
-_REDIRECT_PARSE_RE = re.compile(
+REDIRECT_PARSE_RE = re.compile(
     r"^([0-9]{0,9})(&>>|&>|>>|>\||>&|>|<>|<&|<<<|<<|<)(.*)$"
 )
-_BARE_AMP_REDIRECT_RE = re.compile(r"^\d*[<>]&$")
-_FD_DUP_TARGET_RE = re.compile(r"^[0-9]+-?$")
+BARE_AMP_REDIRECT_RE = re.compile(r"^\d*[<>]&$")
+FD_DUP_TARGET_RE = re.compile(r"^[0-9]+-?$")
 _ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)(\+?)=(.*)$", re.S)
 _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_SED_REDACT_RE = re.compile(r"^\s*s(.)(?:(?!\1).)*=\.\*\1")
+# Single `s` substitution only, with optional `g` flag; rejects trailing commands like `;n`.
+_SED_REDACT_RE = re.compile(r"^\s*s(.)(?:(?!\1).)*=\.\*\1(?:(?!\1).)*\1g?\s*$")
 _AWK_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 _SHELL_WRAPPERS = frozenset({"bash", "sh", "zsh", "dash", "ksh", "ash"})
-_NON_ENV_RUNNERS = frozenset({
+NON_ENV_RUNNERS = frozenset({
     "sudo", "command", "builtin", "nohup", "setsid",
     "unbuffer", "time", "exec", "nice", "timeout", "stdbuf",
 })
-_ENV_ARG_FLAGS = frozenset({"-u", "--unset", "-C", "--chdir"})
+ENV_ARG_FLAGS = frozenset({"-u", "--unset", "-C", "--chdir"})
 _DECL_BUILTINS = frozenset({"export", "declare", "local", "typeset", "readonly"})
 
 _FILE_PRINTERS = frozenset({"cat", "tac", "head", "tail", "less", "more", "nl", "bat", "batcat"})
@@ -133,16 +134,54 @@ _TRANSCRIPT_TARGETS = frozenset({
 })
 
 
-def _strip_outer_quotes(s: str) -> str:
+def strip_outer_quotes(s: str) -> str:
     if len(s) >= 2 and s[0] == s[-1] and s[0] in ("'", '"'):
         return s[1:-1]
     return s
 
 
-def _strip_redirs(args: list[str]) -> list[str]:
+def strip_redirs(args: list[str]) -> list[str]:
     return _lib_strip_redirections(
-        ["&>" if _BARE_AMP_REDIRECT_RE.match(w) else w for w in args]
+        ["&>" if BARE_AMP_REDIRECT_RE.match(w) else w for w in args]
     )
+
+
+def unwrap_non_env_runners(tokens: list[str], *, stop_at_assign: bool = False) -> list[str]:
+    """Skip leading non-`env` runner commands (and, unless `stop_at_assign` is
+    set, leading `NAME=value` assignments)."""
+    i = 0
+    n = len(tokens)
+    while i < n:
+        tok = tokens[i]
+        if _AWK_ASSIGN_RE.match(tok):
+            if stop_at_assign:
+                break
+            i += 1
+            continue
+        base = os.path.basename(tok)
+        if base not in NON_ENV_RUNNERS:
+            break
+        i += 1
+        while i < n and tokens[i].startswith("-"):
+            flag = tokens[i]
+            i += 1
+            if flag == "--":
+                break
+            if base == "sudo" and flag in ("-u", "-g", "-C", "-D", "-R", "-T", "-h", "-p"):
+                if i < n:
+                    i += 1
+            elif base == "timeout" and flag in ("-k", "-s", "--kill-after", "--signal"):
+                if i < n:
+                    i += 1
+            elif base == "nice" and flag in ("-n", "--adjustment"):
+                if i < n:
+                    i += 1
+            elif base == "stdbuf" and flag in ("-i", "-o", "-e"):
+                if i < n:
+                    i += 1
+        if base == "timeout" and i < n and re.match(r"^[0-9]+(\.[0-9]+)?[smhd]?$", tokens[i]):
+            i += 1
+    return tokens[i:]
 
 
 def _is_example_name(low: str) -> bool:
@@ -389,7 +428,7 @@ def _apply_assign(name: str, plus: str, rhs: str, var_map: dict[str, set[str]]) 
     if "$(" in rhs or "`" in rhs:
         var_map.pop(name, None)
         return
-    rhs_vals = expand_word(_strip_outer_quotes(rhs), var_map)
+    rhs_vals = expand_word(strip_outer_quotes(rhs), var_map)
     if plus:
         base = sorted(var_map.get(name, {""}))
         combined = _cap_combine(base, rhs_vals)
@@ -424,7 +463,7 @@ def _unwrap_prefix_to_shell(words: list[str]) -> list[tuple[str, str, str]] | No
                 if ft == "--":
                     i += 1
                     break
-                if ft in _ENV_ARG_FLAGS and i + 1 < n:
+                if ft in ENV_ARG_FLAGS and i + 1 < n:
                     i += 2
                     continue
                 if ft.startswith("-"):
@@ -438,23 +477,9 @@ def _unwrap_prefix_to_shell(words: list[str]) -> list[tuple[str, str, str]] | No
                     continue
                 break
             continue
-        if base in _NON_ENV_RUNNERS:
-            i += 1
-            while i < n and words[i].startswith("-"):
-                flag = words[i]
-                i += 1
-                if flag == "--":
-                    break
-                if base == "sudo" and flag in ("-u", "-g", "-C", "-D", "-R", "-T", "-h", "-p"):
-                    i += 1
-                elif base == "timeout" and flag in ("-k", "-s", "--kill-after", "--signal"):
-                    i += 1
-                elif base == "nice" and flag in ("-n", "--adjustment"):
-                    i += 1
-                elif base == "stdbuf" and flag in ("-i", "-o", "-e"):
-                    i += 1
-            if base == "timeout" and i < n and re.match(r"^[0-9]+(\.[0-9]+)?[smhd]?$", words[i]):
-                i += 1
+        if base in NON_ENV_RUNNERS:
+            rest = unwrap_non_env_runners(words[i:], stop_at_assign=True)
+            i = n - len(rest)
             continue
         return None
     return None
@@ -483,7 +508,7 @@ def _read_target_names(args: list[str], arg_flags: str, default_name: str) -> li
 
 def update_vars(seg: list[str], var_map: dict[str, set[str]]) -> None:
     """Update `var_map` from a single pipeline segment."""
-    words = _strip_redirs(seg)
+    words = strip_redirs(seg)
     if not words:
         return
     matches = [_ASSIGN_RE.match(w) for w in words]
@@ -495,7 +520,7 @@ def update_vars(seg: list[str], var_map: dict[str, set[str]]) -> None:
     if words[0] == "for" and len(words) >= 3 and _IDENT_RE.match(words[1]) and words[2] == "in":
         vals: set[str] = set()
         for item in words[3:]:
-            for exp in expand_word(_strip_outer_quotes(item), var_map):
+            for exp in expand_word(strip_outer_quotes(item), var_map):
                 vals.add(exp)
                 if len(vals) >= _MAX_EXPAND:
                     break
@@ -796,7 +821,7 @@ def _stdin_files(seg: list[str]) -> list[str]:
     """The targets of the segment's `< file` redirections."""
     found = []
     for i, w in enumerate(seg):
-        m = _REDIRECT_PARSE_RE.match(w)
+        m = REDIRECT_PARSE_RE.match(w)
         if m is None or m.group(2) != "<" or m.group(1) not in ("", "0"):
             continue
         target = m.group(3) or (seg[i + 1] if i + 1 < len(seg) else "")
@@ -812,7 +837,7 @@ def _stdout_redirected_away(seg: list[str]) -> bool:
     away = False
     i = 0
     while i < len(seg):
-        m = _REDIRECT_PARSE_RE.match(seg[i])
+        m = REDIRECT_PARSE_RE.match(seg[i])
         if m is None:
             i += 1
             continue
@@ -823,25 +848,25 @@ def _stdout_redirected_away(seg: list[str]) -> bool:
             continue
         if op in ("&>", "&>>") or digits in ("", "1"):
             if op == ">&":
-                t = _strip_outer_quotes(target)
+                t = strip_outer_quotes(target)
                 if t in ("-", "&-"):
                     away = True
                 elif t in ("1", "&1"):
                     pass
-                elif digits or not t or _FD_DUP_TARGET_RE.match(t) or t.startswith("&"):
+                elif digits or not t or FD_DUP_TARGET_RE.match(t) or t.startswith("&"):
                     away = False
                 else:
                     away = t not in _TRANSCRIPT_TARGETS
             else:
                 away = (
                     bool(target)
-                    and _strip_outer_quotes(target) not in _TRANSCRIPT_TARGETS
+                    and strip_outer_quotes(target) not in _TRANSCRIPT_TARGETS
                 )
     return away
 
 
 def _grep_is_silent(seg: list[str]) -> bool:
-    words, _ = unwrap_runners(_strip_redirs(seg))
+    words, _ = unwrap_runners(strip_redirs(seg))
     return (
         bool(words)
         and os.path.basename(words[0]) in _FILE_GREPS
@@ -850,7 +875,7 @@ def _grep_is_silent(seg: list[str]) -> bool:
 
 
 def _rg_is_silent(seg: list[str]) -> bool:
-    words, _ = unwrap_runners(_strip_redirs(seg))
+    words, _ = unwrap_runners(strip_redirs(seg))
     return (
         bool(words)
         and os.path.basename(words[0]) in _FILE_RGS
@@ -861,7 +886,7 @@ def _rg_is_silent(seg: list[str]) -> bool:
 def _is_secret_passthrough(seg: list[str], is_pure_transform) -> bool:
     if is_pure_transform(seg):
         return True
-    words, info = unwrap_runners(_strip_redirs(seg))
+    words, info = unwrap_runners(strip_redirs(seg))
     if not words:
         return False
     if {"xargs", "parallel"} & set(info["runners"]):
@@ -890,7 +915,7 @@ def detect_secret_file_print(
     """(program, file, kind) when the segment prints a secrets file."""
     if "SYG_ALLOW_ENV_PRINT=1" in seg:
         return None
-    words, _ = unwrap_runners(_strip_redirs(seg))
+    words, _ = unwrap_runners(strip_redirs(seg))
     if not words:
         return None
     base = os.path.basename(words[0])
@@ -909,7 +934,7 @@ def detect_secret_file_print(
             return None
     elif base in _FILE_SEDS:
         files, silent, _, _ = _sed_parse(args)
-        if silent:
+        if silent or _sed_is_value_redaction(args):
             return None
     elif base in _FILE_AWKS:
         files, silent = _awk_files(args)
@@ -918,7 +943,7 @@ def detect_secret_file_print(
     else:
         return None
     for f in files + _stdin_files(seg):
-        raw_f = _strip_outer_quotes(f)
+        raw_f = strip_outer_quotes(f)
         for cand in expand_word(raw_f, var_map):
             hit = secret_file(cand, allow_glob=True)
             if hit is not None:
@@ -1053,7 +1078,7 @@ def tool_read_or_grep_reason(payload_text: str) -> str:
             f"print the file there with the override (`SYG_ALLOW_ENV_PRINT=1 cat {shown}`)."
         )
     if tool_name == "Grep":
-        if tool_input.get("output_mode") in ("files_with_matches", "count"):
+        if tool_input.get("output_mode") in (None, "", "files_with_matches", "count"):
             return ""
         path = tool_input.get("path")
         if isinstance(path, str):
