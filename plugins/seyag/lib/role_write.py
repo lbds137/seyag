@@ -10,8 +10,9 @@
 import atexit, contextlib, datetime, json, os, re, subprocess, sys, time
 sys.path.insert(0, os.environ["CR_LIB"])
 from next_due import due_lines, fence_scan, ITEM_MARKER
+from role_lock import role_lock
 from role_text import (TAG_ADDED_FIND_RE, TAG_DUE_FIND_RE, TAG_RUN_RE, frontmatter_role_info,
-                       is_filler, role_lock, tag_prose_tokens)
+                       is_filler, tag_prose_tokens)
 
 def die2(msg):
     sys.stderr.write(msg + "\n")
@@ -130,11 +131,12 @@ if handoff_path and not os.path.isfile(handoff_path):
     sys.exit(f"claude-role --set: no handoff file at {handoff_path}")
 
 # Hold an exclusive advisory lock across read, archive and replace so concurrent writers never lose
-# an update; atexit releases it on every early sys.exit/die2 path.
+# an update; atexit releases it on every early sys.exit/die2 path. `stamp` is captured before the
+# lock wait (minute resolution; accepted).
 _lock_stack = contextlib.ExitStack()
 try:
     _lock_stack.enter_context(role_lock(path))
-except (TimeoutError, OSError) as exc:
+except OSError as exc:
     sys.exit(f"claude-role --set: cannot lock {path}: {exc}")
 atexit.register(_lock_stack.close)
 
