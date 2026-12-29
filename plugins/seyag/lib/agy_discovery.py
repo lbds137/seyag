@@ -1,6 +1,6 @@
 """Shared native Antigravity (agy) presence-lock discovery and metadata lookup.
 
-Standard library and session_common only; no side effects on import. Used by session-context and
+Standard library, control_chars, and session_common only; no side effects on import. Used by session-context and
 session-stalled via `python3 -I -B`, and by session-log and driver-busy-hours for
 `cwd_of_uris` and `slug_of_cwd`.
 """
@@ -18,10 +18,10 @@ import tempfile
 import urllib.parse
 from pathlib import Path
 
+from control_chars import SCRUB_RE as CONTROL_RE
 from session_common import slug_of
 
 CID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
-CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]")  # C0, DEL, C1, the line and paragraph separators, and the bidi set matching _MARKED in hooks/lib/pr_claim_diff.py (conversation titles and paths are untrusted text there too)
 WORKTREE_RE = re.compile(r"/\.claude/worktrees/[^/]+/?$")  # a trailing worktree folder of a workspace path
 HEADLESS_SUBCMDS = {
     "usage", "models", "agents", "agent", "conversations", "mcp",

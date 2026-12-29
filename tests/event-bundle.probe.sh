@@ -50,11 +50,14 @@ mkdir -p "$PROJ"
 # the equivalence rows pass vacuously on both sides.
 make_tree() {
   local dest=$1 h
-  mkdir -p "$dest/hooks/lib/checks" "$dest/proj"
+  mkdir -p "$dest/hooks/lib/checks" "$dest/lib" "$dest/proj"
   cp "$HOOKS/run.sh" "$dest/hooks/"
   cp "$HOOKS/components.tsv" "$dest/hooks/" 2>/dev/null || : > "$dest/hooks/components.tsv"
   for f in "$HOOKS"/lib/*; do
     [ -f "$f" ] && cp "$f" "$dest/hooks/lib/"
+  done
+  for f in "$REPO"/plugins/seyag/lib/*.py; do
+    [ -f "$f" ] && cp "$f" "$dest/lib/"
   done
   for h in "${COHORT[@]}"; do
     cp "$HOOKS/$h.sh" "$dest/hooks/"
