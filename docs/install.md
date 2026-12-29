@@ -44,13 +44,16 @@ If a project has its own copy of a hook under the same name, `.claude/hooks/<sam
 
 ### Using the hooks without enabling the plugin
 
-A project that keeps the plugin disabled, so that its skills and agents do not load, can still run the hooks. It wires one dispatcher entry per event in its `.claude/settings.json`, with no matcher; `run.sh --event` reads the plugin's per-hook manifest (`events.json`, falling back to `hooks.json` when `events.json` is absent) and runs every hook wired for that event. The enabled plugin itself uses this same `run.sh --event` dispatcher in `hooks.json` for its multi-hook events (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `Stop`), spawning one dispatcher process per event while keeping single-hook / disjoint-matcher events (`PostToolUse`, `PostToolUseFailure`, `SessionEnd`) direct:
+A project that keeps the plugin disabled, so that its skills and agents do not load, can still run the hooks. It wires one matcher-less entry per event in its `.claude/settings.json`; `run.sh --event` reads the plugin's per-hook manifest (`events.json`, falling back to `hooks.json` when `events.json` is absent) and runs every hook wired for that event. The enabled plugin itself uses this same `run.sh --event` dispatcher in `hooks.json` for its multi-hook events (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `Stop`), spawning one dispatcher process per event (with `role-start` split into its own `SessionStart` command) while keeping single-hook / disjoint-matcher events (`PostToolUse`, `PostToolUseFailure`, `PreCompact`, `SessionEnd`) direct:
 
 ```json
 {
   "env": {"SYG_PROFILE": "guards"},
   "hooks": {
-    "SessionStart": [{"hooks": [{"type": "command", "command": "bash /path/to/seyag/plugins/seyag/hooks/run.sh --event SessionStart"}]}],
+    "SessionStart": [{"hooks": [
+      {"type": "command", "command": "bash /path/to/seyag/plugins/seyag/hooks/run.sh --event SessionStart --exclude role-start"},
+      {"type": "command", "command": "bash /path/to/seyag/plugins/seyag/hooks/run.sh role-start"}
+    ]}],
     "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "bash /path/to/seyag/plugins/seyag/hooks/run.sh --event UserPromptSubmit"}]}],
     "PreToolUse": [{"hooks": [{"type": "command", "command": "bash /path/to/seyag/plugins/seyag/hooks/run.sh --event PreToolUse"}]}],
     "PostToolUse": [{"hooks": [{"type": "command", "command": "bash /path/to/seyag/plugins/seyag/hooks/run.sh --event PostToolUse"}]}],
@@ -63,6 +66,7 @@ A project that keeps the plugin disabled, so that its skills and agents do not l
 ```
 
 - Replace `/path/to/seyag` with the absolute path of the checkout. `${CLAUDE_PLUGIN_ROOT}` is unset when the plugin is off, so it cannot be used here. Any profile works in `env`, and so do `SYG_ENABLE` and `SYG_DISABLE`.
+- `SessionStart` splits out `role-start` into its own command (matching `hooks.json`): when `SYG_ENABLE=role-start` is set, running `role-start` inside `--event SessionStart` merges the role text with the other `SessionStart` hooks' output, and because `claude-role` measures only its own output against Claude Code's ~10 KB single-hook cap, the combined output can be cut to a 2 KB preview. Without `SYG_ENABLE=role-start`, the second command exits 0 silently.
 - Don't wire event mode in a project that also has the plugin enabled; every check would run twice.
 - New hooks arrive with the checkout: nothing in the project's settings changes when `events.json` gains a hook. No skills or agents load.
 - The dispatcher applies each hook's `events.json` matcher itself, runs the selected hooks in parallel, and merges their results in `events.json` order. Any block wins: every blocker's text goes to stderr with exit 2, followed by the other hooks' context and messages under `Also from seyag hooks:`. Otherwise the context pieces join into one `additionalContext`, the messages into one `systemMessage`, and a PreToolUse `ask` is passed on with its reasons. Output a direct hook could not give for that event (plain stdout outside SessionStart and UserPromptSubmit, context on Stop) goes to stderr instead, and anything the merge does not forward is named there. Project overrides apply per hook, as above.
