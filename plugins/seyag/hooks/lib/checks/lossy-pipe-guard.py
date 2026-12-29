@@ -35,14 +35,15 @@ _LIB = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _LIB not in sys.path:
     sys.path.append(_LIB)
 
+import gate_discard
 import json_fields
 from shell_quotes import (
     MAX_WRAPPER_DEPTH,
     _strip_heredoc,
+    heredoc_body_spans,
     heredoc_openers,
     masked_view,
     span_overruns_quotes,
-    heredoc_body_spans,
     strip_heredoc_bodies,
     strip_quoted,
     substitution_span_offsets,
@@ -614,182 +615,7 @@ def _scan(cmd):
         return False
     
     
-    # Rule 5 sub-check (TASK-439): a gate whose verdict a `;` or newline throws
-    # away before a launch. `<gate> | tail -1; <launch>` and `<gate>; <launch>`
-    # run the launch whatever the gate said.
-    GATE_DISCARDS_ENABLED = os.environ.get("SYG_LOSSY_PIPE_GATE_DISCARDS", "1") != "0"
-    # A launch is a suite or long-job target (compiled above, used here whether or
-    # not their own family toggles are on), or a command word the machine lists in
-    # SYG_LOSSY_PIPE_GATE_LAUNCH_CMDS (unset and set-but-empty both: no extras).
-    # A listed word whose next word only reads (`<launch> status RUN`) is no launch.
-    _launch_parts = [
-        re.escape(_tok)
-        for _tok in re.split(r"[ \t\n]+", os.environ.get("SYG_LOSSY_PIPE_GATE_LAUNCH_CMDS", ""))
-        if _tok
-    ]
-    LAUNCH_EXTRA = (
-        re.compile(
-            r"(?i)(?:^|[;&|\n(])\s*(?:" + SUITE_RUNNER + r"\s+)*(?:[A-Za-z0-9._/-]+/)?(?<![-\w])(?:"
-            + "|".join(_launch_parts)
-            + r")(?![-\w])(?!\s+(?:status|wait|results|list|show|logs?|help|--help|-h|--version)(?![-\w]))"
-        )
-        if _launch_parts
-        else None
-    )
-    # A stage whose FIRST word is a gate: after optional `!`, group openers and
-    # env assignments, with an optional path prefix (`./bin/mem-gate`).
-    GATE_FIRST_WORD_PREFIX = re.compile(r"^\s*(?:!\s*)?(?:[{(]\s*)*(?:[A-Za-z_]\w*=\S*\s+)*(?:\S*/)?")
-    # `set` flags that turn errexit on: `-e`, `-eu`, `-euo pipefail`, `-o errexit`.
-    ERREXIT_SET = re.compile(
-        r"(?<![-\w])set(?:\s+[^\s;&|]+)*?\s+(?:-[A-Za-z]*e[A-Za-z]*|-o\s+errexit)(?![-\w])"
-    )
-    # A read that captures or tests the gate's status: an assignment (`rc=$?`),
-    # or `$?` inside `[ ]`, `[[ ]]`, `test` or `(( ))`. `echo $?` only prints it.
-    STATUS_CAPTURE = re.compile(
-        r"^\s*(?:(?:(?:local|declare|typeset|export|readonly)\s+(?:-\w+\s+)*)?"
-        r"[A-Za-z_]\w*=\$(?:\?|\{\?\})"
-        r"|!?\s*(?:\[\[?|test(?![-\w])|\(\()[^;&|]*\$(?:\?|\{\?\}))"
-    )
-    # PIPESTATUS is the only status read that sees a piped gate's own exit code.
-    STATUS_PIPESTATUS = re.compile(r"PIPESTATUS")
-    # A segment led by `exit` or `return`: what a `|| exit 1` guard runs.
-    EXIT_LEAD = re.compile(r"^\s*(?:exit|return)(?![-\w])")
-    # Keywords (and a `!`) that lead a segment but are not its command: the
-    # condition or body of an `if`/`while`/`for` block. Stripped before a segment
-    # is read for a launch or a status test.
-    BLOCK_LEAD = re.compile(r"(?i)^\s*(?:!\s*)?(?:(?:if|elif|while|until|then|do)(?![-\w])\s*)*")
-    
-    
-    def _block_body(segment):
-        """The segment without its leading `!` and block keywords."""
-        return segment[BLOCK_LEAD.match(segment).end() :]
-    
-    
-    BRACE_OPEN = re.compile(r"^\s*\{(?=\s)")
-    
-    
-    def _group_exits(segs, start):
-        """True when segs[start] opens a bare `{ ...; }` group holding an exit or
-        return. A `( ... )` subshell never counts: its exit leaves the outer shell
-        running. One level only: the walk ends at the first closing brace."""
-        if not BRACE_OPEN.match(segs[start][0]):
-            return False
-        for idx in range(start, len(segs)):
-            text = segs[idx][0]
-            if idx == start:
-                text = BRACE_OPEN.sub("", text, count=1)
-            if EXIT_LEAD.match(_block_body(text)):
-                return True
-            # A group's `}` starts its own statement; `${x}` is not a closer.
-            if BARE_CLOSE_BRACE.match(text):
-                return False
-        return False
-    
-    
-    def _reads_status(segment, piped):
-        """True when segment captures or tests the gate's status. After a piped
-        gate `$?` is the last stage's status, so only PIPESTATUS counts."""
-        if STATUS_PIPESTATUS.search(segment):
-            return True
-        return not piped and STATUS_CAPTURE.match(segment) is not None
-    
-    
-    def _launch_start(segment):
-        """Offset of the launch word in segment, or None when it is not a launch."""
-        hits = []
-        m = SUITE_TARGET.search(segment)
-        if m and not suite_info_read(segment):
-            hits.append(m.start())
-        m = JOB_TARGET.search(segment)
-        if m:
-            hits.append(m.start())
-        if LAUNCH_EXTRA is not None:
-            m = LAUNCH_EXTRA.search(segment)
-            if m:
-                hits.append(m.start())
-        return min(hits) if hits else None
-    
-    
-    def _gate_stage_piped(segment):
-        """None when no stage of segment starts with a gate word, else whether the
-        first such stage feeds a later stage (a piped gate)."""
-        stages = segment.split("|")
-        for i, stage in enumerate(stages):
-            pre = GATE_FIRST_WORD_PREFIX.match(stage)
-            if pre and GATE_TARGET.match(stage, pre.end()):
-                return i < len(stages) - 1
-        return None
-    
-    
-    def gate_discard_block(text):
-        """True when a listed gate's verdict is discarded by `;`/newline before a launch."""
-        if GATE_TARGET is None or not GATE_DISCARDS_ENABLED:
-            return False
-        text = text.replace("|&", "|")
-        parts = re.split(r"(&&|\|\||;|\n)", text)
-        segs = [(parts[k], parts[k + 1] if k + 1 < len(parts) else "") for k in range(0, len(parts), 2)]
-        before = ""
-        for i, (segment, term) in enumerate(segs):
-            prior = before
-            before += segment + term
-            # Walk the and-or list the gate heads (segments joined by `&&`/`||`) to
-            # its `;`/newline end: that end is where the verdict is dropped.
-            end = i
-            while segs[end][1] in ("&&", "||") and end + 1 < len(segs):
-                end += 1
-            if segs[end][1] not in (";", "\n"):
-                continue
-            lead = segment.lstrip()
-            if lead.startswith("!"):
-                lead = lead[1:]
-            if COND_LEAD.match(lead):
-                continue
-            # A gate in a `then`/`do` body is read like any other statement.
-            piped = _gate_stage_piped(_block_body(segment))
-            if piped is None:
-                continue
-            # The last statement of a bare group whose closer feeds `&&`/`||` is
-            # rule 5's consumed case, not a discard.
-            if end + 1 < len(segs) and BARE_CLOSE_BRACE.match(segs[end + 1][0]) and segs[end + 1][1] in ("&&", "||"):
-                continue
-            # errexit does not fire on a failure inside an and-or list (bar its
-            # last command), so it covers only a gate that is the whole list.
-            # A `!`-negated gate flips the status errexit sees: no exemption.
-            negated = segment.lstrip().startswith("!")
-            errexit_on = ERREXIT_SET.search(prior) and (not piped or PIPEFAIL_SET.search(prior))
-            if end == i and not negated and errexit_on:
-                continue
-            # The list honours the verdict when a `||` is followed by `exit` or
-            # `return`, or when a status read sits inside it. A launch right
-            # after a `&&` inside it is guarded too, but launches AFTER the list
-            # are still scanned; a launch after `||` runs exactly on a STOP.
-            honoured = False
-            for k in range(i, end + 1):
-                if k > i:
-                    body = _block_body(segs[k][0])
-                    is_launch = _launch_start(body) is not None
-                    if is_launch and segs[k - 1][1] == "||":
-                        return True
-                    if not is_launch and _reads_status(body, piped):
-                        honoured = True
-                        break
-                if segs[k][1] == "||" and (
-                    EXIT_LEAD.match(segs[k + 1][0]) or _group_exits(segs, k + 1)
-                ):
-                    honoured = True
-                    break
-            if honoured:
-                continue
-            for j in range(end + 1, len(segs)):
-                later = _block_body(segs[j][0])
-                start = _launch_start(later)
-                if start is not None:
-                    if not _reads_status(later[:start], piped):
-                        return True
-                    break
-                if _reads_status(later, piped):
-                    break
-        return False
+    # Rule 5b (`gate-discard`) lives in hooks/lib/gate_discard.py.
     
     
     # A substitution interior is a pipeline bash actually runs, and blanking hides
@@ -842,7 +668,20 @@ def _scan(cmd):
     name = pipeline_block(cmd, outer=True)
     if not name and gate_block(cmd):
         name = "gate"
-    elif not name and gate_discard_block(cmd):
+    elif not name and gate_discard.gate_discard_block(
+        cmd,
+        gate_target=GATE_TARGET,
+        suite_runner=SUITE_RUNNER,
+        suite_target=SUITE_TARGET,
+        suite_flag_runner=SUITE_FLAG_RUNNER,
+        probe_script=PROBE_SCRIPT,
+        suite_info_read_re=SUITE_INFO_READ,
+        job_target=JOB_TARGET,
+        pipefail_set=PIPEFAIL_SET,
+        cond_lead=COND_LEAD,
+        bare_close_brace=BARE_CLOSE_BRACE,
+        noop_segment=NOOP_SEGMENT,
+    ):
         name = "gate-discard"
     if name:
         return "block:" + name
