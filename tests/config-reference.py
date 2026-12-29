@@ -162,6 +162,9 @@ def scan_plugins(root: Path) -> dict[str, set[str]]:
                 # is not a reader and must not appear under "Found in".
                 if rel == "hooks/lib/config-env.sh" and name in SCAN_EXACT_NAMES:
                     continue
+                # lib/role_head.py names SYG_ROLE_NOTE_MAX_AGE_DAYS only inside DEFAULT_PREAMBLE prose.
+                if rel == "lib/role_head.py" and name == "SYG_ROLE_NOTE_MAX_AGE_DAYS":
+                    continue
                 readers.setdefault(name, set()).add(rel)
 
     return readers
