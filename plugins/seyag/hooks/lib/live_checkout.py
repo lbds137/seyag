@@ -797,6 +797,9 @@ def do_export(state, args, declare):
                 exporting = True
         elif "n" in letters:
             unexport = True
+    if exporting and state.vars_disabled and args[i:]:
+        for k in TRACKED_ENV:
+            state.env[k] = "$"
     for w in args[i:]:
         m = ASSIGN_RE.match(w)
         name = m.group(1) if m else w
@@ -805,7 +808,7 @@ def do_export(state, args, declare):
         if unexport:
             state.env.pop(name, None)
         elif exporting and m:
-            state.env[name] = m.group(2)
+            state.env[name] = "$" if state.vars_disabled else m.group(2)
         elif exporting and (state.vars_disabled or name in state.vars):
             state.env[name] = (
                 "$"

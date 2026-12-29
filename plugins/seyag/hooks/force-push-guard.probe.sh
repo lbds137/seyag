@@ -350,6 +350,7 @@ ask "5ao GIT_DIR= in front of the push asks" "$TMP" "GIT_DIR=\"\$HOME/proj/.git\
 ask "5ap GIT_WORK_TREE= in front of the push asks" "$TMP" "GIT_WORK_TREE=\"\$HOME/proj\" git -C $UPREPO $P" "${T[@]}"
 ask "5aq GIT_COMMON_DIR= behind env asks" "$TMP" "env GIT_COMMON_DIR=\"\$HOME/proj/.git\" git -C $UPREPO $P" "${T[@]}"
 ask "5ar GIT_DIR exported earlier asks" "$TMP" "export GIT_DIR=\"\$HOME/proj/.git\"; git -C $UPREPO $P" "${T[@]}"
+ask "5bi declare -n alias export GIT_DIR asks" "$TMP" "declare -n r=GIT_DIR; r=\"\$HOME/proj/.git\"; export r; git -C $UPREPO $P" "${T[@]}"
 ask "5as HOME= in front of the push asks" "$TMP" "HOME=/elsewhere git -C $UPREPO $P" "${T[@]}"
 ask "5at env -i in front of the push asks" "$TMP" "env -i git -C $UPREPO $P" "${T[@]}"
 ask "5au env -u HOME in front of the push asks" "$TMP" "env -u HOME git -C $UPREPO $P" "${T[@]}"

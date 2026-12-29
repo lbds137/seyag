@@ -549,6 +549,62 @@ check(
     [(START + "/a", False)] * 5,
 )
 check(
+    "export -p and readonly -p with operands still assign",
+    [
+        end_state(f'D=a; {cmd}; cd "$D"')
+        for cmd in (
+            "export -p D=b",
+            "readonly -p D=b",
+        )
+    ],
+    [(START + "/b", False)] * 2,
+)
+check(
+    "unresolvable option words on declare/typeset/local disable vars",
+    [
+        end_state(f'D=a; {cmd}; r=b; cd "$D"')
+        for cmd in (
+            'o=-n; declare $o r=D',
+            'o=-n; declare "$o" r=D',
+            'o=-n; declare ${o} r=D',
+            'x="-n r=D"; declare $x',
+            'f=n; declare -$f r=D',
+            'declare $(printf %s -n) r=D',
+            'o=-n; typeset $o r=D',
+            'o=-n; local $o r=D',
+        )
+    ],
+    [(BASE, True)] * 8,
+)
+check(
+    "non-option assignment with $ and -- operand keep variable tracking",
+    [
+        end_state(f'D=a; {cmd}; cd "$D"')
+        for cmd in (
+            'declare X="$FOO"',
+            'declare -- "$o"',
+        )
+    ],
+    [(START + "/a", False)] * 2,
+)
+_dv_empty = run("declare -n r=D", started())[2]
+_dv_env = run(
+    "declare -n r=D",
+    State(START, {"GIT_DIR": "/safe/.git", "GH_REPO": "own/r"}, payload_cwd=BASE),
+)[2]
+check(
+    "_disable_vars seeds TRACKED_ENV in vars and poisons only present env keys",
+    (
+        _dv_empty.vars.get("GIT_DIR"),
+        _dv_empty.vars.get("GIT_WORK_TREE"),
+        "GIT_DIR" in _dv_empty.vars,
+        "GIT_WORK_TREE" in _dv_empty.vars,
+        _dv_empty.env,
+        _dv_env.env,
+    ),
+    (None, None, True, True, {}, {"GIT_DIR": "$", "GH_REPO": "$"}),
+)
+check(
     "literal cd after declare -n still follows the literal directory",
     end_state("D=a; declare -n r=D; cd a"),
     (START + "/a", False),
