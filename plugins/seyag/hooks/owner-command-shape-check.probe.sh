@@ -41,25 +41,25 @@ raw() { # $1=expected_exit $2=label $3=hook_input_json
 
 stop 2 "multi-line ! paste in untagged fence" $'```\n! cd /tmp\n! ls -la\n```'
 
-stop 2 "! heredoc in bash fence" $'```bash\n! cat <<'\''EOF'\'' > /tmp/payload.txt\nhello\nEOF\n```'
+stop 2 "! heredoc in bash fence" $'```bash\n! cat <<\'EOF\' > /tmp/payload.txt\nhello\nEOF\n```'
 
 stop 2 "Run this: + bash multi-line" $'Run this:\n```bash\necho one\necho two\n```'
 
 stop 2 "Run this: + blank line + bash multi-line" $'Run this:\n\n```bash\necho one\necho two\n```'
 
-stop 2 "Paste this in your terminal: + sh heredoc" $'Paste this in your terminal:\n```sh\ncat <<'\''EOF'\'' > out.txt\nbody\nEOF\n```'
+stop 2 "Paste this in your terminal: + sh heredoc" $'Paste this in your terminal:\n```sh\ncat <<\'EOF\' > out.txt\nbody\nEOF\n```'
 
-stop 2 "backslash-continued multi-line ! command" $'```\n! curl -X POST https://example.com \\\n  -d '\''{"a":1}'\''\n```'
+stop 2 "backslash-continued multi-line ! command" $'```\n! curl -X POST https://example.com \\\n  -d \'{"a":1}\'\n```'
 
-stop 2 "multi-line python3 -c inside bash after Run this:" $'Run this:\n```bash\npython3 -c '\''\nprint("hi")\n'\''\n```'
+stop 2 "multi-line python3 -c inside bash after Run this:" $'Run this:\n```bash\npython3 -c \'\nprint("hi")\n\'\n```'
 
 stop 2 "tilde fence ~~~bash after Ready command:" $'Ready command:\n~~~bash\necho one\necho two\n~~~'
 
-stop 2 "zsh language tag after Here's the command to run:" $'Here'\''s the command to run:\n```zsh\necho one\necho two\n```'
+stop 2 "zsh language tag after Here's the command to run:" $'Here\'s the command to run:\n```zsh\necho one\necho two\n```'
 
-stop 2 "shell language tag after Here's the command to run:" $'Here'\''s the command to run:\n```shell\necho one\necho two\n```'
+stop 2 "shell language tag after Here's the command to run:" $'Here\'s the command to run:\n```shell\necho one\necho two\n```'
 
-stop 2 "console language tag after Here's the command to run:" $'Here'\''s the command to run:\n```console\necho one\necho two\n```'
+stop 2 "console language tag after Here's the command to run:" $'Here\'s the command to run:\n```console\necho one\necho two\n```'
 
 stop 2 "bold **Run this:** intro" $'**Run this:**\n```bash\necho one\necho two\n```'
 
@@ -96,7 +96,7 @@ stop 0 "single-line ! command" $'```\n! git pull --ff-only\n```'
 
 stop 0 "single-line bash command with &&" $'Run this:\n```bash\ncd /tmp && ls -la\n```'
 
-stop 0 "single-line here-string <<<" $'Run this:\n```bash\njq . <<<'\''{"a":1}'\''\n```'
+stop 0 "single-line here-string <<<" $'Run this:\n```bash\njq . <<<\'{"a":1}\'\n```'
 
 stop 0 "single-line quoted << and arithmetic shift" $'Run this:\n```bash\necho "a << b" && echo $((1 << 4))\n```'
 
