@@ -23,10 +23,16 @@ Usage:
   seyag-git-hooks -h|--help
 
 Repos with a repo-local core.hooksPath (such as husky) override the global
-dispatcher dir. Call the direct-push guard from their pre-push:
+dispatcher dir. direct-push reads all of stdin, so buffer stdin first when
+later commands in the hook (such as `git lfs pre-push "$@"`) also read it:
+  refs=$(cat)
   if command -v seyag-git-hooks >/dev/null 2>&1; then
-    seyag-git-hooks direct-push "$1" "$2" || exit $?
+    printf '%s\n' "$refs" | seyag-git-hooks direct-push "$1" "$2" || exit $?
   fi
+  # Feed later stdin readers from "$refs", e.g.:
+  #   printf '%s\n' "$refs" | git lfs pre-push "$@"
+Not needed when `seyag pre-push ACTIVE: yes` (adding it to .git/hooks/pre-push
+while the global dispatcher is active runs the guard twice).
 
 The global core.hooksPath points at a dispatcher dir; install writes it at
 ${XDG_DATA_HOME:-~/.local/share}/seyag/git-hooks (XDG_DATA_HOME only when it
@@ -375,9 +381,9 @@ elif s["active"]:
 else:
     print("  direct-push guard (pull-request rule check) would run here: no (seyag pre-push not active)")
     if s["scope"] == "local":
-        print('  (a repo-local core.hooksPath, as husky sets, wins; call \'seyag-git-hooks direct-push "$1" "$2"\' from its pre-push to run the guard there)')
+        print('  (a repo-local core.hooksPath, as husky sets, wins; call \'seyag-git-hooks direct-push "$1" "$2"\' from its pre-push — reads stdin, see --help for the capture-first snippet)')
     else:
-        print('  (install with \'seyag-git-hooks install --global\', or call \'seyag-git-hooks direct-push "$1" "$2"\' from the repo\'s pre-push)')
+        print('  (install with \'seyag-git-hooks install --global\', or call \'seyag-git-hooks direct-push "$1" "$2"\' from the repo\'s pre-push — reads stdin, see --help)')
 print(f"  marked public (seyag.publicRepo): {yn[s['public']]}")
 for line in s["bad_aliases"]:
     print(f"  alias that skips the hook: {line}")

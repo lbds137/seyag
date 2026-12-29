@@ -168,6 +168,12 @@ BIN="$PLUGIN_ROOT/bin"
 if [ -r "$LIB/prepush-direct.sh" ]; then
   # shellcheck source=../hooks/lib/prepush-direct.sh
   source "$LIB/prepush-direct.sh"
+else
+  _syg_load_config() {
+    printf 'seyag pre-push: warning: helper not found at %s/prepush-direct.sh; config.toml not loaded.\n' "$LIB" >&2
+    [ "${PUBLIC:-false}" != "true" ] || refuse "helper not found at $LIB/prepush-direct.sh"
+    return 1
+  }
 fi
 
 own_hook() { # prints the repo's own pre-push when it should run

@@ -444,6 +444,7 @@ hfresh; FAKE_GH_MODE="pr"; commit code.txt
 mkdir -p "$TMP/xdgcfg/seyag"; printf 'syg_allow_direct_push = "1"\n' >"$TMP/xdgcfg/seyag/config.toml"
 SYG_CONFIG=1 hpush origin main
 expect_block "husky: user config.toml cannot set SYG_ALLOW_DIRECT_PUSH" "pull request"
+: >"$TMP/xdgcfg/seyag/config.toml"
 
 # 5. Env SYG_DIRECT_PUSH=0 -> passes (0 gh calls)
 hfresh; FAKE_GH_MODE="pr"; commit code.txt
@@ -499,6 +500,42 @@ if [ "$RC" -eq 0 ] && [[ "$ERR" == *"note: python3 not found"* ]] && [ -e "$MARK
   ok "husky: no python3 passes feat/np with note"
 else
   bad "husky: no python3 passes feat/np with note (rc=$RC marker=$( [ -e "$MARKER" ] && echo yes || echo no ) err=$ERR)"
+fi
+
+# 11. Capture-first snippet preserves stdin for a second reader (e.g. git lfs)
+SECOND="$TMP/husky-second-reader.out"
+hfresh
+cat >"$R/.husky/_/pre-push" <<HOOK
+#!/bin/sh
+refs=\$(cat)
+printf '%s\n' "\$refs" | "$SGH" direct-push "\$1" "\$2" || exit \$?
+printf '%s\n' "\$refs" | cat >"$SECOND"
+HOOK
+chmod +x "$R/.husky/_/pre-push"
+FAKE_GH_MODE="pr"; commit backlog/tasks/t2.md
+rm -f "$SECOND"
+hpush origin main
+if [ "$RC" -eq 0 ] && [ "$(calls)" = 0 ] && [ -s "$SECOND" ] && grep -qF "refs/heads/main" "$SECOND"; then
+  ok "husky: capture-first snippet preserves stdin for a second reader (e.g. git lfs)"
+else
+  bad "husky: capture-first snippet preserves stdin for a second reader (e.g. git lfs) (rc=$RC gh=$(calls) second=$(cat "$SECOND" 2>/dev/null) err=$ERR)"
+fi
+
+hfresh
+cat >"$R/.husky/_/pre-push" <<HOOK
+#!/bin/sh
+refs=\$(cat)
+printf '%s\n' "\$refs" | "$SGH" direct-push "\$1" "\$2" || exit \$?
+printf '%s\n' "\$refs" | cat >"$SECOND"
+HOOK
+chmod +x "$R/.husky/_/pre-push"
+FAKE_GH_MODE="pr"; commit code.txt
+rm -f "$SECOND"
+hpush origin main
+if [ "$RC" -ne 0 ] && [ ! -e "$SECOND" ]; then
+  ok "husky: capture-first snippet stops before second reader on blocked push"
+else
+  bad "husky: capture-first snippet stops before second reader on blocked push (rc=$RC second=$( [ -e "$SECOND" ] && echo yes || echo no ) err=$ERR)"
 fi
 
 echo
