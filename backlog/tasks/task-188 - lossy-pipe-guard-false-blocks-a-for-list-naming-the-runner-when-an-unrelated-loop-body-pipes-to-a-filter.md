@@ -3,10 +3,10 @@ id: TASK-188
 title: >-
   lossy-pipe-guard false-blocks a for-list naming the runner when an unrelated
   loop body pipes to a filter
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-26T01:11:00Z'
-updated_date: '2026-11-26T01:23:00Z'
+updated_date: '2026-12-29T23:10:00Z'
 labels:
   - hooks
   - false-positive
@@ -25,4 +25,6 @@ Seen 2026-11-25 (TASK-142 driver): a measurement loop `for c in "long-job run x 
 
 <!-- SECTION:NOTES:BEGIN -->
 Second sighting 2026-11-25: a backlog task create whose quoted -d text named the runner, piped to head, was blocked.
+
+2026-12-29: checked against current main, the two shapes in this card (a quoted for-list item naming the runner with an unrelated `echo | head` in the body; a quoted task-create argument naming the runner piped to head) already pass, while a real runner piped to a filter still blocks; no guard change needed. The probe had no rows for them, so the PR adds them as regression pins (two real-block rows beside them).
 <!-- SECTION:NOTES:END -->
