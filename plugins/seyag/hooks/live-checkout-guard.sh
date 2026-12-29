@@ -31,7 +31,10 @@
 #   directory exists on disk; any other non-existent or unreadable cd target,
 #   or unexpanded `$VAR` / glob in `-C`, `--work-tree`, `--git-dir`, `GIT_DIR`,
 #   or `GIT_WORK_TREE`, falls back to the payload cwd (the cwd-drift-guard
-#   baseline). The judging code is lib/live_checkout.py, imported (not piped)
+#   baseline). Two exceptions resolve to a new repository instead (TASK-561): a
+#   `$NAME` assigned once from `mktemp -d` (its parent outside every live root,
+#   NAME written nowhere else) and a path an earlier `git init` in the same
+#   command creates outside every live root. The judging code is lib/live_checkout.py, imported (not piped)
 #   so its bytecode is cached; its docstring has the contract. When either the
 #   repository or the work tree is a live root:
 #     BLOCK:
