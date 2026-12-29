@@ -1,0 +1,264 @@
+run-probes: probe timeout: 600s per probe (default)
+PASS  api-credit-ledger
+PASS  ask-command-echo-check
+PASS  ask-pretext-guard
+PASS  ask-pretext-reminder
+PASS  ask-quiet-hours
+PASS  backlog-priority-guard
+PASS  bare-token-binding-reminder
+PASS  blocking-question-channel-check
+PASS  broad-walk-guard
+PASS  cache-rm-redirect
+PASS  claim-shape-guard
+PASS  classifier-ledger
+PASS  clock-stamp-bash-guard
+PASS  clock-stamp-guard
+PASS  command-rules-guard
+PASS  compact-trigger
+PASS  context-block-gate
+PASS  context-size-reminder
+PASS  cwd-drift-guard
+PASS  discard-guard
+PASS  dispatch-posture-gate
+PASS  dispatch-spec-ledger-gate
+PASS  env-print-guard
+PASS  force-push-guard
+PASS  grep-escaped-dollar-guard
+PASS  handback-live-task-gate
+PASS  handoff-pick-check
+PASS  launch-record
+PASS  lesson-claim-check
+PASS  live-checkout-guard
+PASS  local-suite-guard
+PASS  long-job-chain-guard
+PASS  lossy-pipe-guard
+PASS  memory-route-gate
+FAIL  owner-command-shape-check (exit 1)
+      ok:   [2] Stop: multi-line ! paste in untagged fence
+      FAIL [0≠2]: Stop: ! heredoc in bash fence
+      ok:   [2] Stop: Run this: + bash multi-line
+      ok:   [2] Stop: Run this: + blank line + bash multi-line
+      FAIL [0≠2]: Stop: Paste this in your terminal: + sh heredoc
+      FAIL [0≠2]: Stop: backslash-continued multi-line ! command
+      FAIL [0≠2]: Stop: multi-line python3 -c inside bash after Run this:
+      ok:   [2] Stop: tilde fence ~~~bash after Ready command:
+      FAIL [0≠2]: Stop: zsh language tag after Here's the command to run:
+      FAIL [0≠2]: Stop: shell language tag after Here's the command to run:
+      FAIL [0≠2]: Stop: console language tag after Here's the command to run:
+      ok:   [2] Stop: bold **Run this:** intro
+      ok:   [2] Stop: Run this to check the output: (not an output block)
+      ok:   [2] Stop: bad command only in transcript blocks
+      ok   [2]: Stop: deep line between good lines still blocks (base line)
+      ok   [2]: Stop: deep line between good lines still blocks (deep line)
+      ok:   banner carries title, reason, 160-char preview, fix, rule citation and retry line
+      ok:   [0] Stop: single-line ! command
+      ok:   [0] Stop: single-line bash command with &&
+      ok:   [0] Stop: single-line here-string <<<
+      ok:   [0] Stop: single-line quoted << and arithmetic shift
+      ok:   [0] Stop: comment line plus one command line
+      ok:   [0] Stop: quoted log excerpt untagged
+      ok:   [0] Stop: quoted log excerpt in text fence
+      ok:   [0] Stop: quoted log excerpt in log fence
+      ok:   [0] Stop: multi-line bash with no run intro
+      ok:   [0] Stop: negative intro: For example:
+      ok:   [0] Stop: negative intro: Do not run this:
+      ok:   [0] Stop: negative intro: Expected output when you run this:
+      ok:   [0] Stop: negative intro: Here is the output:
+      ok:   [0] Stop: negative intro: Log excerpt:
+      ok:   [0] Stop: non-shell fence: python
+      ok:   [0] Stop: non-shell fence: json
+      ok:   [0] Stop: non-shell fence: diff
+      ok:   [0] Stop: non-shell fence: yaml
+      ok:   [0] Stop: non-shell fence: markdown
+      ok:   [0] Stop: untagged multi-line fence without ! even after Run this:
+      ok:   [0] Stop: blockquote > Run this: before multi-line bash
+      ok:   [0] Stop: short quoted mention of run this
+      ok:   [0] Stop: inline backtick mention of run this
+      ok:   [0] Stop: stop_hook_active passes
+      ok:   [0] Stop: shell negation ! [ -f foo ] without run intro
+      ok:   [0] Stop: unclosed fence at EOF passes
+      ok:   [0] Stop: signed-empty thinking closing passes
+      ok:   [0] Stop: missing transcript with blank LAM passes
+      ok:   [2] Stop: missing transcript with bad LAM still catches
+      ok:   [0] run.sh: opt-in off by default
+      ok:   [2] run.sh: SYG_ENABLE=owner-command-shape enables it
+      ok:   [2] run.sh: SYG_ENABLE=owner-command-shape-check enables it
+      ok:   [0] run.sh: SYG_DISABLE wins over SYG_ENABLE
+      ok:   [0] run.sh: headless sdk-cli skips it even with SYG_ENABLE
+      ok:   [0] run.sh: headless SYG_ROLE_HEADLESS=1 skips it even with SYG_ENABLE
+      FAILURES
+PASS  pipe-status-guard
+PASS  pr-body-ref-gate-written
+PASS  pr-body-ref-gate
+PASS  pr-merge-review-check-review
+PASS  pr-merge-review-check
+PASS  pr-monitor-reminder
+PASS  pr-parity-gate
+PASS  private-term-guard
+PASS  promise-ledger-check
+PASS  publish-gate
+PASS  push-bypass-guard
+PASS  push-tree-guard
+PASS  python-heredoc-edit-guard
+PASS  queued-message-receipt
+PASS  quoted-cmdsub-guard
+PASS  recursive-rm-guard
+PASS  repo-declaration-guard
+PASS  role-start
+PASS  route-check
+PASS  run
+PASS  section-write-guard
+PASS  self-matching-pattern-guard
+PASS  session-start
+PASS  session-url-gate
+PASS  status-claim-cite
+PASS  subagent-alias-notice
+PASS  temporal-marker-guard
+PASS  turn-end-shape-gate
+PASS  unchecked-admission-gate
+PASS  upstream-submission-guard
+PASS  worktree-branch-guard
+PASS  advisor-skill
+PASS  agy-adapter
+PASS  agy-extract
+PASS  agy-plugin-build
+PASS  agy-transcript
+PASS  api-credit
+PASS  backlog-lint
+PASS  backlog-md
+PASS  branch-sweep
+PASS  branch-switch
+PASS  brief-fields
+PASS  card-fate
+PASS  change-class
+PASS  changelog-format
+PASS  checkout-hold
+PASS  chrome-loss-scan
+PASS  classifier-denials
+PASS  claude-role-archive
+PASS  claude-role-escapes
+PASS  claude-role-json
+PASS  claude-role
+PASS  claude-usage
+PASS  cloud-gate
+PASS  cloud-guard
+PASS  cloud-setup
+PASS  commit-location
+PASS  config-env
+PASS  config-hermeticity
+PASS  config-reference
+PASS  context-audit
+PASS  context-block
+PASS  coupling-lint
+PASS  cpu-time
+PASS  delegation-hang-canary
+PASS  delegation-step0
+PASS  doc-lint
+PASS  docs-coverage
+PASS  driver-busy-hours
+PASS  driver-clone
+PASS  driver-retire-remote
+PASS  driver-retire-resume
+PASS  driver-retire-review
+PASS  driver-retire
+PASS  event-bundle
+PASS  fixup-push-shapes
+PASS  fixup-push
+PASS  gate-lock
+PASS  gate-run
+PASS  gate-sandbox
+PASS  git-hooks
+PASS  harness-coverage
+PASS  homes-check
+PASS  hook-wiring
+PASS  json-line-readers
+PASS  keep-tail
+PASS  keys
+PASS  lines-check
+PASS  lint-checks-doc
+PASS  load-gate
+PASS  long-job-chain-check
+PASS  long-job
+PASS  mem-gate
+PASS  mem-pressure-log
+PASS  mem-watch
+PASS  mining-coverage
+PASS  mutation-canary
+PASS  parity-matrix-lint
+PASS  pin-actions
+PASS  pipe-early-exit
+PASS  plugin-release-check
+PASS  pr-body-check
+PASS  pr-ci-wait
+PASS  pr-closeout
+PASS  pr-fast-forward
+PASS  pr-open
+PASS  pr-state
+PASS  prepush-direct
+PASS  prepush-pr-state
+PASS  prepush-secrets
+PASS  price-table
+PASS  probe-red-check
+PASS  probe-timeout
+PASS  proc-scan
+PASS  process-baseline
+PASS  python-isolation
+PASS  railway-ops
+PASS  relay-ruling
+PASS  release-notes-check
+PASS  removed-identifier-sweep
+PASS  replay-hook
+PASS  replay-stop-hook
+PASS  repo-preset
+PASS  resource-profile
+PASS  review-workflow-diff-fetch
+PASS  review-workflow-draft
+PASS  review-workflow-guard
+PASS  review-workflow-postmerge
+PASS  review-workflow-reviewer-guard
+PASS  review-workflow-route
+PASS  review-workflow-zai-gate
+PASS  reviewer-agent
+PASS  run-probes-runner
+PASS  safe-clean
+PASS  safe-worktree-clean-apply-hold
+PASS  safe-worktree-clean-blast-radius
+PASS  safe-worktree-clean-eligible
+PASS  safe-worktree-clean-hold-refs
+PASS  safe-worktree-clean-keep
+PASS  safe-worktree-clean-roots
+PASS  safe-worktree-clean
+PASS  scanner-parity
+PASS  scope-drift
+PASS  scratch-dir
+PASS  security-sweep
+PASS  session-context
+PASS  session-events
+PASS  session-extract
+PASS  session-log
+PASS  session-stalled
+PASS  seyag-git-hooks
+PASS  shell-state
+PASS  shell-syntax
+PASS  shell_quotes
+PASS  shellcheck-gate
+PASS  skill-body-cap
+PASS  skill-name-lint
+PASS  split-scout
+PASS  statusline-reuse
+PASS  statusline
+PASS  store-lint
+PASS  suite-time
+PASS  test-tiers
+PASS  tr-locale
+PASS  usage-sweep
+PASS  week-burn-window
+PASS  whitespace-only-diff
+PASS  worker-sandbox
+PASS  worker-tree-check
+PASS  worktree-backup-prune
+PASS  worktree-gitfile-check
+PASS  worktree-transfer
+PASS  zai-usage
+---
+207 passed, 1 failed (of 208)
