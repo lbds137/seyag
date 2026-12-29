@@ -806,8 +806,12 @@ def do_export(state, args, declare):
             state.env.pop(name, None)
         elif exporting and m:
             state.env[name] = m.group(2)
-        elif exporting and name in state.vars:
-            state.env[name] = state.vars[name] if state.vars[name] is not None else "$"
+        elif exporting and (state.vars_disabled or name in state.vars):
+            state.env[name] = (
+                "$"
+                if state.vars_disabled or state.vars[name] is None
+                else state.vars[name]
+            )
 
 
 def do_unset(state, args):

@@ -478,6 +478,106 @@ check(
     end_state('_=a; true x; cd "$_"'),
     (BASE, True),
 )
+# Namerefs (declare/typeset/local -n) can rewrite any variable through an
+# alias, so once one is declared all variable expansion is disabled (TASK-498).
+check(
+    'declare -n r=D; r=b; cd "$D" resets, unknown',
+    end_state('D=a; declare -n r=D; r=b; cd "$D"'),
+    (BASE, True),
+)
+check(
+    'bare declare -n r; r=D; r=b; cd "$D" resets, unknown',
+    end_state('D=a; declare -n r; r=D; r=b; cd "$D"'),
+    (BASE, True),
+)
+check(
+    'assignment after declare -n is also untrusted: cd "$D" resets, unknown',
+    end_state('declare -n r=D; D=a; r=b; cd "$D"'),
+    (BASE, True),
+)
+check(
+    "typeset/local/declare -rn/-xn/-n --/builtin/command/env-prefix -n disable vars",
+    [
+        end_state(f'D=a; {cmd}; r=b; cd "$D"')
+        for cmd in (
+            "typeset -n r=D",
+            "local -n r=D",
+            "declare -rn r=D",
+            "declare -xn r=D",
+            "declare -n -- r=D",
+            "builtin declare -n r=D",
+            "command declare -n r=D",
+            "FOO=1 declare -n r=D",
+        )
+    ],
+    [(BASE, True)] * 8,
+)
+os.environ["D"] = "a"
+try:
+    check(
+        'declare -n disables env var fallback: cd "$D" resets, unknown',
+        end_state('declare -n r=D; r=b; cd "$D"'),
+        (BASE, True),
+    )
+finally:
+    del os.environ["D"]
+check(
+    "declare -n disables PWD/OLDPWD/HOME/tilde/pushd - expansion",
+    [
+        end_state('declare -n r=PWD; r=b; cd "$PWD/a"'),
+        end_state("declare -n r=PWD; r=b; cd ~+"),
+        end_state("cd a; declare -n r=OLDPWD; r=b; cd -"),
+        end_state("cd a; declare -n r=OLDPWD; r=b; cd ~-"),
+        end_state("declare -n r=HOME; r=b; cd"),
+        end_state("declare -n r=HOME; r=b; cd ~/sub"),
+        end_state("cd a; declare -n r=OLDPWD; r=b; pushd -"),
+    ],
+    [(BASE, True)] * 7,
+)
+check(
+    "non-nameref declare forms keep variable tracking",
+    [
+        end_state(f'D=a; {cmd}; cd "$D"')
+        for cmd in (
+            "declare +n r",
+            "declare -n",
+            "declare -np r",
+            "declare -nf r",
+            "declare -- -n",
+        )
+    ],
+    [(START + "/a", False)] * 5,
+)
+check(
+    "literal cd after declare -n still follows the literal directory",
+    end_state("D=a; declare -n r=D; cd a"),
+    (START + "/a", False),
+)
+_nr_s = State(START, payload_cwd=BASE)
+_nr_s.vars_disabled = True
+check(
+    "State.copy preserves vars_disabled (True and False)",
+    (_nr_s.copy().vars_disabled, State(START, payload_cwd=BASE).copy().vars_disabled),
+    (True, False),
+)
+_, _, _nr_st = run("D=a; declare -n r=D", started())
+check(
+    "walk copies vars_disabled back to caller state",
+    getattr(_nr_st, "vars_disabled", None),
+    True,
+)
+check(
+    "conditional declare -n explores both worlds",
+    cwds_of("x", 'D=a; false || declare -n r=D; r=b; cd "$D"; x', started()),
+    # Uncertain reset on the nameref branch keeps START alongside BASE; the
+    # non-nameref branch still follows D=a to START/a.
+    [START, BASE, START + "/a"],
+)
+check(
+    'command substitution declare -n does not leak out: cd "$D" stays at a',
+    end_state('D=a; echo "$(declare -n r=D)"; cd "$D"'),
+    (START + "/a", False),
+)
 check(
     'a tracked BASH_REMATCH is bash-written: cd "$BASH_REMATCH" resets, unknown',
     end_state('BASH_REMATCH=a; cd "$BASH_REMATCH"'),
