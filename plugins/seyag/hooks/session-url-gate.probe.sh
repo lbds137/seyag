@@ -718,6 +718,12 @@ run 2 "env - on a push blocks" "$PUBW" "${NT[@]}" -- "env - git push origin main
 run 2 "env --uns HOME on a push (abbreviated --unset) blocks" "$PUBW" "${NT[@]}" -- "env --uns HOME git push origin main"
 assert_out "names env -u HOME for --uns" present "blocked: env -u HOME on a push would get"
 run 0 "twin: env --uns FOO on a push passes" "$PUBW" "${NT[@]}" -- "env --uns FOO git push origin main"
+run 2 "path-qualified env: /usr/bin/env -i on a push blocks" "$PUBW" "${NT[@]}" -- "/usr/bin/env -i git push origin main"
+run 2 "path-qualified env: /usr/bin/env -u HOME on a push blocks" "$PUBW" "${NT[@]}" -- "/usr/bin/env -u HOME git push origin main"
+run 2 "path-qualified env: /usr/bin/env - on a push blocks" "$PUBW" "${NT[@]}" -- "/usr/bin/env - git push origin main"
+run 2 "path-qualified env: /usr/bin/env --uns HOME on a push blocks" "$PUBW" "${NT[@]}" -- "/usr/bin/env --uns HOME git push origin main"
+assert_out "names env -u HOME for /usr/bin/env --uns" present "blocked: env -u HOME on a push would get"
+run 0 "twin: /usr/bin/env -u FOO on a push passes" "$PUBW" "${NT[@]}" -- "/usr/bin/env -u FOO git push origin main"
 run 2 "env --ignore-e on a push (abbreviated --ignore-environment) blocks" "$PUBW" "${NT[@]}" -- \
   "env --ignore-e git push origin main"
 run 2 "env --i on a push (shortest abbreviation of --ignore-environment) blocks" "$PUBW" "${NT[@]}" -- \

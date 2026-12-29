@@ -1014,6 +1014,13 @@ run 0 "twin: env --unset FOO on a push" "$PUB" "${T[@]}" -- "env --unset FOO git
 run 2 "block: env --uns HOME on a push (abbreviated --unset)" "$PUB" "${T[@]}" -- "env --uns HOME git push origin main"
 assert_out "names env -u HOME for --uns" present "blocked: env -u HOME on a push would get"
 run 0 "twin: env --uns FOO on a push" "$PUB" "${T[@]}" -- "env --uns FOO git push origin main"
+run 2 "block: /usr/bin/env -i on a push" "$PUB" "${T[@]}" -- "/usr/bin/env -i git push origin main"
+assert_out "names env -i for /usr/bin/env -i" present "blocked: env -i on a push would get"
+run 2 "block: /usr/bin/env -u HOME on a push" "$PUB" "${T[@]}" -- "/usr/bin/env -u HOME git push origin main"
+assert_out "names env -u HOME for /usr/bin/env -u HOME" present "blocked: env -u HOME on a push would get"
+run 2 "block: /usr/bin/env - on a push" "$PUB" "${T[@]}" -- "/usr/bin/env - git push origin main"
+run 2 "block: /usr/bin/env --uns HOME on a push" "$PUB" "${T[@]}" -- "/usr/bin/env --uns HOME git push origin main"
+run 0 "twin: /usr/bin/env -u FOO on a push" "$PUB" "${T[@]}" -- "/usr/bin/env -u FOO git push origin main"
 run 2 "block: env --ignore-e on a push (abbreviated --ignore-environment)" "$PUB" "${T[@]}" -- \
   "env --ignore-e git push origin main"
 run 2 "block: env --i on a push (shortest abbreviation of --ignore-environment)" "$PUB" "${T[@]}" -- \

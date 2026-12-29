@@ -21,10 +21,10 @@ directory are not built (no file read, diff or log run).
 
 Commands are found with the shared splitter (lib/shell_quotes.py): top-level
 pipelines, wrapper strings such as `bash -c '…'`, and command substitutions
-(up to `MAX_SUBSTITUTION_DEPTH` levels deep).
-A command whose own prefix holds `bypass_assignment` (e.g.
-`SYG_ALLOW_SESSION_URL=1 git commit …`, `env SYG_ALLOW_SESSION_URL=1 gh …`)
-yields nothing; a mention elsewhere in the text does not count. When
+(up to `MAX_SUBSTITUTION_DEPTH` levels deep). A command whose own prefix holds
+`bypass_assignment` (e.g. `SYG_ALLOW_SESSION_URL=1 git commit …`,
+`env SYG_ALLOW_SESSION_URL=1 gh …`) yields nothing; a mention elsewhere in the
+text does not count. When
 `SYG_GH_WRAPPERS` (a whitespace-separated token list; opt-in, empty by default;
 the only input — no fallback to any other variable) is set and a command's argv
 begins with that token sequence (the first token compared by basename against
@@ -724,7 +724,9 @@ def pushed_messages(sources, directory):
 
 
 # How many substitution levels all_pipelines reads: reading every level costs time
-# quadratic in the nesting depth, so the cap bounds that.
+# quadratic in the nesting depth, so the cap bounds that. Levels past the cap
+# are skipped here (unlike branch_switch._MAX_SUBSTITUTION_DEPTH, which voids
+# the read).
 MAX_SUBSTITUTION_DEPTH = 8
 
 
@@ -919,12 +921,19 @@ def _global_config_paths():
 
 
 PUSH_ENV_KEYS = ("HOME", "XDG_CONFIG_HOME")
+_ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+
+
+def _is_env_word(w):
+    """True when `w` names `env` (bare or path-qualified, not a
+    `VAR=.../env` assignment)."""
+    return not _ENV_ASSIGN_RE.match(w) and w.rsplit("/", 1)[-1] == "env"
 
 
 def _push_env_tokens(prefix):
     """Tokens in a git push's own prefix that swap the global config out:
-    a `HOME=`/`XDG_CONFIG_HOME=` assignment, `env -i` (`-`,
-    `--ignore-environment` and any abbreviation down to `--i`; unambiguous
+    a `HOME=`/`XDG_CONFIG_HOME=` assignment, `env -i` (bare or path-qualified;
+    `-`, `--ignore-environment` and any abbreviation down to `--i`; unambiguous
     on coreutils before 9.1, while from 9.1 the forms shorter than
     `--ignore-e` are ambiguous and rejected, matched anyway, fail closed),
     or `env -u HOME`
@@ -933,7 +942,7 @@ def _push_env_tokens(prefix):
     tokens = []
     for j, w in enumerate(prefix):
         nxt = prefix[j + 1] if j + 1 < len(prefix) else ""
-        after_env = "env" in prefix[:j]
+        after_env = any(_is_env_word(p) for p in prefix[:j])
         opt, has_value, value = w.partition("=")
         if any(w.startswith(k + "=") for k in PUSH_ENV_KEYS):
             tokens.append(f"{w.split('=', 1)[0]}= on a push")
@@ -958,7 +967,7 @@ def _past_env_operands(raw, argv):
     command: strictness over fidelity, the base reading)."""
     while argv:
         prefix = raw[: len(raw) - len(argv)]
-        if "env" not in prefix:
+        if not any(_is_env_word(p) for p in prefix):
             break
         last = prefix[-1] if prefix else ""
         if argv[0] == "-" or (len(last) >= len("--u") and last != "--unset"
@@ -1162,18 +1171,20 @@ def prepush_bypasses(cmd, cwd, bypass_assignment=None, dir_filter=None, global_f
             prefix = raw[: len(raw) - len(argv)]
             bypassed = bypass_assignment is not None and bypass_assignment in prefix
             prog = argv[0].rsplit("/", 1)[-1]
-            if hook_skipping_only and prog == "git":
-                for st in by_command.get(tuple(raw), all_states):
-                    parts = git_parts(argv, st.cwd, state=st)
-                    if parts:
-                        git_runs.append((parts[0], parts[2], st))
             if bypassed:
                 if _carries_bypass(raw, unwrapped, argv, bypass_assignment):
                     bypass_raws.append(raw)
+                if hook_skipping_only and prog == "git":
+                    for st in by_command.get(tuple(raw), all_states):
+                        parts = git_parts(argv, st.cwd, state=st)
+                        if parts:
+                            git_runs.append((parts[0], parts[2], st))
                 continue
             if prog == "git":
                 for st in by_command.get(tuple(raw), all_states):
                     parts = git_parts(argv, st.cwd, state=st)
+                    if hook_skipping_only and parts:
+                        git_runs.append((parts[0], parts[2], st))
                     gdir = parts[2] if parts else st.cwd
                     for token, scope, skips in _git_bypass_tokens(argv, prefix):
                         if hook_skipping_only and not skips:
