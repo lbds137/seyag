@@ -880,6 +880,105 @@ check(
     _w0 | _w1 | _w2,
 )
 
+# --- TASK-604: eval / source / . / same-text function calls void tracked env ---
+from shell_quotes import _tokens as _sq_tokens
+
+try:
+    from shell_state import _collect_functions
+except ImportError:
+    _collect_functions = None
+
+if _collect_functions is None:
+    check("_collect_functions importable", False, True)
+else:
+    check(
+        "_collect_functions recognizes POSIX, keyword, compound, hyphenated, time -p",
+        _collect_functions(
+            _sq_tokens(
+                "f(){ :; }; function g { :; }; { h(){ :; }; }; "
+                "if true; then k(){ :; }; fi; set-repo(){ :; }; time -p m(){ :; }"
+            )
+        ),
+        {"f", "g", "h", "k", "set-repo", "m"},
+    )
+    check(
+        "_collect_functions ignores non-function argument positions",
+        _collect_functions(_sq_tokens('echo "f()"; echo f ()')),
+        set(),
+    )
+
+
+def _walk_env(text):
+    """Walk `text` with export/unset tracking for GH_REPO; return (records, final_state)."""
+    st = State(BASE, payload_cwd=BASE)
+    recs = []
+
+    def _rc(argv, s, _ctx):
+        recs.append((argv[0], dict(s.env), dict(s.vars)))
+        if argv[0] == "export":
+            for a in argv[1:]:
+                if "=" in a:
+                    k, v = a.split("=", 1)
+                    if k == "GH_REPO":
+                        s.env[k] = v
+        elif argv[0] == "unset":
+            for a in argv[1:]:
+                s.env.pop(a, None)
+
+    ctx = Ctx()
+    walk(text, 0, st, ctx, _rc)
+    return recs, st
+
+
+_r, _s = _walk_env("x=1; export GH_REPO=own/x; eval 'export GH_REPO=other/x'")
+check(
+    "t604: eval voids tracked GH_REPO and vars",
+    (_s.env.get("GH_REPO"), _s.vars.get("x")),
+    ("$", None),
+)
+_, _s = _walk_env("export GH_REPO=own/x; . ./env.sh")
+check("t604: dot-source voids tracked GH_REPO", _s.env.get("GH_REPO"), "$")
+_, _s = _walk_env("f(){ export GH_REPO=other/x; }; export GH_REPO=own/x; f")
+check("t604: same-text function call voids tracked GH_REPO", _s.env.get("GH_REPO"), "$")
+_r, _ = _walk_env("export GH_REPO=own/x; eval 'false' || probe")
+check(
+    "t604: eval failure propagates voided GH_REPO into || branch",
+    [env.get("GH_REPO") for name, env, _ in _r if name == "probe"],
+    ["$"],
+)
+_, _s = _walk_env("eval 'export GH_REPO=other/x'")
+check(
+    "t604: eval export GH_REPO without prior export propagates '$'",
+    _s.env.get("GH_REPO"),
+    "$",
+)
+_, _s = _walk_env("bash -c 'export GH_REPO=other/x'")
+check(
+    "t604: bash -c export GH_REPO does not leak into outer state",
+    "GH_REPO" in _s.env,
+    False,
+)
+_, _s = _walk_env("eval 'echo hi'")
+check(
+    "t604: eval without GH_REPO does not create GH_REPO",
+    "GH_REPO" in _s.env,
+    False,
+)
+_, _s = _walk_env("export GH_REPO=own/x; env eval 'export GH_REPO=other/x'")
+check(
+    "t604: non-builtin runner env eval does not void tracked GH_REPO",
+    _s.env.get("GH_REPO"),
+    "own/x",
+)
+_r, _ = _walk_env(
+    "export GH_REPO=own/x; for i in 1 2; do probe; eval 'export GH_REPO=other/x'; done"
+)
+check(
+    "t604: eval inside for loop voids GH_REPO at loop entry",
+    [env.get("GH_REPO") for name, env, _ in _r if name == "probe"],
+    ["$"],
+)
+
 print("---")
 if failures:
     print(f"{failures} shell-state case(s) failed")

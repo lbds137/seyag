@@ -589,6 +589,69 @@ run 0 "r3: export then unset -v GH_REPO" "$OWN" -- \
 run 2 "r3: -R twice, last other" "$OWN" -- "gh pr create --repo=me-owner/x -R other/x --fill"
 run 0 "r3: -R twice, last own" "$OWN" -- "gh pr create -R other/x --repo=me-owner/x --fill"
 
+# --- TASK-604: eval / source / . / same-text function calls void tracked env ---
+# Controls
+run 0 "t604: export GH_REPO own (control)" "$OWN" -- \
+  "export GH_REPO=me-owner/x; gh pr create --fill"
+run 0 "t604: harmless eval with no GH_REPO passes" "$OWN" -- \
+  "eval 'echo hi'; gh pr create --fill"
+run 0 "t604: bash -c export GH_REPO does not leak to outer shell" "$OWN" -- \
+  "bash -c 'export GH_REPO=other/x'; gh pr create --fill"
+run 0 "t604: export own after eval re-establishes own target" "$OWN" -- \
+  "export GH_REPO=me-owner/x; eval 'export GH_REPO=other/x'; export GH_REPO=me-owner/x; gh pr create --fill"
+# eval forms
+run 2 "t604: export own then eval re-export blocks" "$OWN" -- \
+  "export GH_REPO=me-owner/x; eval 'export GH_REPO=other/x'; gh pr create --fill"
+run 2 "t604: export own then builtin eval blocks" "$OWN" -- \
+  "export GH_REPO=me-owner/x; builtin eval 'export GH_REPO=other/x'; gh pr create --fill"
+run 2 "t604: export own then eval failing into || gh blocks" "$OWN" -- \
+  "export GH_REPO=me-owner/x; eval 'export GH_REPO=other/x; false' || gh pr create --fill"
+run 2 "t604: export own then eval unset in fork blocks" "$FORK" -- \
+  "export GH_REPO=me-owner/x; eval 'unset GH_REPO'; gh pr create --fill"
+run 2 "t604: eval export GH_REPO without prior export blocks" "$OWN" -- \
+  "eval 'export GH_REPO=other/x'; gh pr create --fill"
+# dot / source forms
+run 2 "t604: export own then dot-source blocks" "$OWN" -- \
+  "export GH_REPO=me-owner/x; . ./env.sh; gh pr create --fill"
+run 2 "t604: export own then source blocks" "$OWN" -- \
+  "export GH_REPO=me-owner/x; source ./env.sh; gh pr create --fill"
+run 2 "t604: dot-source process substitution exporting GH_REPO blocks" "$OWN" -- \
+  ". <(echo 'export GH_REPO=other/x'); gh pr create --fill"
+# Same-text function call forms
+run 2 "t604: same-text function re-exporting GH_REPO blocks" "$OWN" -- \
+  "f(){ export GH_REPO=other/x; }; export GH_REPO=me-owner/x; f; gh pr create --fill"
+run 2 "t604: function keyword form blocks" "$OWN" -- \
+  "function f { export GH_REPO=other/x; }; export GH_REPO=me-owner/x; f; gh pr create --fill"
+run 2 "t604: function defined in brace group blocks" "$OWN" -- \
+  "{ f(){ export GH_REPO=other/x; }; }; export GH_REPO=me-owner/x; f; gh pr create --fill"
+run 2 "t604: function defined in if body blocks" "$OWN" -- \
+  "if true; then f(){ export GH_REPO=other/x; }; fi; export GH_REPO=me-owner/x; f; gh pr create --fill"
+run 2 "t604: hyphenated function name blocks" "$OWN" -- \
+  "set-repo(){ export GH_REPO=other/x; }; export GH_REPO=me-owner/x; set-repo; gh pr create --fill"
+run 2 "t604: function called inside command substitution blocks" "$OWN" -- \
+  'f(){ export GH_REPO=other/x; }; export GH_REPO=me-owner/x; x=$(f; gh pr create --fill)'
+# Indirect / variable-spelled voiding commands
+run 2 "t604: eval spelled through variable blocks" "$OWN" -- \
+  'export GH_REPO=me-owner/x; c=eval; $c "export GH_REPO=other/x"; gh pr create --fill'
+run 2 "t604: dot-source spelled through variable blocks" "$OWN" -- \
+  'export GH_REPO=me-owner/x; c=.; $c ./env.sh; gh pr create --fill'
+run 2 "t604: unknown variable command after export GH_REPO blocks" "$OWN" -- \
+  'export GH_REPO=me-owner/x; "$UNKNOWN_CMD" arg; gh pr create --fill'
+# Loop-carried forms
+run 2 "t604: eval in for body after gh blocks" "$OWN" -- \
+  "export GH_REPO=me-owner/x; for i in 1 2; do gh pr create --fill; eval 'export GH_REPO=other/x'; done"
+run 2 "t604: dot-source in while body after gh blocks" "$OWN" -- \
+  "export GH_REPO=me-owner/x; while true; do gh pr create --fill; . ./env.sh; break; done"
+run 2 "t604: export GH_REPO in for body after gh blocks" "$OWN" -- \
+  "export GH_REPO=me-owner/x; for i in 1 2; do gh pr create --fill; export GH_REPO=other/x; done"
+run 0 "t604: export own before gh inside for loop still passes" "$OWN" -- \
+  "for i in 1 2; do export GH_REPO=me-owner/x; gh pr create --fill; done"
+# TASK-498 (#1013 r2-3): nameref alias-export
+run 2 "t498: declare -n alias export poisons GH_REPO" "$OWN" -- \
+  "export GH_REPO=me-owner/x; declare -n r=GH_REPO; r=other/x; export r; gh pr create --fill"
+run 2 "t498: declare -n alias export without prior GH_REPO blocks" "$OWN" -- \
+  "declare -n r=GH_REPO; r=other/x; export r; gh pr create --fill"
+
 # --- over-block controls (own repo traffic) --------------------------------------
 run 0 "r3: comment body with foreign URL" "$OWN" -- \
   "gh pr comment 3 -b 'see https://github.com/other/x/pull/5'"
@@ -711,7 +774,7 @@ fi
 # =============================================================================
 # --check preflight mode: the script invoked DIRECTLY with argv, no payload
 # JSON. A wrapper bin calls it this way before composing its publish command.
-# Every case pipes marker text on stdin: the preflight must branch before the
+# Every case feeds marker text on stdin (a here-string): the preflight must branch before the
 # hook's INPUT=$(cat) and leave the caller's stdin unread (the verdict is
 # unaffected by what is piped in).
 # =============================================================================
