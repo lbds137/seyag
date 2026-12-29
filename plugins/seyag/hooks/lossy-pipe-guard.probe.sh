@@ -862,6 +862,13 @@ run 0 "job: long-job status is not run"          'long-job status x | tail'
 run 0 "job: long-job log is not run"             'long-job log x | tail'
 run 0 "job: argument-position mention allowed"   'echo long-job run | grep run'
 run 0 "job: pipe inside the quoted job body"     "long-job run x -- bash -c 'y | tail'"
+# TASK-188: runner words inside a quoted for-list item or a quoted argument are data; the pipe
+# to a filter belongs to an unrelated command.
+run 0 "job: runner words in a quoted for-list item, loop body pipes an echo" 'for c in "long-job run x -- a && b" "y"; do echo "$c" | head -1; done'
+run 0 "job: runner words in a quoted -d argument, unrelated command piped" 'backlog task create "t" -d "the long-job run runner named in text" | head -3'
+run 0 "job: runner words in a quoted echo argument piped to head" 'echo "long-job run x -- a" | head -1'
+run 2 "job: a real runner in a loop body piped to a filter still blocks" 'for c in a b; do long-job run x -- $c | tail -1; done'
+run 2 "job: a real runner after an unrelated command still blocks" 'echo hi; long-job run x -- a | head -1'
 run 0 "job: alias not armed when SYG_LONG_JOB_CMD unset" 'jobrun run x -- y | tail'
 # SYG_LOSSY_PIPE_JOBS=0 disables the job family while leaving the others on.
 printf '%s' 'long-job run x -- y | tail' \
