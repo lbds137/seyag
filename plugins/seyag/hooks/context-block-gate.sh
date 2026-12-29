@@ -49,16 +49,20 @@
 # transcript-tail scan per tool call; only sessions that opt in pay it.
 #
 # Bash policy while armed (or stopped) is deliberately conservative (the friction window
-# ends at the first handoff write; there is no shell parser here):
-# - Read, Grep, Glob and ToolSearch pass (a deferred tool cannot be called
-#   before ToolSearch loads it).
-# - A Bash command passes only as a SINGLE command whose first word is cat,
-#   ls, pwd, date, wc, head, tail, grep, rg or find (find only without its
-#   acting flags), or git with only status, log, diff, show, branch (bare or
-#   listing flags only, the same read-only forms cwd-drift-guard allows),
-#   stash list or worktree list. A command string containing any of
-#   | & ; > < $( or a backtick or newline — compound commands included — is
-#   blocked even when both halves are readers and even inside quotes.
+# ends at the first handoff write; there is no full shell parser here):
+# - Read, Grep, Glob, ToolSearch, TaskStop, TaskCreate, TaskUpdate, TaskList and
+#   TaskGet pass (a deferred tool cannot be called before ToolSearch loads it;
+#   the task-list tools record progress without doing the unit's work).
+# - A Bash command passes as a single allowed reader — or a chain of allowed
+#   readers separated by unquoted `;` or `&&` — whose first word is cat, ls,
+#   pwd, date, wc, head, tail, grep, rg or find (find only without its acting
+#   flags), or git with only status, log, diff, show, branch (bare or listing
+#   flags only, the same read-only forms cwd-drift-guard allows), stash list
+#   or worktree list. Any command string containing |, >, <, $(, a backtick,
+#   newline or CR — even inside quotes — is blocked. Chain splitting rejects
+#   lengths over 8192 characters, unclosed quotes, trailing backslashes,
+#   $'...' / $"..." quoting, single &, ;;, ;&, &&&, &&;, and empty segments.
+#   Quotes and backslashes are stripped before checking acting/writing flags.
 # - SYG_CONTEXT_BLOCK_PATHS globs are matched literally with bash [[ == ]],
 #   extglob off: one glob pattern per colon-separated entry, no ~ or $HOME
 #   expansion, so machine config writes absolute patterns. A file_path
@@ -90,8 +94,9 @@
 #   nothing. Otherwise the two hooks lock the session: one demands a SendMessage,
 #   the other refuses it. The pass is not the handoff and writes no done marker.
 # - Every other tool_name, including unknown ones, is blocked.
-# The armed text also names the way out when a sibling guard refuses the
-# handoff write for its size: a shorter handoff, or a second listed file.
+# The armed text leads with short-handoff guidance (and an optional single-line
+# SYG_CONTEXT_BLOCK_SIZE_HINT parenthetical) so the first write fits within any
+# sibling size guard, and also names the fallback when one still refuses it.
 #
 # Known bound: the armed/cleared decision compares marker mtimes, and two
 # rapid writes can land identical mtime stamps (one kernel tick) that read as
@@ -304,7 +309,7 @@ fi
 
 # block: exit 2 with the armed text (pre-handoff) or the stop text (stopped).
 block() {
-    local pick="" msg lists
+    local pick="" msg lists short
     pick=$(block_pick_cmd) || pick=""
     if [ "$STOPPED" = 1 ]; then
         msg="context-block-gate: blocked $TOOL: the handoff is written and this session is stopped for a fresh start (SYG_CONTEXT_BLOCK_STOP)."
@@ -316,10 +321,10 @@ block() {
             msg="$msg End your turn"
         fi
     else
-        msg="context-block-gate: blocked $TOOL until the context handoff is written (SYG_CONTEXT_BLOCK active; one write to a SYG_CONTEXT_BLOCK_PATHS path or a SYG_CONTEXT_BLOCK_CMDS command lifts it)"
+        short=$(block_short_sentence)
+        msg="context-block-gate: blocked $TOOL until the context handoff is written (SYG_CONTEXT_BLOCK active; one write to a SYG_CONTEXT_BLOCK_PATHS path or a SYG_CONTEXT_BLOCK_CMDS command lifts it). $short; if another guard still refuses it for size, shorten it further or write a second file that a SYG_CONTEXT_BLOCK_PATHS glob allows"
         lists=$(block_lists_line "$BLOCK_CMDS" "$BLOCK_PATHS")
         [ -z "$lists" ] || msg="$msg. ${lists^}"
-        msg="$msg. If another guard refuses the handoff write for size, shorten the handoff or write a second file that a SYG_CONTEXT_BLOCK_PATHS glob allows"
         if block_stop_on; then
             if [ -n "$pick" ]; then
                 msg="$msg. After the handoff, run '$pick clear' exactly, as its own command with nothing chained, and end your turn"
@@ -489,21 +494,98 @@ ask_pass() {
     return 1
 }
 
-# bash_reader_policy: the Bash reader allowlist, shared by the armed and the
-# stopped state (block() renders whichever text applies). Exits 0 for an
-# unambiguous reader, blocks everything else. Reads CMD.
-bash_reader_policy() {
-    # Compound shapes first, before any allowlist: one of these characters
-    # anywhere in the string (quotes included — there is no parser) means
-    # the command is not a single verb.
-    case "$CMD" in
-        *'|'* | *'&'* | *';'* | *'>'* | *'<'* | *'$('* | *'`'* | *'
-'*) block ;;
-    esac
-    read -r W1 W2 REST <<<"$CMD"
+# split_reader_chain CMD: populate READER_SEGS with segments separated by
+# unquoted `;` or `&&`. Returns 1 on unsafe or ambiguous syntax: length > 8192,
+# unclosed quotes, trailing backslash, `$'...'`/`$"..."`, single `&`, `;;`,
+# `;&`, `&&&`, `&&;`, or any empty/whitespace-only segment. Pure bash, no forks.
+READER_SEGS=()
+split_reader_chain() {
+    local cmd=$1 len i=0 quote="" seg="" c next after
+    READER_SEGS=()
+    len=${#cmd}
+    [ "$len" -le 8192 ] || return 1
+    while [ "$i" -lt "$len" ]; do
+        c=${cmd:i:1}
+        if [ "$quote" = "'" ]; then
+            seg+="$c"
+            [ "$c" = "'" ] && quote=""
+            i=$((i + 1))
+            continue
+        fi
+        if [ "$quote" = '"' ]; then
+            if [ "$c" = '\' ]; then
+                [ $((i + 1)) -lt "$len" ] || return 1
+                seg+="${cmd:i:2}"
+                i=$((i + 2))
+                continue
+            fi
+            seg+="$c"
+            [ "$c" = '"' ] && quote=""
+            i=$((i + 1))
+            continue
+        fi
+        case "$c" in
+            '\')
+                [ $((i + 1)) -lt "$len" ] || return 1
+                seg+="${cmd:i:2}"
+                i=$((i + 2))
+                ;;
+            "'" | '"')
+                quote=$c
+                seg+="$c"
+                i=$((i + 1))
+                ;;
+            '$')
+                next=${cmd:i+1:1}
+                if [ "$next" = "'" ] || [ "$next" = '"' ]; then
+                    return 1
+                fi
+                seg+="$c"
+                i=$((i + 1))
+                ;;
+            ';')
+                next=${cmd:i+1:1}
+                if [ "$next" = ';' ] || [ "$next" = '&' ]; then
+                    return 1
+                fi
+                [[ $seg == *[![:space:]]* ]] || return 1
+                READER_SEGS+=("$seg")
+                seg=""
+                i=$((i + 1))
+                ;;
+            '&')
+                next=${cmd:i+1:1}
+                after=${cmd:i+2:1}
+                if [ "$next" != '&' ] || [ "$after" = '&' ] || [ "$after" = ';' ]; then
+                    return 1
+                fi
+                [[ $seg == *[![:space:]]* ]] || return 1
+                READER_SEGS+=("$seg")
+                seg=""
+                i=$((i + 2))
+                ;;
+            *)
+                seg+="$c"
+                i=$((i + 1))
+                ;;
+        esac
+    done
+    [ -z "$quote" ] || return 1
+    [[ $seg == *[![:space:]]* ]] || return 1
+    READER_SEGS+=("$seg")
+    return 0
+}
+
+# allow_single_reader SEG: 0 when SEG is one unambiguous read-only command, 1
+# otherwise. Assumes pipes, redirects, substitutions, newlines and CR were
+# already rejected, and quotes/backslashes are stripped before flag checks.
+allow_single_reader() {
+    local seg=$1 W1 W2 REST W W_CLEAN sq="'" dq='"' bs='\'
+    local -a RGWORDS=() FWORDS=() GWORDS=() SWORDS=()
+    read -r W1 W2 REST <<<"$seg"
     case "$W1" in
         cat | ls | pwd | date | wc | head | tail | grep)
-            exit 0
+            return 0
             ;;
         rg)
             # rg's --pre* flags run a pre-processor command; the reader
@@ -511,11 +593,14 @@ bash_reader_policy() {
             # first flag lands there, not in REST.
             read -r -a RGWORDS <<<"$W2 $REST"
             for W in "${RGWORDS[@]+"${RGWORDS[@]}"}"; do
-                case "$W" in
-                    --pre*) block ;;
+                W_CLEAN="${W//"$sq"/}"
+                W_CLEAN="${W_CLEAN//"$dq"/}"
+                W_CLEAN="${W_CLEAN//"$bs"/}"
+                case "$W_CLEAN" in
+                    --pre*) return 1 ;;
                 esac
             done
-            exit 0
+            return 0
             ;;
         find)
             # find is a reader except for its acting flags — the same
@@ -523,13 +608,16 @@ bash_reader_policy() {
             # `read -a` splits without pathname expansion, so a `*`
             # word stays a literal word (an unquoted for-split would
             # glob it against the cwd).
-            read -r -a FWORDS <<<"$CMD"
+            read -r -a FWORDS <<<"$seg"
             for W in "${FWORDS[@]+"${FWORDS[@]}"}"; do
-                case "$W" in
-                    -delete | -exec | -execdir | -ok | -okdir | -fls | -fprint | -fprint0 | -fprintf) block ;;
+                W_CLEAN="${W//"$sq"/}"
+                W_CLEAN="${W_CLEAN//"$dq"/}"
+                W_CLEAN="${W_CLEAN//"$bs"/}"
+                case "$W_CLEAN" in
+                    -delete | -exec | -execdir | -ok | -okdir | -fls | -fprint | -fprint0 | -fprintf) return 1 ;;
                 esac
             done
-            exit 0
+            return 0
             ;;
         git)
             case "$W2" in
@@ -537,30 +625,70 @@ bash_reader_policy() {
                     # --output* turns the reader into a writer.
                     read -r -a GWORDS <<<"$REST"
                     for W in "${GWORDS[@]+"${GWORDS[@]}"}"; do
-                        case "$W" in
-                            --output*) block ;;
+                        W_CLEAN="${W//"$sq"/}"
+                        W_CLEAN="${W_CLEAN//"$dq"/}"
+                        W_CLEAN="${W_CLEAN//"$bs"/}"
+                        case "$W_CLEAN" in
+                            --output*) return 1 ;;
                         esac
                     done
-                    exit 0
+                    return 0
                     ;;
                 # Read-only forms of a writing verb: bare or listing
                 # flags only (BRANCH_LIST_FLAGS above).
                 branch)
-                    branch_read_only "$REST" && exit 0
-                    block
+                    branch_read_only "$REST" && return 0
+                    return 1
                     ;;
             esac
             case "$W2 ${REST%% *}" in
-                'stash list' | 'worktree list') exit 0 ;;
+                'stash list')
+                    read -r -a SWORDS <<<"$REST"
+                    for W in "${SWORDS[@]+"${SWORDS[@]}"}"; do
+                        W_CLEAN="${W//"$sq"/}"
+                        W_CLEAN="${W_CLEAN//"$dq"/}"
+                        W_CLEAN="${W_CLEAN//"$bs"/}"
+                        case "$W_CLEAN" in
+                            --output*) return 1 ;;
+                        esac
+                    done
+                    return 0
+                    ;;
+                'worktree list') return 0 ;;
             esac
-            block
+            return 1
             ;;
     esac
+    return 1
+}
+
+# bash_reader_policy: the Bash reader allowlist, shared by the armed and the
+# stopped state (block() renders whichever text applies). Exits 0 for an
+# unambiguous reader (or safe `;`/`&&` chain of readers), blocks everything
+# else. Reads CMD.
+bash_reader_policy() {
+    local seg
+    # Disallowed syntax anywhere in the string (quotes included — there is no
+    # full shell parser): pipes, redirects, substitutions, newlines, CR.
+    case "$CMD" in
+        *'|'* | *'>'* | *'<'* | *'$('* | *'`'* | *'
+'* | *$'\r'*) block ;;
+    esac
+    case "$CMD" in
+        *';'* | *'&'*)
+            split_reader_chain "$CMD" || block
+            for seg in "${READER_SEGS[@]+"${READER_SEGS[@]}"}"; do
+                allow_single_reader "$seg" || block
+            done
+            exit 0
+            ;;
+    esac
+    allow_single_reader "$CMD" && exit 0
     block
 }
 
 case "$TOOL" in
-    Read | Grep | Glob | ToolSearch | TaskStop)
+    Read | Grep | Glob | ToolSearch | TaskStop | TaskCreate | TaskUpdate | TaskList | TaskGet)
         exit 0
         ;;
     Write | Edit | MultiEdit | NotebookEdit)

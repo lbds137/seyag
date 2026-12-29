@@ -24,7 +24,7 @@ GATE="$REPO/plugins/seyag/hooks/context-block-gate.sh"
 export SYG_CONTEXT_THRESHOLD=500000
 unset SYG_CONTEXT_THRESHOLD_FABLE SYG_CONTEXT_COOLDOWN_MIN
 unset SYG_CONTEXT_BLOCK SYG_CONTEXT_BLOCK_CMDS SYG_CONTEXT_BLOCK_PATHS SYG_STATE_DIR
-unset SYG_CONTEXT_BLOCK_STOP SYG_PICK_CMD
+unset SYG_CONTEXT_BLOCK_STOP SYG_PICK_CMD SYG_CONTEXT_BLOCK_SIZE_HINT
 unset CLAUDE_CODE_ENTRYPOINT SYG_ROLE_HEADLESS
 
 command -v jq >/dev/null 2>&1 || {
@@ -146,9 +146,10 @@ join_list() { # $1 = colon-separated list
     printf '%s' "$out"
 }
 
-# The pinned instruction, with <KTOK> and the machine-config line substituted.
-expected_instruction() { # $1 = ktok, $2 = paths list ("" omit), $3 = cmds list
-    local live=""
+# The pinned instruction, with <KTOK>, the machine-config line and optional hint substituted.
+expected_instruction() { # $1 = ktok, $2 = paths list ("" omit), $3 = cmds list, [$4 = hint]
+    local live="" short="Keep the handoff short so the first write fits."
+    [ -z "${4:-}" ] || short="Keep the handoff short ($4) so the first write fits."
     [ -z "$2" ] || live="handoff file paths: $(join_list "$2")"
     [ -z "$3" ] || live="${live:+$live; }handoff commands: $(join_list "$3")"
     local txt
@@ -157,6 +158,7 @@ CONTEXT BLOCK: this session is over the hard context limit (~$1k tokens).
 Your next tool calls are blocked except the handoff write itself and read-only
 tools. Write your session handoff now: update your handoff notes (via your
 configured handoff command or a file write to a SYG_CONTEXT_BLOCK_PATHS path).
+$short
 After one handoff write, the block lifts for the rest of the session.
 EOF
     [ -z "$live" ] || txt="$txt
@@ -170,7 +172,7 @@ SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS="$PATHS_LIST" SYG_CONTEXT_BLOCK
     run_reminder arm "$T"
 assert_eq "$RC" 0 "arm branch exits 0"
 assert_eq "$(context_of)" "$(expected_instruction 300 "$PATHS_LIST" "$CMDS_LIST")" \
-    "instruction text is pinned (5 lines + machine-config line)"
+    "instruction text is pinned (6 lines + machine-config line)"
 case "$OUT" in
     *'CONTEXT SIZE'*) echo "FAIL: hard tier stacked the soft banner"; fail=1 ;;
     *) echo "ok: hard tier replaces the soft banner" ;;
@@ -466,19 +468,20 @@ assert_eq "$(context_of)" "$STOP_PICK_TXT Run 'session-pick clear' exactly, as y
 expected_stop_instruction() { # $1 = ktok, $2 = pick ("" none)
     local head tail
     head=$(expected_instruction "$1" "$PATHS_LIST" "$CMDS_LIST")
-    # Drop the fixed last sentence (line 5) and keep the machine-config line.
-    local l1 l2 l3 l4 l6
+    # Drop the fixed last sentence (line 6) and keep the machine-config line.
+    local l1 l2 l3 l4 l5 l7
     l1=$(printf '%s\n' "$head" | sed -n 1p)
     l2=$(printf '%s\n' "$head" | sed -n 2p)
     l3=$(printf '%s\n' "$head" | sed -n 3p)
     l4=$(printf '%s\n' "$head" | sed -n 4p)
-    l6=$(printf '%s\n' "$head" | sed -n 6p)
+    l5=$(printf '%s\n' "$head" | sed -n 5p)
+    l7=$(printf '%s\n' "$head" | sed -n 7p)
     if [ -n "$2" ]; then
         tail="After the handoff write, run '$2 clear' exactly, as its own command with nothing chained, and end your turn."
     else
         tail="After the handoff write, end your turn: this session needs a fresh start."
     fi
-    printf '%s\n%s\n%s\n%s\n%s\n%s' "$l1" "$l2" "$l3" "$l4" "$tail" "$l6"
+    printf '%s\n%s\n%s\n%s\n%s\n%s\n%s' "$l1" "$l2" "$l3" "$l4" "$l5" "$tail" "$l7"
 }
 SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS="$PATHS_LIST" SYG_CONTEXT_BLOCK_CMDS="$CMDS_LIST" \
     run_reminder stoparm1 "$T"
@@ -492,6 +495,24 @@ SYG_CONTEXT_BLOCK_STOP=0 SYG_PICK_CMD='session-pick' SYG_CONTEXT_BLOCK=250000 SY
     run_reminder stoparm3 "$T"
 assert_eq "$(context_of)" "$(expected_instruction 300 "$PATHS_LIST" "$CMDS_LIST")" \
     "STOP off (0) with a pick command: the arm instruction is byte-identical to today's"
+
+# ---- Case 11b: SYG_CONTEXT_BLOCK_SIZE_HINT in reminder armed text ------------
+SYG_CONTEXT_BLOCK_SIZE_HINT='under 10000 characters' SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS="$PATHS_LIST" SYG_CONTEXT_BLOCK_CMDS="$CMDS_LIST" \
+    run_reminder hint1 "$T"
+assert_eq "$(context_of)" "$(expected_instruction 300 "$PATHS_LIST" "$CMDS_LIST" "under 10000 characters")" \
+    "SIZE_HINT set: reminder instruction includes parenthetical hint"
+SYG_CONTEXT_BLOCK_SIZE_HINT='  under 8 KB  ' SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS="$PATHS_LIST" SYG_CONTEXT_BLOCK_CMDS="$CMDS_LIST" \
+    run_reminder hint2 "$T"
+assert_eq "$(context_of)" "$(expected_instruction 300 "$PATHS_LIST" "$CMDS_LIST" "under 8 KB")" \
+    "SIZE_HINT trimmed: reminder instruction strips surrounding blanks"
+SYG_CONTEXT_BLOCK_SIZE_HINT='   ' SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS="$PATHS_LIST" SYG_CONTEXT_BLOCK_CMDS="$CMDS_LIST" \
+    run_reminder hint3 "$T"
+assert_eq "$(context_of)" "$(expected_instruction 300 "$PATHS_LIST" "$CMDS_LIST")" \
+    "SIZE_HINT whitespace-only: ignored"
+SYG_CONTEXT_BLOCK_SIZE_HINT=$'under 10000\nrm -rf /' SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS="$PATHS_LIST" SYG_CONTEXT_BLOCK_CMDS="$CMDS_LIST" \
+    run_reminder hint4 "$T"
+assert_eq "$(context_of)" "$(expected_instruction 300 "$PATHS_LIST" "$CMDS_LIST")" \
+    "SIZE_HINT multi-line: ignored"
 
 # ---- Case 12: a refused handoff write is not a handoff -------------------------
 # The gate writes "<epoch> <tool_use_id>" on the handoff write; when that call's
