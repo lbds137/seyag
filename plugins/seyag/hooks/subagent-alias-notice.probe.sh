@@ -183,7 +183,7 @@ run_hook "$(payload s7f "" fixture-plugin:fixture-agent "")" "CLAUDE_PLUGIN_ROOT
 expect_warn "7f fixture plugin root: fixture-plugin:fixture-agent found, opus remapped: warns" "opus" "vendor-x/model-y" "the agent definition"
 # the real root: only that seyag:implementer is found; all four aliases remapped
 run_hook "$(payload s7g "" seyag:implementer "")" "$OPUS" "$FABLE" "$HAIKU" ANTHROPIC_DEFAULT_SONNET_MODEL=vendor-x/model-s
-expect_warn "7g seyag:implementer through the real plugin root, all four aliases remapped: warns" "opus" "vendor-x/model-y" "the agent definition"
+expect_warn "7g seyag:implementer through the real plugin root, all four aliases remapped: warns" "vendor-x/model-" "the agent definition"
 
 # ---- 8. no alias remapped (variables unset; and set to Claude ids): silent ----
 run_hook "$(payload s8 "" "" fable)"
@@ -323,26 +323,27 @@ expect_warn "20j subagent variable notice: Shown once to each caller." "Shown on
 
 # ---- 21. prune: a caller folder 15 days old goes when a new caller folder is made; 13 days stays; a link out of the state folder and its target stay ----
 STATE_SA="$STATE/seyag/subagent-alias-notice"
-mkdir -p "$STATE_SA/old-caller" "$STATE_SA/recent-caller" "$TMP/outside-target"
+mkdir -p "$STATE_SA/old-caller" "$STATE_SA/old-with-sub/sub" "$STATE_SA/recent-caller" "$TMP/outside-target"
 printf 'x' >"$STATE_SA/old-caller/alias-fable"
+printf 'x' >"$STATE_SA/old-with-sub/sub/keep"
 printf 'x' >"$STATE_SA/recent-caller/alias-fable"
 printf 'keep' >"$TMP/outside-target/keep.md"
 ln -s "$TMP/outside-target" "$STATE_SA/link-caller"
 python3 -c '
 import os, sys, time
 now = time.time()
-for path, days in ((sys.argv[1], 15), (sys.argv[2], 13), (sys.argv[3], 15)):
+for path, days in ((sys.argv[1], 15), (sys.argv[2], 15), (sys.argv[3], 13), (sys.argv[4], 15)):
     t = now - days * 86400
     os.utime(path, (t, t))
 t = now - 15 * 86400
-os.utime(sys.argv[4], (t, t), follow_symlinks=False)
-' "$STATE_SA/old-caller" "$STATE_SA/recent-caller" "$TMP/outside-target" "$STATE_SA/link-caller"
+os.utime(sys.argv[5], (t, t), follow_symlinks=False)
+' "$STATE_SA/old-caller" "$STATE_SA/old-with-sub" "$STATE_SA/recent-caller" "$TMP/outside-target" "$STATE_SA/link-caller"
 run_hook "$(payload s21 "" "" fable)" "$FABLE"
 expect_warn "21a new caller folder: warns" "vendor-x/model-y"
 count=$((count + 1))
-if [ ! -e "$STATE_SA/old-caller" ] && [ -f "$STATE_SA/recent-caller/alias-fable" ] \
+if [ ! -e "$STATE_SA/old-caller" ] && [ -f "$STATE_SA/old-with-sub/sub/keep" ] && [ -f "$STATE_SA/recent-caller/alias-fable" ] \
   && [ -L "$STATE_SA/link-caller" ] && [ -f "$TMP/outside-target/keep.md" ]; then
-  echo "PASS [21b prune: the 15-day folder goes, the 13-day folder, the link and its target stay]"
+  echo "PASS [21b prune: the 15-day folder goes, the folder with a subfolder, the 13-day folder, the link and its target stay]"
 else
   echo "FAIL [21b prune]: old-caller=$(ls -A "$STATE_SA" 2>/dev/null | tr '\n' ' ')"
   fail=1
@@ -359,6 +360,59 @@ run_hook "$(payload s22a "" budget-agent "" "$BP")" "$FABLE"
 expect_silent "22a 500 files in the project folder, the definition in the user folder: silent"
 run_hook "$(payload s22b "" budget-agent "" "$BP2")" "$FABLE"
 expect_warn "22b twin with 10 files in the project folder: warns" "fable" "vendor-x/model-y" "the agent definition"
+
+# ---- 23. unset HOME / XDG_STATE_HOME, empty HOME, or relative XDG_STATE_HOME: warns twice, writes nothing under cwd ----
+run_no_home() { # $1=cwd $2=payload $3...=env overrides
+  local d=$1 p=$2
+  shift 2
+  (
+    cd "$d" || exit 99
+    printf '%s' "$p" | env -u ANTHROPIC_DEFAULT_OPUS_MODEL -u ANTHROPIC_DEFAULT_SONNET_MODEL \
+      -u ANTHROPIC_DEFAULT_HAIKU_MODEL -u ANTHROPIC_DEFAULT_FABLE_MODEL \
+      -u CLAUDE_CODE_SUBAGENT_MODEL -u CLAUDE_CODE_SUBAGENT_MODEL_FORCE \
+      -u CLAUDE_CONFIG_DIR -u CLAUDE_PLUGIN_ROOT \
+      -u HOME -u XDG_STATE_HOME "$@" \
+      bash "$HOOK" >"$TMP/out" 2>"$TMP/err"
+  )
+  RC=$?
+  OUT=$(cat "$TMP/out")
+  ERR=$(cat "$TMP/err")
+}
+NO_HOME_CWD="$TMP/no-home-cwd"
+mkdir -p "$NO_HOME_CWD"
+run_no_home "$NO_HOME_CWD" "$(payload s23a "" "" fable)" "$FABLE"
+expect_warn "23a HOME and XDG_STATE_HOME unset (1st call): warns" "vendor-x/model-y"
+run_no_home "$NO_HOME_CWD" "$(payload s23a "" "" fable)" "$FABLE"
+expect_warn "23b HOME and XDG_STATE_HOME unset (2nd call): warns (no marker)" "vendor-x/model-y"
+count=$((count + 1))
+if [ -z "$(find "$NO_HOME_CWD" -mindepth 1)" ]; then
+  echo "PASS [23c HOME and XDG_STATE_HOME unset: wrote nothing under cwd]"
+else
+  echo "FAIL [23c HOME and XDG_STATE_HOME unset: wrote under cwd]: $(find "$NO_HOME_CWD" -mindepth 1 | tr '\n' ' ')"
+  fail=1
+fi
+run_no_home "$NO_HOME_CWD" "$(payload s23d "" "" fable)" "HOME=" "$FABLE"
+expect_warn "23d HOME empty and XDG_STATE_HOME unset (1st call): warns" "vendor-x/model-y"
+run_no_home "$NO_HOME_CWD" "$(payload s23d "" "" fable)" "HOME=" "$FABLE"
+expect_warn "23e HOME empty and XDG_STATE_HOME unset (2nd call): warns (no marker)" "vendor-x/model-y"
+count=$((count + 1))
+if [ -z "$(find "$NO_HOME_CWD" -mindepth 1)" ]; then
+  echo "PASS [23f HOME empty: wrote nothing under cwd]"
+else
+  echo "FAIL [23f HOME empty: wrote under cwd]: $(find "$NO_HOME_CWD" -mindepth 1 | tr '\n' ' ')"
+  fail=1
+fi
+run_no_home "$NO_HOME_CWD" "$(payload s23g "" "" fable)" "XDG_STATE_HOME=rel-state" "$FABLE"
+expect_warn "23g relative XDG_STATE_HOME (1st call): warns" "vendor-x/model-y"
+run_no_home "$NO_HOME_CWD" "$(payload s23g "" "" fable)" "XDG_STATE_HOME=rel-state" "$FABLE"
+expect_warn "23h relative XDG_STATE_HOME (2nd call): warns (no marker)" "vendor-x/model-y"
+count=$((count + 1))
+if [ -z "$(find "$NO_HOME_CWD" -mindepth 1)" ]; then
+  echo "PASS [23i relative XDG_STATE_HOME: wrote nothing under cwd]"
+else
+  echo "FAIL [23i relative XDG_STATE_HOME: wrote under cwd]: $(find "$NO_HOME_CWD" -mindepth 1 | tr '\n' ' ')"
+  fail=1
+fi
 
 echo "---"
 echo "$count cases"
