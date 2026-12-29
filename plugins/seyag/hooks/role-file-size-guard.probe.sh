@@ -587,7 +587,41 @@ printf '%s' "$(write_payload "$SYM_FILE_REAL" "$SYM_CONTENT")" \
   | env SYG_CONFIG=0 SYG_ROLE_DIR="$SYM_ROLES" SYG_ROLE_SIZE_LIMIT="$((SYM_N - 1))" bash "$HOOK" >"$OUT_FILE" 2>"$ERR_FILE" || RC=$?
 expect_block "L5: symlinked role dir blocks at limit-1 ($((SYM_N - 1)))" "$SYM_N/"
 
-# --- 7. Fail-open on malformed JSON / non-object ---
+# --- 7. Round-4 regressions (M1, L1-L3, MultiEdit unmatched) ---
+# M1: non-role roles/ paths must pass (extension and resolved prefix checks)
+run_hook "$(bash_payload 'echo "$x" > "roles/$r/tasks/main.yml"')"
+expect_allow "M1: roles/\$r/tasks/main.yml allows"
+
+run_hook "$(bash_payload 'tee "/etc/ansible/roles/$r/defaults/main.yml" <<< "$x"')"
+expect_allow "M1: /etc/ansible/roles/\$r/defaults/main.yml allows"
+
+run_hook "$(bash_payload "sed -i 's/a/b/' \"app/roles/\$f.yaml\"")"
+expect_allow "M1: app/roles/\$f.yaml allows"
+
+run_hook "$(bash_payload 'echo "$x" > "roles/$r/README.md"')"
+expect_allow "M1: roles/\$r/README.md outside SYG_ROLE_DIR allows"
+
+# L1: nested heredoc in bash -c must not overwrite outer SYGHEREDOC1 body
+run_hook "$(bash_payload "bash -c \$'cat <<A\nx\nA'; cat <<'B' >> '$ROLE_FILE'
+$BIG_10K
+B")"
+expect_block "L1: nested bash -c heredoc does not swap outer body" "alpha.md"
+
+# L2: command substitution runs with the state before a later cd
+run_hook "$(bash_payload "v=\$(echo '$BIG_10K' >> alpha.md); cd /tmp" "$ROLES")"
+expect_block "L2: cmdsub before cd uses pre-cd cwd" "alpha.md"
+
+# L3: find ancestor with non-growing -exec rm allows
+run_hook "$(bash_payload "find '$TMP' -name '*.pyc' -exec rm {} +")"
+expect_allow "L3: find ancestor -exec rm allows"
+
+# MultiEdit with one unmatched edit fails open
+ME_UNMATCHED=$(jq -nc --arg p "$ROLE_FILE" --arg d "$PROJ" --arg a "$BIG_10K" \
+  '{tool_name: "MultiEdit", tool_input: {file_path: $p, edits: [{old_string: "aaaa", new_string: $a}, {old_string: "no-such-match-xyz", new_string: "z"}]}, cwd: $d}')
+run_hook "$ME_UNMATCHED"
+expect_allow "MultiEdit with one unmatched edit fails open"
+
+# --- 8. Fail-open on malformed JSON / non-object ---
 run_hook "{not valid json"
 expect_allow "Malformed JSON fails open"
 

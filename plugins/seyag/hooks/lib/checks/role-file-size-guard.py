@@ -61,6 +61,7 @@ finally:
 allow = (0, "", "")
 DEFAULT_LIMIT = 10000
 _TARGET_MAX_BYTES = 2 * 1024 * 1024
+_MAX_SRC_CAP = 200_000
 _POS_INT_RE = re.compile(r"\d+")
 _ARCHIVE_NAME_RE = re.compile(r"-archive-\d{4}-\d{2}-\d{2}\.md$")
 _VAR_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -80,6 +81,7 @@ _READONLY_PROGS = frozenset({
     "dirname", "echo", "printf", "md5sum", "sha256sum", "realpath", "readlink", "sort", "uniq",
     "cut", "tr", "nl", "diff", "cmp", "true", "false", ":",
 })
+_SAFE_EXEC_PROGS = _READONLY_PROGS | frozenset({"rm", "unlink", "chmod", "chown", "chgrp", "touch", "mkdir", "rmdir"})
 _SIMPLE_ESCAPES = {"a": 7, "b": 8, "e": 27, "E": 27, "f": 12, "n": 10, "r": 13, "t": 9, "v": 11, "\\": 92}
 _SKIP_KEYWORDS = frozenset({"!", "then", "do", "else", "elif", "if", "while", "until"})
 _WORD_SEPS = frozenset(";\n|&()")
@@ -104,17 +106,16 @@ class _Word(str):
 
 class _Ctx:
     """Shared context threaded across one hook invocation."""
-    __slots__ = ("configured_dir", "role_dirs", "limit", "src_cap", "has_roles", "vfiles", "known_roles", "bodies")
+    __slots__ = ("configured_dir", "role_dirs", "limit", "src_cap", "has_roles", "vfiles", "known_roles")
 
-    def __init__(self, configured_dir, role_dirs, limit, bodies=None):
+    def __init__(self, configured_dir, role_dirs, limit):
         self.configured_dir = configured_dir
         self.role_dirs = role_dirs
         self.limit = limit
-        self.src_cap = limit * 4 + 1
+        self.src_cap = min(limit * 4 + 1, _MAX_SRC_CAP)
         self.has_roles = _dir_has_role_files(role_dirs)
         self.vfiles = {}
         self.known_roles = {}
-        self.bodies = dict(bodies or {})
 
 
 def _plain_word(text):
@@ -219,7 +220,13 @@ def _read_virtual(path, vfiles, max_bytes=_TARGET_MAX_BYTES, allow_prefix=False)
 
 def _read_source(path, ctx):
     b, rok = _read_virtual(path, ctx.vfiles, max_bytes=ctx.src_cap, allow_prefix=True)
-    return b if (b is not None and (rok or len(b) >= ctx.src_cap)) else None
+    if b is None:
+        return None
+    if rok:
+        return b
+    # Truncated at src_cap: keep prefix only when len(b) >= limit * 4 + 1 (guaranteed > limit),
+    # otherwise return None so _judge_write fails safe as unverifiable.
+    return b if len(b) >= ctx.limit * 4 + 1 else None
 
 
 def _role_from_bytes(raw_bytes):
@@ -482,21 +489,31 @@ def _could_target_role(word, state, role_dirs, loop_role_vars):
     raw = str(word)
     if not raw or not role_dirs:
         return False
-    if "ROLE_DIR" in raw or "role_dir" in raw or "/roles/" in raw or raw.startswith("roles/"):
-        return True
+    partial = expand_home(expand_vars(raw, state))
+    last_dyn = max((partial.rfind(c) for c in "$*?[]}`"), default=-1)
+    tail = partial[last_dyn + 1:] if last_dyn >= 0 else partial
+    tail_base = tail.rsplit("/", 1)[-1]
+    if ("." in tail_base and not tail_base.endswith(".md")) or _ARCHIVE_NAME_RE.search(tail_base):
+        return False
+    first_dyn = min((partial.find(c) for c in "$*?[{}`" if c in partial), default=-1)
+    prefix = partial[:first_dyn] if first_dyn >= 0 else partial
+    if "/" in prefix:
+        dir_prefix = prefix[:prefix.rfind("/") + 1]
+        resolved = os.path.abspath(os.path.normpath(_resolve_abs(dir_prefix, state.cwd)))
+        resolved_real = os.path.realpath(resolved)
+        for d in role_dirs:
+            for cand in (resolved, resolved_real):
+                base = cand.rstrip("/")
+                anc = base + "/" if base else "/"
+                if cand == d or d.startswith(anc):
+                    return True
+        return False
     if any((m.group(1) or m.group(2)) in loop_role_vars for m in _VAR_REF_RE.finditer(raw)):
         return True
-    partial = expand_home(expand_vars(raw, state))
-    if any(partial == d or partial.startswith(d + "/") for d in role_dirs):
+    if "ROLE_DIR" in raw or "role_dir" in raw or "/roles/" in raw or raw.startswith("roles/"):
         return True
     cwd_abs = os.path.abspath(os.path.normpath(state.cwd or ""))
-    if cwd_abs in role_dirs or os.path.realpath(cwd_abs) in role_dirs:
-        if partial.startswith("/") and not any(partial == d or partial.startswith(d + "/") for d in role_dirs):
-            return False
-        last_dyn = max((partial.rfind(c) for c in "$*?[]}`"), default=-1)
-        tail = partial[last_dyn + 1:] if last_dyn >= 0 else partial
-        return not ("." in tail and not tail.endswith(".md") and "/" not in tail)
-    return False
+    return cwd_abs in role_dirs or os.path.realpath(cwd_abs) in role_dirs
 
 
 def _extract_redirs(argv):
@@ -822,7 +839,7 @@ def _check_find_exec(args_words, state, ctx, loop_vars):
             continue
         pval, pok = _resolve_word(unsub[0], state)
         prog = os.path.basename(pval) if pok else ""
-        if pok and prog in _READONLY_PROGS:
+        if pok and prog in _SAFE_EXEC_PROGS:
             continue
         if pok and prog == "sed" and not _parse_sed_inplace([_resolve_word(w, state) for w in unsub[1:]])[0]:
             continue
@@ -832,7 +849,7 @@ def _check_find_exec(args_words, state, ctx, loop_vars):
 
 
 def _check_xargs(prog, prog_ok, unwrapped, raw_cmd, stdin_data, info, state, ctx, loop_vars, prev_role):
-    if prog_ok and prog in _READONLY_PROGS:
+    if prog_ok and prog in _SAFE_EXEC_PROGS:
         return None
     if prog_ok and prog == "sed" and not _parse_sed_inplace([_resolve_word(w, state) for w in unwrapped[1:]])[0]:
         return None
@@ -989,7 +1006,27 @@ def _quote_for_wrap(word):
     return s if all(c.isalnum() or c in "-_./:=@" for c in s) else "'" + s.replace("'", "'\\''") + "'"
 
 
-def _judge_bash_text(cmd, state, ctx, depth, loop_vars=None):
+def _judge_substitutions(words, state, ctx, depth, loop_vars):
+    for w in words:
+        if not isinstance(w, _Word):
+            continue
+        for kind, raw in w.parts:
+            if kind != "dyn":
+                continue
+            for start, end, in_single in substitution_span_offsets(raw):
+                if in_single or end is None:
+                    continue
+                inner = raw[start:end]
+                if not _BASH_PREFILTER_RE.search(inner):
+                    continue
+                inner_rw, inner_bodies = rename_heredocs(inner)
+                msg = _judge_bash_text(inner_rw, state.copy(), ctx, inner_bodies, depth + 1, set(loop_vars))
+                if msg:
+                    return msg
+    return None
+
+
+def _judge_bash_text(cmd, state, ctx, bodies, depth, loop_vars=None):
     if depth > _MAX_WRAPPER_DEPTH:
         return None
     loop_vars = set() if loop_vars is None else loop_vars
@@ -1038,11 +1075,17 @@ def _judge_bash_text(cmd, state, ctx, depth, loop_vars=None):
                 break
             idx += 1
         if _is_unq(piece[0], "for") or _is_unq(piece[0], "select"):
+            msg = _judge_substitutions(piece, state, ctx, depth, loop_vars)
+            if msg:
+                return msg
             continue
 
         for pipe in _pipelines(piece):
             piped_data, pipe_role = None, False
             for si, stage in enumerate(pipe):
+                msg = _judge_substitutions(stage, state, ctx, depth, loop_vars)
+                if msg:
+                    return msg
                 redirs, cmd_words = _extract_redirs(stage)
                 assigns, rest = _split_assignments(cmd_words, state)
                 if not rest and not redirs:
@@ -1093,7 +1136,7 @@ def _judge_bash_text(cmd, state, ctx, depth, loop_vars=None):
                 for _fd, op, tgt in redirs:
                     if op in ("<<", "<<-"):
                         m = _HEREDOC_WORD_RE.match(str(tgt)) if tgt is not None else None
-                        lit, bstr = ctx.bodies.get(m.group(1), (False, "")) if m else (False, "")
+                        lit, bstr = bodies.get(m.group(1), (False, "")) if m else (False, "")
                         stdin_data = bstr.encode("utf-8", "surrogateescape") if (m and lit) else None
                     elif op == "<<<":
                         wval, wok = _resolve_word(tgt, st) if tgt is not None else ("", False)
@@ -1149,8 +1192,7 @@ def _judge_bash_text(cmd, state, ctx, depth, loop_vars=None):
                 if prog_ok and (prog in _SHELL_RUNNERS or prog in ("eval", "flock")):
                     for inner in wrapped_command_strings(" ".join(_quote_for_wrap(w) for w in unwrapped)):
                         inner_rw, inner_bodies = rename_heredocs(inner)
-                        ctx.bodies.update(inner_bodies)
-                        msg = _judge_bash_text(inner_rw, state if prog == "eval" else st.copy(), ctx, depth + 1, set(loop_vars))
+                        msg = _judge_bash_text(inner_rw, state if prog == "eval" else st.copy(), ctx, inner_bodies, depth + 1, set(loop_vars))
                         if msg:
                             return msg
                     piped_data = None
@@ -1227,20 +1269,8 @@ def _check_bash(tin, cwd, ctx):
     start_cwd = cwd or os.getcwd()
     state = State(start_cwd, {}, start_cwd)
     rewritten, bodies = rename_heredocs(cmd)
-    ctx.bodies.update(bodies)
-    msg = _judge_bash_text(rewritten, state, ctx, 0)
-    if msg:
-        return (2, "", msg)
-    body_free = strip_heredoc_bodies(rewritten)
-    for start, end, in_single in substitution_span_offsets(body_free):
-        if in_single or end is None:
-            continue
-        inner = body_free[start:end]
-        if _BASH_PREFILTER_RE.search(inner):
-            msg = _judge_bash_text(inner, state.copy(), ctx, 1)
-            if msg:
-                return (2, "", msg)
-    return allow
+    msg = _judge_bash_text(rewritten, state, ctx, bodies, 0)
+    return (2, "", msg) if msg else allow
 
 
 def check(payload_text):
