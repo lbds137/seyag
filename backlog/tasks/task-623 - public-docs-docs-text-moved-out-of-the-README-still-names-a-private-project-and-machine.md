@@ -3,7 +3,7 @@ id: TASK-623
 title: >-
   public docs: docs/ text moved out of the README still names a private project
   and machine
-status: To Do
+status: Done
 assignee:
   - Seyag
 created_date: '2026-12-27T17:16:00Z'

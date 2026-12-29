@@ -40,7 +40,7 @@ agy-plugin-build DIR && agy plugin install DIR
 
 ## Project overrides
 
-If a project has its own copy of a hook under the same name, `.claude/hooks/<same-name>.sh`, and its `.claude/settings.json` or `.claude/settings.local.json` runs that copy (names `hooks/<same-name>.sh`), the plugin's version stands down in that project and the project's version runs. A copy that no settings file names does not switch the plugin's hook off. This way Tzurot, which still carries its own copies, doesn't get every check twice. The same applies to the rules: `core.md` says project CLAUDE.md and `.claude/rules/` take precedence.
+If a project has its own copy of a hook under the same name, `.claude/hooks/<same-name>.sh`, and its `.claude/settings.json` or `.claude/settings.local.json` runs that copy (names `hooks/<same-name>.sh`), the plugin's version stands down in that project and the project's version runs. A copy that no settings file names does not switch the plugin's hook off. This way a project that still carries its own copies doesn't get every check twice. The same applies to the rules: `core.md` says project CLAUDE.md and `.claude/rules/` take precedence.
 
 ### Using the hooks without enabling the plugin
 
