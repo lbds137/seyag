@@ -379,7 +379,7 @@ plan_segment() {
     if [ -n "$rl_fable" ]; then
         pct_color c "$rl_fable"
         crit_mark mf "$rl_fable"
-        rl_segment="$rl_segment ${gray}fable: ${reset}${c}${mf:+$bold}${rl_fable}%${mf}${reset}"
+        rl_segment="$rl_segment ${label_c:-$gray}fable: ${reset}${c}${mf:+$bold}${rl_fable}%${mf}${reset}"
     fi
     # Extra usage (the plan's paid overflow) beside the fable cap, from the same
     # cached oauth/usage body. The jq predicates copy claude-usage's
@@ -402,7 +402,7 @@ plan_segment() {
         ex_week_maxed=0
         [ -n "$rl_7d" ] && [ "$rl_7d" -ge 100 ] 2>/dev/null && ex_week_maxed=1
         if [ "$ex_week_maxed" = 1 ] && { [ "$ex_lim" = true ] || { [ "$ex_enabled" != true ] && [ "$ex_reason" = true ]; }; }; then
-            ex_seg="${gray}extra: ${reset}${red}off${reset}"
+            ex_seg="${label_c:-$gray}extra: ${reset}${red}off${reset}"
         elif [ "$ex_enabled" = true ] && [ "$ex_lim_ok" = true ]; then
             # Budget: SYG_EXTRA_USAGE_TOML first — a toml with `bought_usd = N` and
             # optional `used_usd_at_anchor = M`, read fresh on every render because
@@ -482,13 +482,13 @@ plan_segment() {
             [ "$ex_hs" = spend ] && ex_has_spend=1
             if [ "$ex_week_maxed" = 1 ] || [ "$ex_has_spend" = 1 ]; then
                 if [ -n "$ex_budget" ] && [ "$ex_shape" = over ]; then
-                    ex_seg="${gray}extra: ${reset}${red}over \$${ex_a}${reset}"
+                    ex_seg="${label_c:-$gray}extra: ${reset}${red}over \$${ex_a}${reset}"
                 elif [ -n "$ex_budget" ]; then
                     pct_color ex_c "$ex_a"
-                    ex_seg="${gray}extra: ${reset}${ex_c}\$${ex_b} left${reset}"
+                    ex_seg="${label_c:-$gray}extra: ${reset}${ex_c}\$${ex_b} left${reset}"
                 else
                     LC_ALL=C printf -v ex_fig '%.2f' "$ex_used"
-                    ex_seg="${gray}extra: ${reset}${gray}\$${ex_fig} used${reset}"
+                    ex_seg="${label_c:-$gray}extra: ${reset}${gray}\$${ex_fig} used${reset}"
                 fi
             fi
         fi
