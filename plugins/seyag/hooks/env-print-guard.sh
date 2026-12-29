@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# env-print-guard.sh — PreToolUse guard (Bash, and the Read tool for shape 3)
+# env-print-guard.sh — PreToolUse guard (Bash, and Read|Grep for shape 3)
 # blocking bulk environment and secret file dumps into the session transcript.
 #
 # Blocks three leak shapes:
@@ -23,36 +23,52 @@
 #      `_is_pure_transform`'s allowlist may sit between the dump and the
 #      selector — anything else kills the allowance.
 #   2. `jq` reading a `.env`, `.env.*`, `*.env`, or `settings*.json` file
-#      (e.g. `settings.json`, `settings.local.json`) with any filter outside
-#      the narrow allowlist: (a) final `|`-stage `keys` / `keys_unsorted`, or
-#      (b) a pure dotted identifier chain (`.foo.bar.baz`, optionally `?` per
-#      stage) that is not `.env` and does not stop at `.env` (`.env` and
-#      `.env?` deny; `.env.VAR`, `.model`, `.name` allow), unless its stdout
-#      ends at a file (see file sinks below).
-#   3. `cat`, `tac`, `head`, `tail`, `less`, `more`, `nl` or `grep`/`egrep`/
-#      `fgrep` reading an env file that holds real values: `.env`, `.env.*` or
-#      `*.env` as a file operand or a `< file` redirection (a trailing `*` glob
-#      counts). Example files pass: a name with an `example`, `sample`,
+#      (e.g. `settings.json`, `settings.local.json`, matched case-insensitively
+#      with example/sample/template/tmpl/dist/defaults/schema names exempt)
+#      with any filter outside the narrow allowlist: (a) final `|`-stage `keys`
+#      / `keys_unsorted`, or (b) a pure dotted identifier chain (`.foo.bar.baz`,
+#      optionally `?` per stage) that is not `.env` and does not stop at `.env`
+#      (`.env` and `.env?` deny; `.env.VAR`, `.model`, `.name` allow), unless
+#      its stdout ends at a file (see file sinks below). Variable-held paths
+#      assigned earlier in the same command (`f=.env; jq . "$f"`) are expanded.
+#   3. `cat`, `tac`, `head`, `tail`, `less`, `more`, `nl`, `bat`/`batcat`,
+#      `grep`/`egrep`/`fgrep`, `rg`, `sed`/`gsed`, or `awk`/`gawk`/`mawk`/`nawk`
+#      reading a secrets file: an env file (`.env`, `.env.*`, `*.env`), `.netrc`
+#      / `_netrc` (and dotted suffixes), or private key files (`.pem`, `.key`,
+#      `.p12`, `.pfx`, `.p8`, `.jks`, `.keystore`, `.ppk`, SSH `id_rsa`/
+#      `id_ed25519`/`id_ecdsa`/`id_dsa` variants, and `identity`/`id_*` under
+#      `.ssh/`), as a file operand, a `< file` redirection, or a positive `rg`
+#      `-g`/`--glob`/`--iglob` (a trailing `*` glob counts; public certs/keys
+#      like `cert.pem`, `fullchain.pem`, `ca.pem`, `public.key`, and `*.pub`
+#      pass). Example files pass: a name with an `example`, `sample`,
 #      `template`, `tmpl`, `dist`, `defaults` or `schema` part (`.env.example`,
-#      `.env.local.sample`, `template.env`). This shape is a careless read, so
-#      its rule is looser than shapes 1 and 2, and anything that plainly does
-#      not print passes:
-#        - `grep -c`/`-q`/`-l`/`-L`, and a pattern-only grep (`ls -a | grep .env`);
-#        - a names-only selector or a silent grep later in the pipeline
-#          (`cat .env | cut -s -d= -f1`, `| wc -l`, `| grep -q KEY`);
-#        - a later stage outside the pure-transform allowlist (a consumer or a
-#          redaction such as `| xargs`, `| sed 's/=.*//'`, `| while read`): not
-#          judged;
-#        - stdout redirected to a file or /dev/null on the printing stage or a
-#          pure transform after it (`cat .env > copy`, `cat .env | sort > f`),
-#          judged by the redirection's shape alone, without the file-sink rules
-#          below; `>&2`, /dev/stderr, /dev/stdout and /dev/tty still print;
+#      `.env.local.sample`, `template.env`, `.netrc.example`,
+#      `server.key.sample`). Per-command variable assignments (`f=.env; cat "$f"`,
+#      `export`, `for`, `+=`, `${VAR:-default}`, and shell-wrapper prefixes) are
+#      expanded before matching. This shape is a careless read, so its rule is
+#      looser than shapes 1 and 2, and anything that plainly does not print
+#      passes:
+#        - `grep`/`rg` `-c`/`-q`/`-l`, `rg --files`, `sed -i`/`--in-place`,
+#          `gawk -i inplace`, and pattern-only `grep`/`rg` (`ls -a | grep .env`);
+#        - a names-only selector or a silent grep/rg later in the pipeline
+#          (`cat .env | cut -s -d= -f1`, `| wc -l`, `| grep -q KEY`, `| rg -c`);
+#        - a later stage outside the pure-transform and passthrough-printer sets
+#          (a consumer or value redaction such as `| xargs`,
+#          `| sed 's/=.*/=<hidden>/'`, `| while read`): not judged; downstream
+#          printers (`less`, `more`, `tac`, `nl`, `column`, `tr`, `rev`, `awk`,
+#          non-redacting `sed`, non-silent `grep`/`rg`) stay judged;
+#        - stdout redirected to a file or /dev/null (or `>& file`, `>&-`) on the
+#          printing stage or a passthrough stage after it (`cat .env > copy`,
+#          `cat .env | sort > f`), judged by the redirection's shape alone,
+#          without the file-sink rules below; `>&2`, `1>&file`, /dev/stderr,
+#          /dev/stdout and /dev/tty still print;
 #        - a pipeline whose every occurrence sits inside a `$(...)` or backtick
 #          span (`TOKEN=$(grep '^TOKEN=' .env | cut -d= -f2)`): the output is
 #          captured.
-#      The same file names are refused to the Read tool (events.json wires this
-#      hook on `Read` too); its message names the shell routes, since a tool
-#      call has no command to prefix.
+#      The same file names are refused to the `Read` and `Grep` tools
+#      (events.json wires this hook on `Read|Grep` too; `Grep` passes
+#      `output_mode` `files_with_matches` and `count`); their messages name the
+#      shell routes, since a tool call has no command to prefix.
 #
 # Accepted gaps:
 #   - bare `export`, `export -p`, bare `declare`, `declare -x`, `declare -p`,
@@ -62,12 +78,10 @@
 #     shape-3 file printers only — `/proc/self/environ`, `/proc/$$/environ`
 #     (and `/proc/*/environ` siblings), `jq . < settings.json`, and
 #     `cat settings.json | jq .` are unseen;
-#   - shape 3 knows env files by name and a fixed set of printers: other
-#     secret files (`.netrc`, key files), other readers (`rg`, `sed -n p`,
-#     `awk`, `diff`, an editor), `grep -r` over a folder that holds the file,
-#     a path held in a variable
-#     (`f=.env; cat "$f"`), a captured value that is then echoed
-#     (`echo "$(cat .env)"`) and other file-reading tools are unseen;
+#   - shape 3 does not see `diff`, editors, `grep -r`/`rg` over a folder that
+#     holds a secret file without naming it, variables set in an earlier tool
+#     call or from command substitution, a captured value that is then echoed
+#     (`echo "$(cat .env)"`), and other file-reading tools;
 #   - the jq check is an allowlist of provably-narrow shapes; aggregation
 #     filters (`to_entries`, `{env}`, `..`, `del(...)`, comma lists) deny even
 #     when their intent looks narrow;
@@ -198,8 +212,19 @@ TRUSTED_VARS="${SYG_EPG_TRUSTED_VARS:-}"
 # Pure-bash admission: no pipe, so no SIGPIPE-vs-pipefail interaction — the
 # pipeline form could fail OPEN when grep -q's early exit killed a large
 # printf mid-write. A here-string is not needed; =~ reads the variable.
-# The command words are lowercase only; an env file's name counts in any case.
-_ADMIT_RE='(^|[^A-Za-z0-9_])(env|printenv|set|jq)([^A-Za-z0-9_]|$)|\.[eE][nN][vV]([^A-Za-z0-9_]|$)'
+# The command words are lowercase only; secret file names count in any case.
+_ADMIT_RE='(^|[^A-Za-z0-9_])(env|printenv|set|jq)([^A-Za-z0-9_]|$)|\.[eE][nN][vV]([^A-Za-z0-9_]|$)|[._][nN][eE][tT][rR][cC]([^A-Za-z0-9_]|$)|\.([pP][eE][mM]|[kK][eE][yY]|[pP]12|[pP][fF][xX]|[pP]8|[jJ][kK][sS]|[kK][eE][yY][sS][tT][oO][rR][eE]|[pP][pP][kK])([^A-Za-z0-9_]|$)|(^|[^A-Za-z0-9_])[iI][dD]_([rR][sS][aA]|[eE][dD]25519|[eE][cC][dD][sS][aA]|[dD][sS][aA])([^A-Za-z0-9]|$)|\.[sS][sS][hH]/'
+_SECRET_BASE_RE='\.[eE][nN][vV]|^[._][nN][eE][tT][rR][cC](\.|$)|\.([pP][eE][mM]|[kK][eE][yY]|[pP]12|[pP][fF][xX]|[pP]8|[jJ][kK][sS]|[kK][eE][yY][sS][tT][oO][rR][eE]|[pP][pP][kK])\*?$|^[iI][dD]_([rR][sS][aA]|[eE][dD]25519|[eE][cC][dD][sS][aA]|[dD][sS][aA])'
+_SECRET_SSH_RE='(^|/)\.[sS][sS][hH]/([iI][dD]_|[iI][dD][eE][nN][tT][iI][tT][yY]$)'
+_SECRET_GLOB_RE='\.[eE][nN][vV]|[._][nN][eE][tT][rR][cC]|\.([pP][eE][mM]|[kK][eE][yY]|[pP]12|[pP][fF][xX]|[pP]8|[jJ][kK][sS]|[kK][eE][yY][sS][tT][oO][rR][eE]|[pP][pP][kK])([^A-Za-z0-9_]|$)|[iI][dD]_([rR][sS][aA]|[eE][dD]25519|[eE][cC][dD][sS][aA]|[dD][sS][aA])|\.[sS][sS][hH]/'
+
+_maybe_secret_path() {
+  local p=$1 base
+  [ -n "$p" ] || return 1
+  p=${p%\*}
+  base=${p##*/}
+  [[ "$base" =~ $_SECRET_BASE_RE || "$p" =~ $_SECRET_SSH_RE ]]
+}
 
 LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
 
@@ -422,13 +447,36 @@ INPUT=$(cat 2>/dev/null) || exit 0
 
 COMMAND=$(printf '%s' "$INPUT" | jq -r '.tool_input.command // empty' 2>/dev/null) || exit 0
 if [ -z "$COMMAND" ]; then
-  # No command: the Read tool on a secrets file (shape 3). events.json runs this
-  # wrapper on Read (no `runner: python`), so the name test is what keeps python
-  # off the path for every other read. It must admit every name the module's
-  # _secret_env_file knows, in any letter case; the module's check() decides.
-  READ_PATH=$(printf '%s' "$INPUT" | jq -r 'select(.tool_name == "Read") | .tool_input.file_path // empty' 2>/dev/null) || exit 0
-  case "$READ_PATH" in
-    *.[eE][nN][vV]*) exec python3 -I "${SYG_PY_CACHE_ARG:--B}" "$LIB_DIR/cli_runner.py" checks/env-print-guard <<<"$INPUT" ;;
+  # No command: the Read or Grep tool on a secrets file (shape 3). events.json
+  # runs this wrapper on Read|Grep (no `runner: python`), so the basename test
+  # keeps python off the path for every other read/grep. It must admit every
+  # name secret_file_reads.secret_file knows, in any letter case; check() decides.
+  _M=()
+  mapfile -d '' _M < <(
+    printf '%s' "$INPUT" | jq -j '
+      if .tool_name == "Read" then
+        "Read\u0000" + ((.tool_input.file_path // "") | tostring) + "\u0000"
+      elif .tool_name == "Grep" then
+        "Grep\u0000" + ((.tool_input.output_mode // "") | tostring) + "\u0000"
+        + ((.tool_input.path // "") | tostring) + "\u0000"
+        + ((.tool_input.glob // "") | tostring) + "\u0000"
+      else empty end
+    ' 2>/dev/null
+  ) || exit 0
+  case "${_M[0]:-}" in
+    Read)
+      if _maybe_secret_path "${_M[1]:-}"; then
+        exec python3 -I "${SYG_PY_CACHE_ARG:--B}" "$LIB_DIR/cli_runner.py" checks/env-print-guard <<<"$INPUT"
+      fi
+      ;;
+    Grep)
+      case "${_M[1]:-}" in
+        files_with_matches | count) exit 0 ;;
+      esac
+      if _maybe_secret_path "${_M[2]:-}" || [[ "${_M[3]:-}" =~ $_SECRET_GLOB_RE ]]; then
+        exec python3 -I "${SYG_PY_CACHE_ARG:--B}" "$LIB_DIR/cli_runner.py" checks/env-print-guard <<<"$INPUT"
+      fi
+      ;;
   esac
   exit 0
 fi
