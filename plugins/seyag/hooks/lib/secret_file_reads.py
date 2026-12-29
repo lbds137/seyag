@@ -19,6 +19,7 @@ import re
 import shlex
 
 from shell_quotes import (
+    _WRAPPER_SHELLS,
     command_pipelines,
     strip_backtick_glue,
     strip_redirections as _lib_strip_redirections,
@@ -38,7 +39,7 @@ _PUBLIC_PEM_NAMES = frozenset({
     "ca.pem", "cacert.pem", "ca-bundle.pem", "ca-certificates.pem",
 })
 _PUBLIC_KEY_NAMES = frozenset({"public.key", "pubkey.key"})
-_SSH_KEY_RE = re.compile(r"^id_(?:rsa|ed25519|ecdsa|dsa)(?:[_-][a-z0-9._-]+)?$")
+_SSH_KEY_RE = re.compile(r"^id_(?:rsa|ed25519|ecdsa|dsa)(?:[._-][a-z0-9._-]+)?$")
 _SSH_NON_KEY_EXTS = (
     ".pub", ".md", ".txt", ".sh", ".py", ".js", ".ts", ".json", ".yml", ".yaml", ".toml",
 )
@@ -51,11 +52,12 @@ BARE_AMP_REDIRECT_RE = re.compile(r"^\d*[<>]&$")
 FD_DUP_TARGET_RE = re.compile(r"^[0-9]+-?$")
 _ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)(\+?)=(.*)$", re.S)
 _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-# Single `s` substitution only, with optional `g` flag; rejects trailing commands like `;n`.
-_SED_REDACT_RE = re.compile(r"^\s*s(.)(?:(?!\1).)*=\.\*\1(?:(?!\1).)*\1g?\s*$")
-_AWK_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+NAME_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_ALLOWED_SED_REDACT_PATS = frozenset({"=.*", "^[^=]*=.*", r"^\([^=]*\)=.*"})
+_SED_AMP_RE = re.compile(r"(?<!\\)(?:\\\\)*&")
+_SED_BACKREF_RE = re.compile(r"(?<!\\)(?:\\\\)*\\([0-9])")
 
-_SHELL_WRAPPERS = frozenset({"bash", "sh", "zsh", "dash", "ksh", "ash"})
+_SHELL_WRAPPERS = frozenset(_WRAPPER_SHELLS) | {"ash"}
 NON_ENV_RUNNERS = frozenset({
     "sudo", "command", "builtin", "nohup", "setsid",
     "unbuffer", "time", "exec", "nice", "timeout", "stdbuf",
@@ -63,6 +65,11 @@ NON_ENV_RUNNERS = frozenset({
 ENV_ARG_FLAGS = frozenset({"-u", "--unset", "-C", "--chdir"})
 _DECL_BUILTINS = frozenset({"export", "declare", "local", "typeset", "readonly"})
 
+_BAT_VALUE_FLAGS = frozenset({
+    "-l", "-r", "-H", "-m", "-t", "--language", "--line-range",
+    "--highlight-line", "--map-syntax", "--theme", "--style", "--tabs",
+    "--wrap", "--color", "--decorations", "--paging", "--pager", "--file-name",
+})
 _FILE_PRINTERS = frozenset({"cat", "tac", "head", "tail", "less", "more", "nl", "bat", "batcat"})
 _PRINTER_VALUE_FLAGS: dict[str, frozenset[str]] = {
     "head": frozenset({"-n", "-c", "--lines", "--bytes"}),
@@ -77,16 +84,8 @@ _PRINTER_VALUE_FLAGS: dict[str, frozenset[str]] = {
         "--number-format", "--number-separator", "--starting-line-number",
         "--number-width",
     }),
-    "bat": frozenset({
-        "-l", "-r", "-H", "-m", "-t", "--language", "--line-range",
-        "--highlight-line", "--map-syntax", "--theme", "--style", "--tabs",
-        "--wrap", "--color", "--decorations", "--paging", "--pager", "--file-name",
-    }),
-    "batcat": frozenset({
-        "-l", "-r", "-H", "-m", "-t", "--language", "--line-range",
-        "--highlight-line", "--map-syntax", "--theme", "--style", "--tabs",
-        "--wrap", "--color", "--decorations", "--paging", "--pager", "--file-name",
-    }),
+    "bat": _BAT_VALUE_FLAGS,
+    "batcat": _BAT_VALUE_FLAGS,
 }
 
 _FILE_GREPS = frozenset({"grep", "egrep", "fgrep"})
@@ -118,10 +117,11 @@ _RG_VALUE_LONG = frozenset({
 
 _FILE_SEDS = frozenset({"sed", "gsed"})
 _FILE_AWKS = frozenset({"awk", "gawk", "mawk", "nawk"})
-_AWK_VALUE_SHORT = frozenset("FvilEWoPLD")
+_AWK_VALUE_SHORT = frozenset("FviEW")
+# gawk optional-value short flags take a value ONLY when attached (never the next word).
+_AWK_OPT_VALUE_SHORT = frozenset("LDop")
 _AWK_VALUE_LONG = frozenset({
     "--field-separator", "--assign", "--include", "--load", "--exec",
-    "--lint", "--profile", "--dump-variables", "--pretty-print", "--debug",
 })
 
 _PASSTHROUGH_FILTERS = frozenset({
@@ -153,7 +153,7 @@ def unwrap_non_env_runners(tokens: list[str], *, stop_at_assign: bool = False) -
     n = len(tokens)
     while i < n:
         tok = tokens[i]
-        if _AWK_ASSIGN_RE.match(tok):
+        if NAME_ASSIGN_RE.match(tok):
             if stop_at_assign:
                 break
             i += 1
@@ -188,6 +188,11 @@ def _is_example_name(low: str) -> bool:
     return bool(_EXAMPLE_PARTS & set(low.split(".")))
 
 
+def _is_example_suffix(low: str) -> bool:
+    parts = low.split(".")
+    return len(parts) >= 2 and parts[-1] in _EXAMPLE_PARTS
+
+
 def secret_env_file(path: str, *, allow_glob: bool = True) -> str | None:
     """The basename when `path` names an env file that holds real values
     (`.env`, `.env.<x>`, `<x>.env`; a trailing `*` glob counts when allowed),
@@ -220,10 +225,10 @@ def secret_file(path: str, *, allow_glob: bool = True) -> tuple[str, str] | None
         return None
     base = os.path.basename(path)
     low = base.lower()
-    if _is_example_name(low):
-        return None
     if low == ".env" or low.startswith(".env.") or low.endswith(".env"):
-        return ("env", base)
+        return None if _is_example_name(low) else ("env", base)
+    if _is_example_suffix(low):
+        return None
     if low in (".netrc", "_netrc") or low.startswith((".netrc.", "_netrc.")):
         return ("netrc", base)
     if low.endswith(_KEY_EXTS):
@@ -569,6 +574,8 @@ def update_vars(seg: list[str], var_map: dict[str, set[str]]) -> None:
         return
     shell_assigns = _unwrap_prefix_to_shell(words)
     if shell_assigns:
+        # Deliberately kept in var_map (errs closed for later outer segments)
+        # because command_pipelines flattens the wrapper body after this stage.
         for name, plus, rhs in shell_assigns:
             _apply_assign(name, plus, rhs, var_map)
 
@@ -606,12 +613,15 @@ def _grep_files(args: list[str]) -> tuple[list[str], bool]:
         if opts and a == "--":
             opts = False
         elif opts and a.startswith("--"):
-            name = a.split("=", 1)[0]
+            name, sep, eq_val = a.partition("=")
             if name in _GREP_SILENT_LONG:
                 silent = True
             if name in ("--regexp", "--file"):
                 have_pattern = True
-            if "=" not in a and (name in _GREP_VALUE_LONG or name in ("--regexp", "--file")):
+            if name == "--include":
+                ival = eq_val if sep else (args[i] if i < len(args) else "")
+                files.extend(_glob_candidates(ival))
+            if not sep and (name in _GREP_VALUE_LONG or name in ("--regexp", "--file")):
                 i += 1
         elif opts and a.startswith("-") and len(a) > 1:
             for k, ch in enumerate(a[1:]):
@@ -750,11 +760,51 @@ def _sed_parse(args: list[str]) -> tuple[list[str], bool, list[str], bool]:
     return files, silent, scripts, has_file_script
 
 
+def _sed_script_redacts(script: str) -> bool:
+    """True when `script` is a single `s` substitution that matches every
+    `KEY=value` line and replaces values without echoing them back."""
+    s = script.strip()
+    if len(s) < 4 or s[0] != "s":
+        return False
+    delim = s[1]
+    if delim.isalnum() or delim.isspace() or delim == "\\":
+        return False
+    parts: list[str] = []
+    start = 2
+    i = 2
+    n = len(s)
+    while i < n and len(parts) < 2:
+        if s[i] == "\\":
+            if i + 1 < n and s[i + 1] == delim:
+                return False
+            i += 2
+            continue
+        if s[i] == delim:
+            parts.append(s[start:i])
+            start = i + 1
+        i += 1
+    if len(parts) < 2:
+        return False
+    # Reject any third delimiter or trailing sed commands (only optional `g`).
+    flags = s[i:]
+    if flags not in ("", "g"):
+        return False
+    pat, repl = parts
+    if pat not in _ALLOWED_SED_REDACT_PATS:
+        return False
+    if _SED_AMP_RE.search(repl):
+        return False
+    for m in _SED_BACKREF_RE.finditer(repl):
+        if m.group(1) != "1" or pat != r"^\([^=]*\)=.*":
+            return False
+    return True
+
+
 def _sed_is_value_redaction(args: list[str]) -> bool:
     _, _, scripts, has_file_script = _sed_parse(args)
     if has_file_script or not scripts:
         return False
-    return all(_SED_REDACT_RE.match(s) is not None for s in scripts)
+    return all(_sed_script_redacts(s) for s in scripts)
 
 
 def _awk_files(args: list[str]) -> tuple[list[str], bool]:
@@ -804,13 +854,15 @@ def _awk_files(args: list[str]) -> tuple[list[str], bool]:
                     if val == "inplace":
                         silent = True
                     break
+                if ch in _AWK_OPT_VALUE_SHORT:
+                    break
                 if ch in _AWK_VALUE_SHORT:
                     if k == len(flags) - 1:
                         i += 1
                     break
         elif not have_prog:
             have_prog = True
-        elif _AWK_ASSIGN_RE.match(a):
+        elif NAME_ASSIGN_RE.match(a):
             continue
         else:
             files.append(a)
@@ -883,7 +935,7 @@ def _rg_is_silent(seg: list[str]) -> bool:
     )
 
 
-def _is_secret_passthrough(seg: list[str], is_pure_transform) -> bool:
+def _is_secret_passthrough(seg: list[str], is_pure_transform, *, kind: str = "env") -> bool:
     if is_pure_transform(seg):
         return True
     words, info = unwrap_runners(strip_redirs(seg))
@@ -905,7 +957,7 @@ def _is_secret_passthrough(seg: list[str], is_pure_transform) -> bool:
         return not _awk_files(args)[1]
     if base in _FILE_SEDS:
         _, silent, _, _ = _sed_parse(args)
-        return (not silent) and (not _sed_is_value_redaction(args))
+        return (not silent) and not (kind == "env" and _sed_is_value_redaction(args))
     return False
 
 
@@ -922,6 +974,7 @@ def detect_secret_file_print(
     args = words[1:]
     if base == "busybox" and args:
         base, args = os.path.basename(args[0]), args[1:]
+    sed_redacts = False
     if base in _FILE_PRINTERS:
         files = _printer_files(base, args)
     elif base in _FILE_GREPS:
@@ -934,8 +987,9 @@ def detect_secret_file_print(
             return None
     elif base in _FILE_SEDS:
         files, silent, _, _ = _sed_parse(args)
-        if silent or _sed_is_value_redaction(args):
+        if silent:
             return None
+        sed_redacts = _sed_is_value_redaction(args)
     elif base in _FILE_AWKS:
         files, silent = _awk_files(args)
         if silent:
@@ -947,6 +1001,8 @@ def detect_secret_file_print(
         for cand in expand_word(raw_f, var_map):
             hit = secret_file(cand, allow_glob=True)
             if hit is not None:
+                if sed_redacts and hit[0] == "env":
+                    continue
                 return (base, cand, hit[0])
     return None
 
@@ -958,6 +1014,7 @@ def secret_print_reaches_transcript(
     is_transcript_tee,
     is_names_only_selector,
     is_pure_transform,
+    kind: str = "env",
 ) -> bool:
     """False when the rest of the pipeline keeps the values out of the
     transcript: a names-only selector, a silent grep/rg, a stage this guard
@@ -969,7 +1026,7 @@ def secret_print_reaches_transcript(
             return True
         if is_names_only_selector(s) or _grep_is_silent(s) or _rg_is_silent(s):
             return False
-        if not _is_secret_passthrough(s, is_pure_transform):
+        if not _is_secret_passthrough(s, is_pure_transform, kind=kind):
             return False
         chain.append(s)
     return not any(_stdout_redirected_away(s) for s in chain)
@@ -1021,6 +1078,7 @@ def secret_file_print_reason(
                     is_transcript_tee=is_transcript_tee,
                     is_names_only_selector=is_names_only_selector,
                     is_pure_transform=is_pure_transform,
+                    kind=hit[2],
                 ):
                     prog, fpath, kind = hit
                     if kind == "env":
@@ -1094,13 +1152,17 @@ def tool_read_or_grep_reason(payload_text: str) -> str:
         glob_str = tool_input.get("glob")
         if isinstance(glob_str, str):
             for cand in _glob_candidates(glob_str):
-                hit = secret_file(cand, allow_glob=True)
-                if hit is not None:
-                    noun = "values" if hit[0] == "env" else "contents"
-                    return (
-                        f"ENV-PRINT BLOCKED: the Grep tool on '{glob_str}' puts a secrets file's {noun} "
-                        'into the transcript. Use `output_mode: "files_with_matches"` or `"count"` '
-                        f"instead, or, when the owner approved seeing the {noun}, run in a shell "
-                        "command with `SYG_ALLOW_ENV_PRINT=1`."
-                    )
+                checks = [cand]
+                if isinstance(path, str) and path:
+                    checks.append(os.path.join(path, cand))
+                for target in checks:
+                    hit = secret_file(target, allow_glob=True)
+                    if hit is not None:
+                        noun = "values" if hit[0] == "env" else "contents"
+                        return (
+                            f"ENV-PRINT BLOCKED: the Grep tool on '{glob_str}' puts a secrets file's {noun} "
+                            'into the transcript. Use `output_mode: "files_with_matches"` or `"count"` '
+                            f"instead, or, when the owner approved seeing the {noun}, run in a shell "
+                            "command with `SYG_ALLOW_ENV_PRINT=1`."
+                        )
     return ""

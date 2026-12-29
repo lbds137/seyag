@@ -84,6 +84,9 @@
 #     (`echo "$(cat .env)"`), and other file-reading tools;
 #   - `awk -F= '{print $1}'` stays denied (shape 1's rule: continuation lines
 #     of multi-line values carry no `=` and pass whole; use `cut -s -d= -f1`);
+#   - variable-built `.ssh` directory paths (`d=~/.ssh; cat "$d/id_deploy"`)
+#     miss the bash `_ADMIT_RE` fast path when neither `.ssh/` nor an
+#     `id_rsa`-family name appears literally;
 #   - the jq check is an allowlist of provably-narrow shapes; aggregation
 #     filters (`to_entries`, `{env}`, `..`, `del(...)`, comma lists) deny even
 #     when their intent looks narrow;
@@ -476,7 +479,9 @@ if [ -z "$COMMAND" ]; then
       case "${_M[1]:-}" in
         "" | files_with_matches | count) exit 0 ;;
       esac
-      if _maybe_secret_path "${_M[2]:-}" || [[ "${_M[3]:-}" =~ $_SECRET_GLOB_RE ]]; then
+      if _maybe_secret_path "${_M[2]:-}" \
+        || [[ "${_M[3]:-}" =~ $_SECRET_GLOB_RE ]] \
+        || [[ "${_M[2]:-}" =~ (^|/)\.[sS][sS][hH]/?$ && -n "${_M[3]:-}" ]]; then
         exec python3 -I "${SYG_PY_CACHE_ARG:--B}" "$LIB_DIR/cli_runner.py" checks/env-print-guard <<<"$INPUT"
       fi
       ;;
