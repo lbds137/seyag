@@ -636,6 +636,8 @@ def lint_commits(commits, backlog_lint_bin, project_dir):
                 continue
 
             env = dict(os.environ)
+            # Extracted commit trees are non-git snapshots; committed note drops are checked by TASK-608.
+            env["SYG_BACKLOG_NOTES_CHECK"] = "0"
             if project_dir:
                 env["CLAUDE_PROJECT_DIR"] = project_dir
             try:
