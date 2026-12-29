@@ -451,7 +451,143 @@ expect_allow "run.sh SYG_PROFILE=none disables hook"
 run_via_runsh "$BIG_WRITE_PAYLOAD" SYG_ROLE_HEADLESS=1
 expect_block "run.sh SYG_ROLE_HEADLESS=1 keeps hook enabled" "role-file-size-guard"
 
-# --- 6. Fail-open on malformed JSON / non-object ---
+# --- 6. Round-2 regressions (H1, M1-M3, L2-L5) ---
+# H1: /dev/zero and FIFO sources must finish promptly without reading devices/FIFOs
+FIFO="$TMP/test-fifo"
+mkfifo "$FIFO"
+t0=$(date +%s)
+run_hook "$(bash_payload "cat /dev/zero | head -c 1")"
+t1=$(date +%s)
+expect_allow "H1: cat /dev/zero | head -c 1 allows promptly"
+if [ $((t1 - t0)) -le 3 ]; then ok "H1: /dev/zero elapsed $((t1 - t0))s <= 3s"; else bad "H1: /dev/zero took $((t1 - t0))s"; fi
+
+t0=$(date +%s)
+run_hook "$(bash_payload "cat '$FIFO' | head -n 1")"
+t1=$(date +%s)
+expect_allow "H1: cat FIFO | head -n 1 allows promptly"
+if [ $((t1 - t0)) -le 3 ]; then ok "H1: FIFO elapsed $((t1 - t0))s <= 3s"; else bad "H1: FIFO took $((t1 - t0))s"; fi
+
+t0=$(date +%s)
+run_hook "$(bash_payload "cat /dev/zero > '$ROLE_FILE'")"
+t1=$(date +%s)
+expect_block "H1: cat /dev/zero > role blocks promptly" "unverifiable"
+if [ $((t1 - t0)) -le 3 ]; then ok "H1: /dev/zero > role elapsed $((t1 - t0))s <= 3s"; else bad "H1: /dev/zero > role took $((t1 - t0))s"; fi
+
+# M1: $HOME and $SYG_ROLE_DIR env var expansion and unresolved role-dir target
+FAKE_HOME="$TMP/fake-home"
+mkdir -p "$FAKE_HOME/.local/share/seyag/roles"
+HOME_ROLE="$FAKE_HOME/.local/share/seyag/roles/demo.md"
+make_role "$HOME_ROLE" "Demo" 100
+OUT_FILE="$TMP/out"
+ERR_FILE="$TMP/err"
+RC=0
+printf '%s' "$(bash_payload "cat '$BIG_SRC' >> \"\$HOME/.local/share/seyag/roles/demo.md\"")" \
+  | env SYG_CONFIG=0 HOME="$FAKE_HOME" bash "$HOOK" >"$OUT_FILE" 2>"$ERR_FILE" || RC=$?
+expect_block "M1: cat big >> \$HOME/.local/share/seyag/roles/demo.md blocks" "demo.md"
+
+run_hook "$(bash_payload "printf '%s\n' '$BIG_10K' > \"\$SYG_ROLE_DIR/alpha.md\"")"
+expect_block "M1: printf big > \$SYG_ROLE_DIR/alpha.md blocks" "alpha.md"
+
+run_hook "$(bash_payload "printf '%s\n' 'small' > \"\$SYG_ROLE_DIR/alpha.md\"")"
+expect_allow "M1: printf small > \$SYG_ROLE_DIR/alpha.md allows"
+
+run_hook "$(bash_payload "sed -i 's/aaaa/$BIG_10K/' \"\$SYG_ROLE_DIR/alpha.md\"")"
+expect_block "M1: sed -i big \$SYG_ROLE_DIR/alpha.md blocks" "alpha.md"
+
+run_hook "$(bash_payload "cd \"\$SYG_ROLE_DIR\" && cat '$BIG_SRC' >> alpha.md")"
+expect_block "M1: cd \$SYG_ROLE_DIR && cat big >> alpha.md blocks" "alpha.md"
+
+run_hook "$(bash_payload "echo x > \"\$SYG_ROLE_DIR/\$UNKNOWN_ROLE\"")"
+expect_block "M1: unresolved write into \$SYG_ROLE_DIR blocks" "unverifiable"
+
+# M2: printf repeats format until arguments run out
+run_hook "$(bash_payload "printf '%s\n' '$BIG_6K' '$BIG_6K' >> '$ROLE_FILE'")"
+expect_block "M2: printf repeating format over limit blocks" "alpha.md"
+
+run_hook "$(bash_payload "printf '%s\n' a b c >> '$ROLE_FILE'")"
+expect_allow "M2: printf repeating format under limit allows"
+
+# M3: wrappers (sudo, timeout, stdbuf, nice -n 5, xargs, find -exec), loops, >& file, exec >
+run_hook "$(bash_payload "sudo tee '$ROLE_FILE' < '$BIG_SRC'")"
+expect_block "M3: sudo tee role < big blocks" "alpha.md"
+
+run_hook "$(bash_payload "timeout 5 sed -i 's/aaaa/$BIG_10K/' '$ROLE_FILE'")"
+expect_block "M3: timeout 5 sed -i big role blocks" "alpha.md"
+
+run_hook "$(bash_payload "stdbuf -oL tee -a '$ROLE_FILE' < '$BIG_SRC'")"
+expect_block "M3: stdbuf -oL tee -a role < big blocks" "alpha.md"
+
+run_hook "$(bash_payload "nice -n 5 tee '$ROLE_FILE' < '$BIG_SRC'")"
+expect_block "M3: nice -n 5 tee role < big blocks" "alpha.md"
+
+run_hook "$(bash_payload "echo '$ROLE_FILE' | xargs sed -i 's/aaaa/$BIG_10K/'")"
+expect_block "M3: echo role | xargs sed -i blocks" "unverifiable"
+
+run_hook "$(bash_payload "find '$ROLES' -name '*.md' -exec sed -i 's/aaaa/$BIG_10K/' {} +")"
+expect_block "M3: find role_dir -exec sed -i blocks" "unverifiable"
+
+run_hook "$(bash_payload "for f in '$ROLES'/*.md; do sed -i 's/aaaa/$BIG_10K/' \"\$f\"; done")"
+expect_block "M3: for f in role_dir/*.md; do sed -i blocks" "unverifiable"
+
+run_hook "$(bash_payload "cat '$BIG_SRC' >& '$ROLE_FILE'")"
+expect_block "M3: cat big >& role blocks" "alpha.md"
+
+run_hook "$(bash_payload "exec > '$ROLE_FILE'; cat '$BIG_SRC'")"
+expect_block "M3: exec > role; cat big blocks" "alpha.md"
+
+run_hook "$(bash_payload "exec > '$ROLE_FILE'; echo ok")"
+expect_allow "M3: exec > role; echo ok allows"
+
+# L2: sed -i -f rel.sed runs with cwd=state.cwd
+SED_DIR="$TMP/sed-dir"
+mkdir -p "$SED_DIR"
+printf 's/aaaa/bbbb/\n' > "$SED_DIR/small.sed"
+printf 's/aaaa/%s/\n' "$BIG_10K" > "$SED_DIR/big.sed"
+run_hook "$(bash_payload "cd '$SED_DIR' && sed -i -f small.sed '$ROLE_FILE'")"
+expect_allow "L2: cd sed_dir && sed -i -f small.sed allows"
+run_hook "$(bash_payload "cd '$SED_DIR' && sed -i -f big.sed '$ROLE_FILE'")"
+expect_block "L2: cd sed_dir && sed -i -f big.sed blocks" "alpha.md"
+
+# L3: unquoted braces and globs are unknown; quoted stays literal
+run_hook "$(bash_payload "echo {1..3000} >> '$ROLE_FILE'")"
+expect_block "L3: unquoted brace expansion >> role blocks" "unverifiable"
+
+run_hook "$(bash_payload "echo * >> '$ROLE_FILE'")"
+expect_block "L3: unquoted glob >> role blocks" "unverifiable"
+
+run_hook "$(bash_payload "echo '{1..3000}' >> '$ROLE_FILE'")"
+expect_allow "L3: quoted brace literal >> role allows"
+
+# L4: compound keywords and braced group redirects
+run_hook "$(bash_payload "if true; then echo small >> '$ROLE_FILE'; fi")"
+expect_allow "L4: if true; then echo small >> role; fi allows"
+
+run_hook "$(bash_payload "{ echo small; } >> '$ROLE_FILE'")"
+expect_allow "L4: { echo small; } >> role allows"
+
+run_hook "$(bash_payload "{ cat '$BIG_SRC'; } >> '$ROLE_FILE'")"
+expect_block "L4: { cat big; } >> role blocks" "alpha.md"
+
+# L5: symlinked role dir exact parity with claude-role --size
+REAL_ROLES="$TMP/very_long_real_roles_dir_name_for_symlink_parity"
+SYM_ROLES="$TMP/r"
+mkdir -p "$REAL_ROLES"
+ln -s "$REAL_ROLES" "$SYM_ROLES"
+SYM_FILE_REAL="$REAL_ROLES/sym.md"
+make_role "$SYM_FILE_REAL" "Sym" 200
+SYM_CR_OUT=$(env SYG_CONFIG=0 SYG_ROLE_DIR="$SYM_ROLES" bash "$CLAUDE_ROLE" --size --file "$SYM_ROLES/sym.md" 2>/dev/null)
+SYM_N=$(sed -n 's/^[^:]*: \([0-9][0-9]*\)\/[0-9][0-9]* .*/\1/p' <<<"$SYM_CR_OUT")
+SYM_CONTENT=$(cat "$SYM_FILE_REAL"; printf x); SYM_CONTENT=${SYM_CONTENT%x}
+OUT_FILE="$TMP/out"; ERR_FILE="$TMP/err"; RC=0
+printf '%s' "$(write_payload "$SYM_FILE_REAL" "$SYM_CONTENT")" \
+  | env SYG_CONFIG=0 SYG_ROLE_DIR="$SYM_ROLES" SYG_ROLE_SIZE_LIMIT="$SYM_N" bash "$HOOK" >"$OUT_FILE" 2>"$ERR_FILE" || RC=$?
+expect_allow "L5: symlinked role dir allows at exact limit ($SYM_N)"
+OUT_FILE="$TMP/out"; ERR_FILE="$TMP/err"; RC=0
+printf '%s' "$(write_payload "$SYM_FILE_REAL" "$SYM_CONTENT")" \
+  | env SYG_CONFIG=0 SYG_ROLE_DIR="$SYM_ROLES" SYG_ROLE_SIZE_LIMIT="$((SYM_N - 1))" bash "$HOOK" >"$OUT_FILE" 2>"$ERR_FILE" || RC=$?
+expect_block "L5: symlinked role dir blocks at limit-1 ($((SYM_N - 1)))" "$SYM_N/"
+
+# --- 7. Fail-open on malformed JSON / non-object ---
 run_hook "{not valid json"
 expect_allow "Malformed JSON fails open"
 
