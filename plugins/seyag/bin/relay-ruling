@@ -34,19 +34,20 @@ header names the owner by SYG_OWNER_NAME (default "The owner").
   --cwd DIR         with --run: the directory the command runs in: absolute, an existing directory here
   --any-cwd         with --run: print the command as given, with no directory (it runs in whatever
                     directory that session is in; say so only when that is fine)
-  --transcript FILE the transcript to search (default: this session's, found from SYG_SESSION_ID
-                    in the Claude projects dir then the agy brain dir, else CLAUDE_CODE_SESSION_ID
-                    under CLAUDE_PROJECTS_DIR or ${CLAUDE_CONFIG_DIR:-~/.claude}/projects, else
-                    ANTIGRAVITY_CONVERSATION_ID under SYG_AGY_BRAIN_DIR or
-                    ${ANTIGRAVITY_APP_DATA_DIR:-~/.gemini/antigravity-cli}/brain)
+  --transcript FILE the transcript to search (default: this session's, found from
+                    CLAUDE_CODE_SESSION_ID under CLAUDE_PROJECTS_DIR or
+                    ${CLAUDE_CONFIG_DIR:-~/.claude}/projects, else ANTIGRAVITY_CONVERSATION_ID
+                    under SYG_AGY_BRAIN_DIR or ${ANTIGRAVITY_APP_DATA_DIR:-~/.gemini/antigravity-cli}/brain,
+                    else SYG_SESSION_ID in the Claude projects dir then the agy brain dir).
+                    An explicit --transcript must resolve inside one of those harness transcript
+                    folders (SYG_AGY_BRAIN_DIR=off removes the agy folder).
 
 --check builds no relay: it only answers whether --quote TEXT (found as above, never in a peer's
 message) is in an owner turn or answer. Exit 0 if so, 3 if not, both silent (nothing on stdout or
 stderr); exit 2 and 4 keep their messages. It takes no --to, --peer, --supersedes, --run, --in,
 --cwd or --any-cwd. Exit 0 proves only that the words appear, as a run of whole words (a picked
 label matches whole), in an owner turn or answer of the transcript searched. It does not prove that
-the owner asked for anything (a quote inside "do not ..." matches too), and --transcript lets the
-caller choose the file searched.
+the owner asked for anything (a quote inside "do not ..." matches too).
 
 The owner's turns in Claude Code transcripts are entries with origin.kind "human"; a queued turn is
 stamped with the time they sent it (its enqueue entry), not when it was dequeued. An owner message
@@ -56,7 +57,9 @@ message is stamped with its attachment's time, which is the time it was sent (wi
 its enqueue entry). A peer message is
 origin.kind "peer", delivered as a user entry or, mid-turn, as a queued_command attachment; a
 subagent's hand-back (also "peer", with handback) never counts. The owner's AskUserQuestion answers
-count as their words too (a result whose tool_use_id is an AskUserQuestion call of this session),
+count as their words too (a result whose tool_use_id is an AskUserQuestion call of this session,
+excluding isMeta entries, non-human origin kinds, and answers whose tool_use_id is marked relayed=true
+in SYG_TYPED_LOG_DIR, default ${XDG_STATE_HOME:-~/.local/state}/typed-text; "off" disables),
 stamped when the answer was logged. A pick matches whole: the picked label (one label of a multi-select,
 or all of them joined by "; "). Free text they typed (an answer that is none of the question's labels)
 matches like a turn: a quote may be a run of it, and it is introduced as what they wrote, not as a pick
@@ -108,6 +111,7 @@ FROM_ADDR = re.compile(r'<cross-session-message[^>]*\bfrom="([^"]*)"')
 PEER_WRAP = re.compile(r"^Another Claude session sent a message:\s*|</?cross-session-message[^>]*>")
 SID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 AGY_TRANSCRIPT_NAMES = ("transcript_full.jsonl", "transcript.jsonl")
+TYPED_SENT_RE = re.compile(r"^sent-\d{4}-\d{2}-\d{2}\.jsonl$")
 AGY_PEER_RE = re.compile(
     r"(?:^|\n)\[Cross-session message from\s+([^\]\r\n]+)\]\r?\n<peer_message>\s*(.*?)\s*</peer_message>",
     re.S,
@@ -162,8 +166,16 @@ def validate_sid(sid, env_name):
     return sid
 
 
+def claude_projects_dir():
+    return os.environ.get("CLAUDE_PROJECTS_DIR") or os.path.join(
+        os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "projects"
+    )
+
+
 def agy_brain_dir():
     d = os.environ.get("SYG_AGY_BRAIN_DIR")
+    if d == "off":
+        return None
     if d:
         return d
     app_data = os.environ.get("ANTIGRAVITY_APP_DATA_DIR") or os.path.join(
@@ -172,8 +184,81 @@ def agy_brain_dir():
     return os.path.join(app_data, "brain")
 
 
+def allowed_transcript_roots():
+    roots = [claude_projects_dir()]
+    brain = agy_brain_dir()
+    if brain is not None:
+        roots.append(brain)
+    return roots
+
+
+def in_transcript_roots(path):
+    real_path = os.path.realpath(path)
+    for root in allowed_transcript_roots():
+        real_root = os.path.realpath(root)
+        try:
+            if real_path != real_root and os.path.commonpath([real_path, real_root]) == real_root:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def typed_log_dir():
+    d = os.environ.get("SYG_TYPED_LOG_DIR")
+    if d == "off":
+        return None
+    if d:
+        return d
+    base = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
+    return os.path.join(base, "typed-text")
+
+
+def load_relayed_answers():
+    d = typed_log_dir()
+    if not d or not os.path.isdir(d):
+        return set()
+    relayed = set()
+    try:
+        entries = list(os.scandir(d))
+    except OSError:
+        return relayed
+    for ent in entries:
+        if not TYPED_SENT_RE.match(ent.name):
+            continue
+        try:
+            if not ent.is_file(follow_symlinks=False):
+                continue
+            with open(ent.path, encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    try:
+                        rec = json.loads(line)
+                    except (ValueError, RecursionError):
+                        continue
+                    if not isinstance(rec, dict) or rec.get("relayed") is not True:
+                        continue
+                    tid = rec.get("tool_use_id")
+                    if isinstance(tid, str) and tid:
+                        sid = rec.get("session") if isinstance(rec.get("session"), str) else ""
+                        relayed.add((sid, tid))
+        except OSError:
+            continue
+    return relayed
+
+
+def is_relayed_answer(tid, sid, relayed):
+    if ("", tid) in relayed or (sid, tid) in relayed:
+        return True
+    if not sid:
+        return any(r_tid == tid for _, r_tid in relayed)
+    return False
+
+
 def find_agy_transcript(cid):
-    logs_dir = os.path.join(agy_brain_dir(), cid, ".system_generated", "logs")
+    brain = agy_brain_dir()
+    if brain is None:
+        return None
+    logs_dir = os.path.join(brain, cid, ".system_generated", "logs")
     for name in AGY_TRANSCRIPT_NAMES:
         candidate = os.path.join(logs_dir, name)
         if os.path.isfile(candidate):
@@ -182,9 +267,7 @@ def find_agy_transcript(cid):
 
 
 def find_claude_transcript(sid):
-    root = os.environ.get("CLAUDE_PROJECTS_DIR") or os.path.join(
-        os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "projects"
-    )
+    root = claude_projects_dir()
     return glob.glob(os.path.join(glob.escape(root), "*", f"{glob.escape(sid)}.jsonl"))
 
 
@@ -208,21 +291,11 @@ def fallback_src(path):
 
 def find_transcript(path):
     if path:
+        if not in_transcript_roots(path):
+            die(f"--transcript must be inside a harness transcript folder (not {path})", 2)
         if not os.path.isfile(path):
             die(f"no transcript at {path}", 4)
         return path
-    syg_sid = os.environ.get("SYG_SESSION_ID", "")
-    if syg_sid:
-        validate_sid(syg_sid, "SYG_SESSION_ID")
-        hits = find_claude_transcript(syg_sid)
-        if len(hits) == 1:
-            return hits[0]
-        if len(hits) > 1:
-            die(f"found {len(hits)} transcripts for session {syg_sid[:8]}; pass --transcript FILE", 4)
-        agy_hit = find_agy_transcript(syg_sid)
-        if agy_hit:
-            return agy_hit
-        die(f"found 0 transcripts for session {syg_sid[:8]}; pass --transcript FILE", 4)
     cc_sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     if cc_sid:
         validate_sid(cc_sid, "CLAUDE_CODE_SESSION_ID")
@@ -237,7 +310,19 @@ def find_transcript(path):
         if agy_hit:
             return agy_hit
         die(f"found 0 transcripts for conversation {agy_cid[:8]}; pass --transcript FILE", 4)
-    die("no session id set (SYG_SESSION_ID, CLAUDE_CODE_SESSION_ID, or ANTIGRAVITY_CONVERSATION_ID); pass --transcript FILE", 4)
+    syg_sid = os.environ.get("SYG_SESSION_ID", "")
+    if syg_sid:
+        validate_sid(syg_sid, "SYG_SESSION_ID")
+        hits = find_claude_transcript(syg_sid)
+        if len(hits) == 1:
+            return hits[0]
+        if len(hits) > 1:
+            die(f"found {len(hits)} transcripts for session {syg_sid[:8]}; pass --transcript FILE", 4)
+        agy_hit = find_agy_transcript(syg_sid)
+        if agy_hit:
+            return agy_hit
+        die(f"found 0 transcripts for session {syg_sid[:8]}; pass --transcript FILE", 4)
+    die("no session id set (CLAUDE_CODE_SESSION_ID, ANTIGRAVITY_CONVERSATION_ID, or SYG_SESSION_ID); pass --transcript FILE", 4)
 
 
 def quote_pattern(q):
@@ -288,13 +373,15 @@ def asked_ids(e):
             and isinstance(p.get("id"), str)]
 
 
-def answers(e, asked):
+def answers(e, asked, relayed_loader=None):
     """(how, question, body, labels, typed, beside) for each answer and note of the owner in an AskUserQuestion result entry.
 
     The harness logs the result as a user entry whose message carries the tool_result (its
     tool_use_id one of `asked`, the AskUserQuestion calls seen so far) and whose toolUseResult holds
     questions + answers (question -> label, or a list of labels for a multi-select, or the owner's free
     text under "Other"); annotations[q].notes is the owner's own text, annotations[q].preview is the asker's.
+    Entries marked isMeta, carrying a non-human origin.kind, or whose tool_use_id appears in the
+    typed-text log with relayed=true are excluded.
     An item is typed when its question has option labels and the item is none of them (the owner's own
     words); a plain string on a multi-select question is picks, not typed (the older form). A pick
     ("picked") matches whole: labels is the set its quote must equal, the ticked items only when the
@@ -303,13 +390,21 @@ def answers(e, asked):
     mixed answer, joined: the typed text for a pick, the ticked items for typed text; else None. A note
     ("noted") matches like a turn (labels and typed None). Every body is squashed."""
     r = e.get("toolUseResult")
-    if e.get("type") != "user" or e.get("isSidechain") or not isinstance(r, dict):
+    if e.get("type") != "user" or e.get("isSidechain") or e.get("isMeta") or not isinstance(r, dict):
+        return []
+    if obj(e.get("origin")).get("kind") not in (None, "human"):
         return []
     c = obj(e.get("message")).get("content")
-    if not any(isinstance(p, dict) and p.get("type") == "tool_result"
-               and isinstance(p.get("tool_use_id"), str) and p["tool_use_id"] in asked
-               for p in (c if isinstance(c, list) else ())):
+    tids = [p["tool_use_id"] for p in (c if isinstance(c, list) else ())
+            if isinstance(p, dict) and p.get("type") == "tool_result"
+            and isinstance(p.get("tool_use_id"), str) and p["tool_use_id"] in asked]
+    if not tids:
         return []
+    if relayed_loader is not None:
+        relayed = relayed_loader()
+        sid = str_or_empty(e.get("sessionId"))
+        if any(is_relayed_answer(tid, sid, relayed) for tid in tids):
+            return []
     a = r.get("answers")
     if not isinstance(a, dict) or not isinstance(r.get("questions"), list):
         return []
@@ -408,6 +503,12 @@ def matches(path, want_kind, quote):
     enqueued = {}  # squashed text -> when it was sent; a queued turn's own entry is stamped when dequeued
     agy_sid = agy_cid_from_path(path)
     pending_agy_asks = []
+    relayed_cache = []
+
+    def get_relayed():
+        if not relayed_cache:
+            relayed_cache.append(load_relayed_answers())
+        return relayed_cache[0]
     try:
         fh = open(path, encoding="utf-8", errors="replace")
     except OSError as err:
@@ -492,7 +593,7 @@ def matches(path, want_kind, quote):
                 # A pick matches only as a whole label (or the whole multi-select answer): a fragment
                 # ("allow" of "Don't allow") would relay the opposite of the answer. Typed text matches like a turn.
                 got = [(how, squash(q), body, typed, beside)
-                       for how, q, body, labels, typed, beside in answers(e, asked)
+                       for how, q, body, labels, typed, beside in answers(e, asked, get_relayed)
                        if answer_hit(sq, pat, labels, typed, body)]
                 if got:
                     # One hit per answer entry; each matched question keeps its own answer (two
