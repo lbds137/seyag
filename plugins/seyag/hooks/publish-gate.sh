@@ -137,15 +137,16 @@
 #     an EARLIER Bash tool call is invisible; the other sibling gaps about
 #     subshell scope, run-time values and stdin-fed operands apply here too.
 #
-# FAIL-OPEN / FAIL-CLOSED: no jq/python3 or unparsable JSON → exit 0 (allow).
-# An internal python error exits non-zero (blocking under events.json
+# FAIL-OPEN / FAIL-CLOSED: no jq/python3, unparsable JSON, or top-level lib load
+# errors (SyntaxError, ImportError, matching lib/fail_closed.py) → exit 0 (allow).
+# A runtime python error exits non-zero (blocking under events.json
 # "onFailure": "block" and run.sh fail-closed). A command with no WORD-BOUNDED
 # `gh` mention skips straight past a cheap bash prefilter without spawning
 # python.
 #
 # The command goes to python on fd 3, never through the environment: Linux
-# caps one env string at 128 KiB (MAX_ARG_STRLEN). Python's own stderr is
-# discarded on the result capture.
+# caps one env string at 128 KiB (MAX_ARG_STRLEN). Python's stderr flows
+# through on unhandled errors so fail-closed blocks report their cause.
 #
 # Fixture check: run hooks/publish-gate.probe.sh after ANY edit to this hook.
 
@@ -170,16 +171,20 @@ fi
 CWD=$(jq -r '.cwd // empty' <<<"$INPUT" 2>/dev/null) || CWD=""
 
 HOOK_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
-RESULT=$(CWD="$CWD" HOOK_LIB="$HOOK_LIB" python3 -I "${SYG_PY_CACHE_ARG:--B}" - 3<<<"$CMD" <<'PYEOF' 2>/dev/null
+PY_RC=0
+RESULT=$(CWD="$CWD" HOOK_LIB="$HOOK_LIB" python3 -I "${SYG_PY_CACHE_ARG:--B}" - 3<<<"$CMD" <<'PYEOF'
 import os
 import re
 import subprocess
 import sys
 
-# An import failure exits non-zero, which the caller treats as allow (fail-open).
+# Top-level lib load errors (SyntaxError, ImportError) fail open, matching lib/fail_closed.py.
 sys.path.insert(0, os.environ["HOOK_LIB"])
-from shell_quotes import strip_redirections, unwrap_runners
-from shell_state import State, TRACKED_ENV, apply_dir_builtin, expand_home, walk
+try:
+    from shell_quotes import strip_redirections, unwrap_runners
+    from shell_state import State, TRACKED_ENV, apply_dir_builtin, expand_home, walk
+except (SyntaxError, ImportError):
+    sys.exit(0)
 
 cmd = os.fsdecode(open(3, "rb").read()).removesuffix("\n")
 payload_cwd = os.environ.get("CWD") or "."
@@ -919,7 +924,7 @@ print("1" if create_unresolvable else "0")
 print("1" if other_unresolvable else "0")
 PYEOF
 ) || PY_RC=$?
-if [ "${PY_RC:-0}" -ne 0 ]; then
+if [ "$PY_RC" -ne 0 ]; then
   [ "$PY_RC" -eq 2 ] && exit 1
   exit "$PY_RC"
 fi
