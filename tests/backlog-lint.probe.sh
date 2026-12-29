@@ -1835,4 +1835,28 @@ out_amb=$("$LINT" --store "$s" 2>&1); rc_amb=$?
   && ok "case 20l: ambiguous retitle (two live cards sharing deleted card id) is not matched" \
   || bad "case 20l: ambiguous retitle (rc=$rc_amb out=$out_amb)"
 
+# 20m. Inherited absolute GIT_DIR (and related git env vars) must not leak into a non-git store.
+r20m="$t/n-m-repo"; notes_store "$r20m"
+s20m="$t/n-m-nongit"; make_store "$s20m"
+cat >"$s20m/backlog/tasks/task-1 - notes.md" <<'EOF'
+---
+id: TASK-1
+title: Notes card
+status: To Do
+priority: medium
+---
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+First note line.
+<!-- SECTION:NOTES:END -->
+EOF
+m_git_dir=$(git -C "$r20m" rev-parse --absolute-git-dir)
+out_m1=$(GIT_DIR="$m_git_dir" "$LINT" --store "$s20m" 2>&1); rc_m1=$?
+out_m2=$(GIT_DIR="$m_git_dir" GIT_WORK_TREE="$r20m" GIT_COMMON_DIR="$m_git_dir" GIT_INDEX_FILE="$m_git_dir/index" GIT_PREFIX="sub/" "$LINT" --store "$s20m" 2>&1); rc_m2=$?
+[ "$rc_m1" = 0 ] && [ -z "$out_m1" ] && [ "$rc_m2" = 0 ] && [ -z "$out_m2" ] \
+  && ok "case 20m: inherited absolute GIT_DIR/GIT_WORK_TREE does not leak into non-git store" \
+  || bad "case 20m: inherited git env leak (m1=$rc_m1/$out_m1 m2=$rc_m2/$out_m2)"
+
 exit "$fail"
