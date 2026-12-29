@@ -1,0 +1,426 @@
+run-probes: probe timeout: 600s per probe (default)
+PASS  api-credit-ledger
+PASS  ask-command-echo-check
+PASS  ask-pretext-guard
+PASS  ask-pretext-reminder
+PASS  ask-quiet-hours
+PASS  backlog-priority-guard
+PASS  bare-token-binding-reminder
+PASS  blocking-question-channel-check
+PASS  broad-walk-guard
+PASS  cache-rm-redirect
+PASS  claim-shape-guard
+PASS  classifier-ledger
+PASS  clock-stamp-bash-guard
+PASS  clock-stamp-guard
+PASS  command-rules-guard
+PASS  compact-trigger
+PASS  context-block-gate
+PASS  context-size-reminder
+PASS  cwd-drift-guard
+PASS  discard-guard
+PASS  dispatch-posture-gate
+PASS  dispatch-spec-ledger-gate
+PASS  env-print-guard
+PASS  force-push-guard
+PASS  grep-escaped-dollar-guard
+PASS  handback-live-task-gate
+PASS  handoff-pick-check
+PASS  launch-record
+PASS  lesson-claim-check
+PASS  live-checkout-guard
+PASS  local-suite-guard
+PASS  long-job-chain-guard
+PASS  lossy-pipe-guard
+PASS  memory-route-gate
+PASS  owner-command-shape-check
+PASS  pipe-status-guard
+PASS  pr-body-ref-gate-written
+PASS  pr-body-ref-gate
+PASS  pr-merge-review-check-review
+PASS  pr-merge-review-check
+PASS  pr-monitor-reminder
+PASS  pr-parity-gate
+PASS  private-term-guard
+PASS  promise-ledger-check
+PASS  publish-gate
+PASS  push-bypass-guard
+PASS  push-tree-guard
+PASS  python-heredoc-edit-guard
+PASS  queued-message-receipt
+PASS  quoted-cmdsub-guard
+PASS  recursive-rm-guard
+PASS  repo-declaration-guard
+FAIL  role-file-size-guard (exit 1)
+      FAIL: parity: default preamble (expected rc=2 reporting 2312; got rc=0 hook_n= err=)
+      FAIL: parity: context line + custom sections + due lines (expected rc=2 reporting 2327; got rc=0 hook_n= err=)
+      FAIL: parity: custom SYG_ROLE_PREAMBLE_FILE (expected rc=2 reporting 382; got rc=0 hook_n= err=)
+      FAIL: parity: readable 0-byte SYG_ROLE_PREAMBLE_FILE (expected rc=2 reporting 297; got rc=0 hook_n= err=)
+      FAIL: parity: unreadable SYG_ROLE_PREAMBLE_FILE falls back to default (expected rc=2 reporting 2312; got rc=0 hook_n= err=)
+      ok:   Write under limit allows
+      FAIL: Write over limit blocks (expected rc=2 with stderr; got rc=0 err=)
+      FAIL: Write creating new role file over limit blocks (expected rc=2 with stderr; got rc=0 err=)
+      ok:   Write shrinking already-over-limit role file allows
+      FAIL: Write growing already-over-limit role file blocks (expected rc=2 with stderr; got rc=0 err=)
+      FAIL: Write unchanged already-over-limit role file blocks (expected rc=2 with stderr; got rc=0 err=)
+      ok:   Write non-role markdown in role dir allows
+      ok:   Write dated archive filename in role dir allows
+      ok:   Write file inside archive subdir allows
+      ok:   Write role-shaped file outside SYG_ROLE_DIR allows
+      ok:   Edit under limit allows
+      FAIL: Edit pushing over limit blocks (expected rc=2 with stderr; got rc=0 err=)
+      ok:   Edit shrinking already-over-limit file allows
+      ok:   Edit unmatched old_string fails open
+      FAIL: Edit replace_all pushing over limit blocks (expected rc=2 with stderr; got rc=0 err=)
+      FAIL: Edit CRLF counts \r\n accurately (blocks at base+11) (expected rc=2 with stderr; got rc=0 err=)
+      ok:   Edit CRLF counts \r\n accurately (allows at base+12)
+      FAIL: MultiEdit combined growth over limit blocks (expected rc=2 with stderr; got rc=0 err=)
+      ok:   MultiEdit net under limit allows
+      ok:   NotebookEdit passes
+      ok:   Bash small append allows
+      FAIL: Bash > over limit blocks (expected rc=2 with stderr; got rc=0 err=)
+      FAIL: Bash >> over limit blocks (expected rc=2 with stderr; got rc=0 err=)
+      FAIL: Bash >| over limit blocks (expected rc=2 with stderr; got rc=0 err=)
+      FAIL: Bash &> over limit blocks (expected rc=2 with stderr; got rc=0 err=)
+      FAIL: Bash &>> over limit blocks (expected rc=2 with stderr; got rc=0 err=)
+      ok:   Bash truncate : > over-limit role file allows
+      FAIL: Bash single-quoted heredoc over limit blocks (expected rc=2 with stderr; got rc=0 err=)
+      FAIL: Bash unquoted static heredoc over limit blocks (expected rc=2 with stderr; got rc=0 err=)
+      FAIL: Bash tab-stripped <<-EOF heredoc over limit blocks (expected rc=2 with stderr; got rc=0 err=)
+      ok:   Bash static heredoc under limit allows
+      ok:   Bash sed -i shrinking over-limit role file allows
+      FAIL: Bash sed -i growing over limit blocks (expected rc=2 with stderr; got rc=0 err=)
+      FAIL: Bash sed -i sandbox refusal (w) blocks (expected rc=2 with stderr; got rc=0 err=)
+      FAIL: Bash cp big file over role blocks (expected rc=2 with stderr; got rc=0 err=)
+      ok:   Bash cp small file over role allows
+      FAIL: Bash mv big file over role blocks (expected rc=2 with stderr; got rc=0 err=)
+      FAIL: Bash install big file over role blocks (expected rc=2 with stderr; got rc=0 err=)
+      FAIL: Bash cp big file into role dir target blocks (expected rc=2 with stderr; got rc=0 err=)
+      FAIL: Bash cp -t role dir blocks (expected rc=2 with stderr; got rc=0 err=)
+      FAIL: Bash cat big > role blocks (expected rc=2 with stderr; got rc=0 err=)
+      FAIL: Bash cat big >> role blocks (expected rc=2 with stderr; got rc=0 err=)
+      FAIL: Bash heredoc | tee over limit blocks (expected rc=2 with stderr; got rc=0 err=)
+      FAIL: Bash echo big | tee -a over limit blocks (expected rc=2 with stderr; got rc=0 err=)
+      ok:   Bash echo tiny | tee -a allows
+      FAIL: Bash dynamic pipe | tee -a blocks as unverifiable (expected rc=2 with stderr; got rc=0 err=)
+      FAIL: Bash dynamic cmd >> role blocks as unverifiable (expected rc=2 with stderr; got rc=0 err=)
+      FAIL: Bash unknown var echo >> role blocks as unverifiable (expected rc=2 with stderr; got rc=0 err=)
+      ok:   Bash dynamic cmd >> non-role ref file allows
+      FAIL: Bash cd + relative redirect blocks (expected rc=2 with stderr; got rc=0 err=)
+      FAIL: Bash VAR expansion redirect blocks (expected rc=2 with stderr; got rc=0 err=)
+      FAIL: Bash wrapped bash -c redirect blocks (expected rc=2 with stderr; got rc=0 err=)
+      FAIL: Bash sequential compound appends crossing limit blocks (expected rc=2 with stderr; got rc=0 err=)
+      ok:   Bash quoted redirect string allows
+      ok:   Bash claude-role --note allows
+      FAIL: SYG_ROLE_SIZE_LIMIT=2500 blocks 3k body (expected rc=2 with stderr; got rc=0 err=)
+      ok:   SYG_ROLE_SIZE_LIMIT=0 disables guard
+      ok:   SYG_ROLE_SIZE_LIMIT=off disables guard
+      ok:   SYG_ROLE_SIZE_LIMIT=OFF disables guard
+      FAIL: SYG_ROLE_SIZE_LIMIT=abc falls back to 10000 (expected rc=2 with stderr; got rc=0 err=)
+      FAIL: SYG_ROLE_SIZE_LIMIT=-5 falls back to 10000 (expected rc=2 with stderr; got rc=0 err=)
+      ok:   run.sh SYG_DISABLE=role-file-size disables hook
+      FAIL: run.sh SYG_PROFILE=guards keeps hook enabled (expected rc=2 with stderr; got rc=0 err=)
+      ok:   run.sh SYG_PROFILE=none disables hook
+      FAIL: run.sh SYG_ROLE_HEADLESS=1 keeps hook enabled (expected rc=2 with stderr; got rc=0 err=)
+      ok:   Malformed JSON fails open
+      ok:   Non-object JSON payload fails open
+PASS  role-start
+PASS  route-check
+PASS  run
+PASS  section-write-guard
+PASS  self-matching-pattern-guard
+PASS  session-start
+PASS  session-url-gate
+PASS  status-claim-cite
+PASS  subagent-alias-notice
+PASS  temporal-marker-guard
+PASS  turn-end-shape-gate
+PASS  unchecked-admission-gate
+PASS  upstream-submission-guard
+PASS  worktree-branch-guard
+PASS  advisor-skill
+PASS  agy-adapter
+PASS  agy-extract
+PASS  agy-plugin-build
+PASS  agy-transcript
+PASS  api-credit
+PASS  backlog-lint
+PASS  backlog-md
+PASS  branch-sweep
+PASS  branch-switch
+PASS  brief-fields
+PASS  card-fate
+PASS  change-class
+PASS  changelog-format
+PASS  checkout-hold
+PASS  chrome-loss-scan
+PASS  classifier-denials
+PASS  claude-role-archive
+PASS  claude-role-escapes
+PASS  claude-role-json
+PASS  claude-role
+PASS  claude-usage
+PASS  cloud-gate
+PASS  cloud-guard
+PASS  cloud-setup
+PASS  commit-location
+PASS  config-env
+PASS  config-hermeticity
+PASS  config-reference
+PASS  context-audit
+PASS  context-block
+PASS  control-chars
+PASS  coupling-lint
+PASS  cpu-time
+PASS  delegation-hang-canary
+PASS  delegation-step0
+PASS  doc-lint
+PASS  docs-coverage
+PASS  driver-busy-hours
+PASS  driver-clone
+PASS  driver-retire-remote
+PASS  driver-retire-resume
+PASS  driver-retire-review
+PASS  driver-retire
+FAIL  event-bundle (exit 1)
+      ok: bundle module cache-rm-redirect
+      ok: bundle module force-push-guard
+      ok: bundle module discard-guard
+      ok: bundle module cwd-drift-guard
+      ok: bundle module pr-parity-gate
+      ok: bundle module recursive-rm-guard
+      ok: bundle module broad-walk-guard
+      ok: bundle module push-tree-guard
+      ok: bundle module handback-live-task-gate
+      ok: bundle module session-url-gate
+      ok: bundle module worktree-branch-guard
+      ok: bundle module temporal-marker-guard
+      ok: bundle module ask-pretext-guard
+      ok: bundle module quoted-cmdsub-guard
+      ok: bundle module pr-merge-review-check
+      ok: bundle module local-suite-guard
+      ok: bundle module backlog-priority-guard
+      ok: bundle module grep-escaped-dollar-guard
+      ok: bundle module long-job-chain-guard
+      ok: bundle module live-checkout-guard
+      ok: bundle module python-heredoc-edit-guard
+      ok: bundle module upstream-submission-guard
+      ok: bundle module lossy-pipe-guard
+      ok: bundle module env-print-guard
+      ok: bundle module pr-body-ref-gate
+      ok: bundle module pipe-status-guard
+      ok: bundle module repo-declaration-guard
+      ok: bundle module subagent-alias-notice
+      ok: bundle module command-rules-guard
+      ok: bundle module push-bypass-guard
+      FAIL: bundle module role-file-size-guard: lib/checks/role-file-size-guard.py missing or check() not importable/callable
+      ok: routing run.sh event bundle
+      ok: bundle equivalence cache-rm-redirect
+      ok: bundle block verdict cache-rm-redirect
+      ok: bundle equivalence force-push-guard
+      ok: bundle equivalence command-rules-guard
+      ok: bundle ask output command-rules-guard
+      ok: bundle equivalence discard-guard
+      ok: bundle equivalence cwd-drift-guard
+      ok: bundle equivalence pr-parity-gate
+      ok: bundle equivalence recursive-rm-guard
+      ok: recursive-rm nudge bytes match the jq construction
+      ok: bundle equivalence broad-walk-guard
+      ok: bundle equivalence push-tree-guard
+      ok: bundle equivalence handback-live-task-gate
+      ok: bundle equivalence subagent-alias-notice
+      ok: bundle equivalence session-url-gate
+      ok: bundle equivalence worktree-branch-guard
+      ok: bundle equivalence worktree-branch-guard
+      ok: bundle equivalence temporal-marker-guard
+      ok: bundle equivalence ask-pretext-guard
+      ok: bundle block verdict session-url-gate
+      ok: bundle equivalence push-bypass-guard
+      ok: bundle block verdict push-bypass-guard
+      ok: bundle block verdict worktree-branch-guard
+      ok: worktree-branch-guard rewrite forwards additionalContext and updatedInput (SYG_EVENT_BUNDLE=1)
+      ok: worktree-branch-guard rewrite forwards additionalContext and updatedInput (SYG_EVENT_BUNDLE=0)
+      ok: bundle block verdict temporal-marker-guard
+      ok: bundle block verdict ask-pretext-guard
+      ok: bundle equivalence quoted-cmdsub-guard
+      ok: bundle equivalence local-suite-guard
+      ok: bundle equivalence backlog-priority-guard
+      ok: bundle equivalence pr-merge-review-check
+      ok: bundle block verdict quoted-cmdsub-guard
+      ok: bundle block verdict local-suite-guard
+      ok: bundle block verdict pr-merge-review-check
+      ok: bundle block verdict backlog-priority-guard
+      ok: bundle equivalence grep-escaped-dollar-guard
+      ok: bundle equivalence long-job-chain-guard
+      ok: bundle equivalence live-checkout-guard
+      ok: bundle equivalence role-file-size-guard
+      FAIL: bundle block verdict role-file-size-guard (Bash): rc=0 err=
+      FAIL: bundle block verdict role-file-size-guard (Write): rc=0 err=
+      ok: bundle equivalence repo-declaration-guard
+      ok: bundle equivalence python-heredoc-edit-guard
+      ok: bundle stubbed-gh pr-merge-review-check
+      ok: bundle live-checkout non-git Bash pays no discovery forks
+      ok: bundle live-checkout empty-file_path edit pays no discovery forks
+      ok: bundle live-checkout git-word Bash still discovers
+      ok: bundle grep-escaped-dollar-guard check returns the allow triple
+      ok: bundle live-checkout judge SystemExit nonzero allows
+      ok: bundle discard-guard judge SystemExit nonzero allows
+      ok: bundle force-push-guard judge SystemExit nonzero allows
+      ok: bundle push-tree-guard judge SystemExit nonzero allows
+      ok: bundle worktree-branch-guard judge SystemExit nonzero allows
+      ok: bundle handback-live-task-gate judge SystemExit nonzero allows
+      ok: bundle python-heredoc-edit-guard multi-line and non-ASCII-space input stays per-line
+      ok: bundle equivalence pr-monitor-reminder
+      ok: bundle reminder verdict pr-monitor-reminder
+      ok: bundle equivalence upstream-submission-guard
+      ok: bundle block verdict upstream-submission-guard
+      ok: bundle equivalence lossy-pipe-guard
+      ok: bundle equivalence lossy-pipe-guard
+      ok: bundle block verdict lossy-pipe-guard
+      ok: lossy-pipe-guard rewrite keeps the rest of the tool input (SYG_EVENT_BUNDLE=1)
+      ok: lossy-pipe-guard rewrite keeps the rest of the tool input (SYG_EVENT_BUNDLE=0)
+      ok: lossy-pipe-guard refusal still blocks with the rewrite on
+      ok: bundle equivalence pipe-status-guard
+      ok: bundle block verdict pipe-status-guard
+      ok: bundle equivalence env-print-guard
+      ok: bundle block verdict env-print-guard
+      ok: bundle equivalence pr-body-ref-gate
+      ok: bundle block verdict pr-body-ref-gate
+      ok: judge fd-3 early error closes every fd and restores fd 3
+      ok: armed member's state does not leak into the next member's verdict
+      ok: push-bypass-guard's armed state does not leak into the next member's verdict
+      ok: stateful member resets state before use
+      ok: bundle off falls back to fork
+      ok: bundle deadline member reports 124
+      ok: component-disabled hook skipped in bundle
+      ok: bundle member failure matches fork fail-open
+      ok: fail-closed check that raises blocks (bundle), naming the check and the exception
+      ok: fail-closed check that raises blocks (fork), naming the check and the exception
+      ok: fail-closed crash block is identical in bundle and fork mode
+      ok: fail-closed crash: SYG_FAIL_CLOSED_HOOKS=none allows (bundle)
+      ok: fail-closed crash: SYG_FAIL_CLOSED_HOOKS=none allows (fork)
+      ok: fail-closed crash, single-hook mode: rc 1 and the cause pass through to the caller's own onFailure
+      ok: fail-closed crash, single-hook mode with SYG_FAIL_CLOSED_HOOKS: blocked
+      ok: fail-open check that raises still allows, and an inherited SYG_HOOK_FAIL_CLOSED is not passed on (bundle)
+      ok: fail-open check that raises still allows, and an inherited SYG_HOOK_FAIL_CLOSED is not passed on (fork)
+      ok: SYG_FAIL_CLOSED_HOOKS promotes an unmarked hook: its crash blocks
+      ok: fail-closed check that hits a SyntaxError stays fail-open (bundle)
+      ok: fail-closed check that hits a SyntaxError stays fail-open (fork)
+      ok: runners report a listed hook's crash as rc 1 with the cause on stderr
+      ok: bundle multi-member results map to their slots
+      ok: mixed fork and bundle merge
+      ok: bundle infra failure die-fail-closed blocks
+      ok: bundle infra failure die-fail-open allows
+      ok: bundle infra failure junk-fail-closed blocks
+      ok: bundle infra failure junk-fail-open allows
+      ok: bundle earlier block survives die-fail-open
+      ok: bundle earlier block survives junk-fail-closed
+      ok: bundle earlier block survives junk-fail-open
+      ok: bundle earlier block survives hang-fail-closed
+      ok: no-timeout-env scrub (bundle)
+      ok: no-timeout-env scrub (fork)
+      ok: raised-check drops buffered output
+      ok: member env/sys.path/cwd restored
+      ok: non-utf8 divergence pinned (merge mangles both modes identically: U+FFFD, NUL as \0 text)
+      ok: bundle alarm zexcept returns rc 124, timer disarmed, handler restored
+      ok: bundle alarm zgetvalue returns rc 0, timer disarmed, handler restored
+PASS  fixup-push-shapes
+PASS  fixup-push
+PASS  gate-lock
+PASS  gate-run
+PASS  gate-sandbox
+PASS  git-hooks
+PASS  harness-coverage
+PASS  homes-check
+PASS  hook-wiring
+PASS  json-line-readers
+PASS  keep-tail
+PASS  keys
+PASS  lines-check
+PASS  lint-checks-doc
+PASS  load-gate
+PASS  long-job-chain-check
+PASS  long-job
+PASS  mem-gate
+PASS  mem-pressure-log
+PASS  mem-watch
+PASS  mining-coverage
+PASS  mutation-canary
+PASS  parity-matrix-lint
+PASS  pin-actions
+PASS  pipe-early-exit
+PASS  plugin-release-check
+PASS  pr-body-check
+PASS  pr-ci-wait
+PASS  pr-closeout
+PASS  pr-fast-forward
+PASS  pr-open
+PASS  pr-state
+PASS  prepush-direct
+PASS  prepush-pr-state
+PASS  prepush-secrets
+PASS  price-table
+PASS  probe-red-check
+PASS  probe-timeout
+PASS  proc-scan
+PASS  process-baseline
+PASS  python-isolation
+PASS  railway-ops
+PASS  relay-ruling
+PASS  release-notes-check
+PASS  removed-identifier-sweep
+PASS  replay-hook
+PASS  replay-stop-hook
+PASS  repo-preset
+PASS  resource-profile
+PASS  review-workflow-diff-fetch
+PASS  review-workflow-draft
+PASS  review-workflow-guard
+PASS  review-workflow-postmerge
+PASS  review-workflow-reviewer-guard
+PASS  review-workflow-route
+PASS  review-workflow-zai-gate
+PASS  reviewer-agent
+PASS  run-probes-runner
+PASS  safe-clean
+PASS  safe-worktree-clean-apply-hold
+PASS  safe-worktree-clean-blast-radius
+PASS  safe-worktree-clean-eligible
+PASS  safe-worktree-clean-hold-refs
+PASS  safe-worktree-clean-keep
+PASS  safe-worktree-clean-roots
+PASS  safe-worktree-clean
+PASS  scanner-parity
+PASS  scope-drift
+PASS  scratch-dir
+PASS  security-sweep
+PASS  session-context
+PASS  session-events
+PASS  session-extract
+PASS  session-log
+PASS  session-stalled
+PASS  seyag-git-hooks
+PASS  shell-state
+PASS  shell-syntax
+PASS  shell_quotes
+PASS  shellcheck-gate
+PASS  skill-body-cap
+PASS  skill-name-lint
+PASS  split-scout
+PASS  statusline-reuse
+PASS  statusline
+PASS  store-lint
+PASS  suite-time
+PASS  test-tiers
+PASS  tr-locale
+PASS  usage-sweep
+PASS  week-burn-window
+PASS  whitespace-only-diff
+PASS  worker-sandbox
+PASS  worker-tree-check
+PASS  worktree-backup-prune
+PASS  worktree-gitfile-check
+PASS  worktree-transfer
+PASS  zai-usage
+---
+208 passed, 2 failed (of 210)
