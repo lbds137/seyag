@@ -283,6 +283,10 @@ def chdir(state, word):
     return True
 
 
+def _oldpwd_word(state):
+    return "$OLDPWD" if state.vars_disabled else state.oldpwd
+
+
 def do_cd(state, args):
     while args and args[0].startswith("-") and args[0] != "-":
         if args[0] == "--":
@@ -306,7 +310,7 @@ def do_cd(state, args):
                 chdir(state, home)
             # else: no HOME, bash's cd fails and nothing moves
     elif args[0] == "-":
-        chdir(state, "$OLDPWD" if state.vars_disabled else state.oldpwd)  # cd -: OLDPWD (unknown at start → reset)
+        chdir(state, _oldpwd_word(state))  # cd -: OLDPWD (unknown at start → reset)
     else:
         chdir(state, args[0])
 
@@ -327,7 +331,8 @@ def do_pushd(state, args):
     if len(args) > 1 or (args[0].startswith(("-", "+")) and args[0] != "-"):
         chdir(state, None)  # -n, +N/-N rotations: not modelled, reset
         return
-    if chdir(state, ("$OLDPWD" if state.vars_disabled else state.oldpwd) if args[0] == "-" else args[0]):
+    target = _oldpwd_word(state) if args[0] == "-" else args[0]
+    if chdir(state, target):
         state.stack.insert(0, before)  # a failed pushd pushes nothing
 
 
@@ -428,6 +433,20 @@ def _assign_word(m, state):
         state.vars[name] = val
 
 
+def _disable_vars(state):
+    """Mark `state` as having an active nameref: disable variable expansion,
+    null tracked `vars`, seed `TRACKED_ENV` keys as None so callers scanning
+    `state.vars` for repo-env repointing see it even through an alias, and
+    mark already-tracked `state.env` entries unresolvable (`"$"`)."""
+    state.vars_disabled = True
+    for k in state.vars:
+        state.vars[k] = None
+    for k in TRACKED_ENV:
+        state.vars[k] = None
+        if k in state.env:
+            state.env[k] = "$"
+
+
 def _track_vars(argv, state):
     words = strip_redirections(argv)
     if not words:
@@ -458,21 +477,37 @@ def _track_vars(argv, state):
             state.vars.pop(w, None)
             state.vars[w] = None
     elif name in ("export", "declare", "typeset", "local", "readonly"):
+        is_decl = name in ("declare", "typeset", "local")
         nameref = False
+        unresolvable_opt = False
         i = 0
-        while i < len(args) and args[i][:1] in ("-", "+") and len(args[i]) > 1:
+        while i < len(args):
             opt = args[i]
-            i += 1
             if opt == "--":
+                i += 1
                 break
-            if "f" in opt[1:] or "F" in opt[1:] or "p" in opt[1:]:
-                return
-            if name in ("declare", "typeset", "local") and opt.startswith("-") and "n" in opt[1:]:
-                nameref = True
-        if nameref and args[i:]:
-            state.vars_disabled = True
-            for k in state.vars:
-                state.vars[k] = None
+            if opt[:1] in ("-", "+") and len(opt) > 1:
+                i += 1
+                if is_decl and ("$" in opt or "`" in opt):
+                    unresolvable_opt = True
+                    break
+                if "f" in opt[1:] or (
+                    is_decl and ("F" in opt[1:] or "p" in opt[1:])
+                ):
+                    return
+                if is_decl and opt.startswith("-") and "n" in opt[1:]:
+                    nameref = True
+            elif (
+                is_decl
+                and ("$" in opt or "`" in opt)
+                and not _ASSIGN_RE.match(opt)
+            ):
+                unresolvable_opt = True
+                break
+            else:
+                break
+        if unresolvable_opt or (nameref and args[i:]):
+            _disable_vars(state)
         for w in args[i:]:
             m = _ASSIGN_RE.match(w)
             if m:

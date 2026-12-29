@@ -29,6 +29,14 @@ Added `State.vars_disabled` (default `False`, preserved by `State.copy()`, inclu
 - Direct `state.vars` readers updated: `pr-body-ref-gate.py` records `None` when `state.vars_disabled` is True (instead of falling through to `_ABSENT`/env), and `live_checkout.py` exports `"$"` for tracked env names when `state.vars_disabled` is True.
 
 Folded same-file carried lows in `shell_state.py`: `#925` (1)(2) (`ctx.shell_fed` contract and fresh-ctx-above-depth-0 note in `walk()` docstring) and `#995` (3) (single-stage `inside` splice comment in `_run_pipeline`).
+
+Round 2 (`#1013` review fixes):
+- Restricted `-p`/`-F` early return in `_track_vars` to `declare`/`typeset`/`local` so `export -p D=b` and `readonly -p D=b` still assign.
+- Treated unresolvable option-position words (`$` or backtick, excluding `NAME=VAL` assignments) on `declare`/`typeset`/`local` as namerefs.
+- Added `_disable_vars(state)` which also seeds `TRACKED_ENV` keys as `None` in `state.vars` (covering `discard.env_repointed` when a nameref aliases `GIT_DIR`/`GIT_WORK_TREE`) and poisons already-tracked `state.env` entries to `"$"`.
+- Updated `do_export` in `live_checkout.py`, `publish-gate.sh`, and `upstream-submission-guard.py` so exporting any operand under `vars_disabled` poisons `TRACKED_ENV` in `state.env` to `"$"` and `exporting and m` writes `"$"` under `vars_disabled`; added belt-and-braces `state.vars_disabled` fallback in `force_push.note_repo_env`.
+- Factored `_oldpwd_word(state)` in `shell_state.py` and wrapped overlong lines in `pr-body-ref-gate.py` and `shell_state.py`.
+- Known gap: `eval`/`source` namerefs remain under `shell_state.py`'s documented `eval`/`source` gap (assignments/moves inside `eval`/`source` are not tracked in the outer state).
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

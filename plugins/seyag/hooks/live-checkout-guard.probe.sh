@@ -439,6 +439,10 @@ check_bash 2 "export GIT_WORK_TREE=<live> && git commit from unrelated cwd block
   "export GIT_WORK_TREE=$LIVE && git commit -m x" "$NOREPO"
 check_bash 2 "declare -n before export GIT_WORK_TREE treats it as unresolvable and blocks from live payload cwd" \
   "cd $SECOND && declare -n r=GIT_WORK_TREE; r=$LIVE; export GIT_WORK_TREE; git commit -m x" "$LIVE"
+check_bash 2 "declare -n alias export r poisons tracked env and blocks from live payload cwd" \
+  "cd $SECOND && declare -n r=GIT_WORK_TREE; r=$LIVE; export r; git commit -m x" "$LIVE"
+check_bash 2 "declare -n poisons pre-exported GIT_DIR and blocks from live payload cwd" \
+  "export GIT_DIR=$SECOND/.git; declare -n r=GIT_DIR; r=$LIVE/.git; git commit -m x" "$LIVE"
 check_bash 0 "export GIT_DIR=<other/.git> && git commit from live cwd allows" \
   "export GIT_DIR=$SECOND/.git && git commit -m x" "$LIVE"
 check_bash 2 "unexpanded --git-dir=\"\$VAR\" with live payload cwd blocks" \

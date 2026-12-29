@@ -477,6 +477,8 @@ def note_repo_env(state):
     for name, value in state.vars.items():
         if _repo_env_name(name):
             state.env[name] = value or ""
+    if state.vars_disabled:
+        state.env.setdefault("GIT_DIR", "")
 
 
 def env_elsewhere(argv, unwrapped, state):

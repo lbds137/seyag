@@ -427,8 +427,12 @@ def _command_view(cmd, cwd):
                         scanned.append(argv[i + 1])
                     for text in scanned:
                         for name in _body_word_names(text):
-                            recorded.setdefault(name, []).append(
-                                None if state.vars_disabled else state.vars.get(name, _ABSENT))
+                            val = (
+                                None
+                                if state.vars_disabled
+                                else state.vars.get(name, _ABSENT)
+                            )
+                            recorded.setdefault(name, []).append(val)
                 words = tuple(expand_home(expand_vars(w, state)) for w in argv)
                 snapshots.append((state.cwd, state.unknown, dict(log.written), words))
             log.record(argv, state)
