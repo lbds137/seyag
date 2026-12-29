@@ -37,6 +37,7 @@ if _LIB not in sys.path:
 
 import gate_discard
 import json_fields
+from open_quote import heredoc_scan_text
 from shell_quotes import (
     MAX_WRAPPER_DEPTH,
     _strip_heredoc,
@@ -44,7 +45,6 @@ from shell_quotes import (
     heredoc_openers,
     masked_view,
     span_overruns_quotes,
-    strip_heredoc_bodies,
     strip_quoted,
     substitution_span_offsets,
     substitution_spans_matching,
@@ -73,7 +73,10 @@ def _scan(cmd):
     # together, exactly what an incident-documenting commit message contains
     # — false-blocked. Pinned in both directions by the "prose inside a bare
     # heredoc" and "the same text as a REAL command" cases in the probe.
-    cmd = strip_heredoc_bodies(cmd)
+    # Data heredoc bodies come off the WHOLE command FIRST; shell-read and
+    # executed-span heredoc bodies are kept (with unbalanced body quotes
+    # neutralized) by `heredoc_scan_text`.
+    cmd, _bodies_dropped = heredoc_scan_text(cmd)
     
     # The stripper preserves the opener line and the newlines around the removed
     # body, so a heredoc-fed command stays a MULTI-LINE command and its trailing
@@ -115,18 +118,19 @@ def _scan(cmd):
     # following text continues the statement, which for the `$(cat <<EOF … EOF) |
     # tail` form means a remainder beginning with `)` — is real work with its own
     # canary set, not a nicety.
-    _REJOIN_TAIL = re.compile(r"\n+\s*")
-    _rejoin_parts = []
-    _cursor = 0
-    for _m in heredoc_openers(cmd, bodies_stripped=True, include_spans=True):
-        _tail = _REJOIN_TAIL.match(cmd, _m.end())
-        if _tail:
-            _rejoin_parts.append(cmd[_cursor : _m.end()])
-            _rejoin_parts.append(" ")
-            _cursor = _tail.end()
-    if _rejoin_parts:
-        _rejoin_parts.append(cmd[_cursor:])
-        cmd = "".join(_rejoin_parts)
+    if _bodies_dropped:
+        _REJOIN_TAIL = re.compile(r"\n+\s*")
+        _rejoin_parts = []
+        _cursor = 0
+        for _m in heredoc_openers(cmd, bodies_stripped=True, include_spans=True):
+            _tail = _REJOIN_TAIL.match(cmd, _m.end())
+            if _tail:
+                _rejoin_parts.append(cmd[_cursor : _m.end()])
+                _rejoin_parts.append(" ")
+                _cursor = _tail.end()
+        if _rejoin_parts:
+            _rejoin_parts.append(cmd[_cursor:])
+            cmd = "".join(_rejoin_parts)
     
     
     # Blank terminated substitution-span interiors that sit outside single quotes

@@ -731,6 +731,42 @@ check_equal(
     spans_match_git_commit("\n".join(['echo "notes: <<EOF"', 'echo "$(git commit -m x)"'])),
     True,
 )
+# TASK-614: shell-read and executed-span heredoc bodies are scanned.
+check_equal(
+    't614: matches a target in subst inside bash <<\'EOF\'',
+    spans_match_git_commit("bash <<'EOF'\necho \"$(git commit -m x)\"\nEOF\n"),
+    True,
+)
+check_equal(
+    't614: matches a target in subst inside cat <<\'EOF\' | sh',
+    spans_match_git_commit("cat <<'EOF' | sh\necho \"$(git commit -m x)\"\nEOF\n"),
+    True,
+)
+check_equal(
+    't614: matches a target in subst inside echo "$(bash <<\'EOF\' ...)"',
+    spans_match_git_commit('echo "$(bash <<\'EOF\'\ngit commit -m x\nEOF\n)"'),
+    True,
+)
+check_equal(
+    't614: matches a target inside eval "$(cat <<\'EOF\' ...)"',
+    spans_match_git_commit('eval "$(cat <<\'EOF\'\ngit commit -m x\nEOF\n)"'),
+    True,
+)
+check_equal(
+    't614: matches an unquoted subst inside eval "$(cat <<\'EOF\' ...)"',
+    spans_match_git_commit('eval "$(cat <<\'EOF\'\necho $(git commit -m x)\nEOF\n)"'),
+    True,
+)
+check_equal(
+    't614: data heredoc cat <<\'EOF\' does NOT match',
+    spans_match_git_commit("cat <<'EOF'\necho \"$(git commit -m x)\"\nEOF\n"),
+    False,
+)
+check_equal(
+    't614: data heredoc echo "$(cat <<\'EOF\' ...)" does NOT match',
+    spans_match_git_commit('echo "$(cat <<\'EOF\'\ngit commit -m x\nEOF\n)"'),
+    False,
+)
 
 # ---------------------------------------------------------------------------
 # executed_segments
@@ -1870,6 +1906,20 @@ for _label, _t in [
      'git commit -m "`cat <<EOF\nmsg\nEOF\n`"'),
 ]:
     check_equal(_label, command_pipelines(_t), command_pipelines(strip_heredoc_bodies(_t)))
+check_equal(
+    't614: command_pipelines keeps shell-read heredoc inside x=$(bash <<\'S\' ...)',
+    ['gh', 'pr', 'merge', '2002'] in [
+        c for p in command_pipelines('x=$(bash <<\'S\'\necho "$(gh pr merge 2002)"\nS\n)') for c in p
+    ],
+    True,
+)
+check_equal(
+    't614: command_pipelines drops data heredoc inside x=$(cat <<\'S\' ...)',
+    ['gh', 'pr', 'merge', '2002'] in [
+        c for p in command_pipelines('x=$(cat <<\'S\'\necho "$(gh pr merge 2002)"\nS\n)') for c in p
+    ],
+    False,
+)
 
 for _label, _argv, _want in [
     ("glued single-word backtick", ["`ls`"], ["ls"]),

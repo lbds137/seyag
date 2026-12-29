@@ -1328,6 +1328,32 @@ class ExecutingSpansVoidTheRead(unittest.TestCase):
             )
         )
 
+    def test_shell_read_heredoc_subst_hides_execution(self):
+        # TASK-614: shell-read and executed-span heredoc bodies are scanned
+        # even when keep_bodies=False; data heredocs stay stripped.
+        def commit(s):
+            return branch_switch._COMMIT_WORD.search(s) is not None
+
+        for cmd in (
+            "bash <<'EOF'\necho \"$(git commit -m z)\"\nEOF\n",
+            "cat <<'EOF' | sh\necho \"$(git commit -m z)\"\nEOF\n",
+            'echo "$(bash <<\'EOF\'\necho "$(git commit -m z)"\nEOF\n)"',
+            'eval "$(cat <<\'EOF\'\ngit commit -m z\nEOF\n)"',
+            'eval "$(cat <<\'EOF\'\necho "$(git commit -m z)"\nEOF\n)"',
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(
+                    branch_switch._substitution_hides_execution(cmd, commit)
+                )
+        for cmd in (
+            "cat <<'EOF'\necho \"$(git commit -m z)\"\nEOF\n",
+            'echo "$(cat <<\'EOF\'\necho "$(git commit -m z)"\nEOF\n)"',
+        ):
+            with self.subTest(control=cmd):
+                self.assertFalse(
+                    branch_switch._substitution_hides_execution(cmd, commit)
+                )
+
     def test_unquoted_heredoc_body_substitution_voids_the_read(self):
         # Compensating entry, FN-executing axis: bash expands `$(...)` and
         # backticks in the body of an UNQUOTED-delimiter heredoc. The stripped
