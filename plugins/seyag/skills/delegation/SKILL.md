@@ -26,7 +26,7 @@ The context that wrote a diff cannot see its own assumptions; a fresh reader can
 
 When the worker runs on the same provider as the driver, prefer a visible subagent to a headless worker: the owner can see what it is doing. Headless commands are for reaching another provider.
 
-In Claude Code, every single-hop dispatch passes `subagent_type: "seyag:implementer"`, `isolation: "worktree"`, and `model` explicitly (the agent's own default is the most expensive tier). On harnesses without built-in worktree isolation (or when crossing lanes), hand-make the unit worktree on a `worktree-agent-<unit>` branch under `<repo>/.claude/worktrees/<unit>` (matching the Step 0 self-heal and cleanup layout below) and dispatch via the harness's subagent tool or a configured first-party worker CLI, passing the target model explicitly where supported:
+In Claude Code, every single-hop dispatch passes `subagent_type: "seyag:implementer"`, `isolation: "worktree"`, and `model` explicitly (the agent's own default is the most expensive tier). On harnesses without built-in worktree isolation (or when crossing lanes), hand-make the unit worktree on a `worktree-agent-<unit>` branch under `<repo>/.claude/worktrees/<unit>` (never under user-level `~/.claude`, where Claude Code refuses edits as sensitive files; matching the Step 0 self-heal and cleanup layout below) and dispatch via the harness's subagent tool or a configured first-party worker CLI, passing the target model explicitly where supported:
 
 - **Worker tier (`model: "sonnet"`)** is the default for units whose spec describes the edit precisely: renames, sweeps, fixture updates, applying a settled pattern.
 - **Strongest tier (`model: "opus"`)** for semantic or risky units: design judgment inside the diff, concurrency, security, data migrations, large-context semantic edits.
@@ -73,8 +73,7 @@ git log -1 --format='%h %s'
 It runs only in the unit's own worktree, and a worker never creates the worktree — in a hand-made dispatch that is the driver's job, in an isolation dispatch the harness cuts the tree. A filled `WT` stops a sibling tree, a missing tree, a relative path — any tree other than `WT` itself. An empty `WT` (isolation dispatch) stops any cwd that is not a linked worktree; it checks linkedness, not identity, so a lost-isolation resume stops when the driver's tree is the main checkout, while a driver running inside a linked worktree relies on the right-after-dispatch `git worktree list` check below for identity. The base self-heal runs in both modes. It resets only when the SHA exists, the tree is clean, the branch is the agent's own `worktree-agent-*`, and no commits sit past the SHA; otherwise it stops. tests/delegation-step0.probe.sh runs the block in a scratch repo: it healed a stale base and stopped on each failing condition (wrong sibling tree, missing unit tree, commits past the SHA, dirty tree, wrong branch, unreachable SHA, driver's tree, a non-repo cwd with a filled WT (a proper STOP), a non-repo cwd with an empty WT (the linked-worktree STOP, no git noise), and a failing `git log` or `git status` during heal). This is the ONE sanctioned `git reset --hard`, and an adopting project must record that exception in its own rules next to its ask-first list.
 
 - **Right after dispatch**, run `git worktree list`: a new tree must be listed, and compare the new tree's HEAD with the base you named, not just that the tree exists. Only the main tree listed means the worker shares your tree; freeze your own checkout/pull/rebase/merge until it reports.
-- Worktrees go under `<repo>/.claude/worktrees/`, never under the user-level `~/.claude`, where every edit is refused as a sensitive file.
-- Headless workers can't edit a repo's `.claude/` files or settings files, because nobody is there to approve. Give those edits to a visible subagent or make them in the main session.
+- Headless workers can't edit a repo's `.claude/` files or settings files (Claude Code): nobody is there to approve, so give those edits to a visible subagent or make them in the main session.
 - A resumed worker or a compacted session may wake in the main checkout. In a worktree, each shell call starts with `cd <worktree> &&` or uses absolute paths, and the first call after a resume prints `pwd` and the branch. Tools that find the repo from the current folder need the `cd` too.
 - **A subagent resume (`SendMessage` in Claude Code, or an equivalent harness subagent resume) can silently drop isolation.** Before resuming, confirm the worker's tree still exists (a no-edit worker's tree is gone: dispatch fresh). As soon as the resume returns, re-run `git worktree list` and `git branch --show-current`, and treat the diff as suspect until both look right.
 - **A bare worktree has no dependencies or build output.** Step 0 runs the project's install and build first, or the first gate fails for reasons unrelated to the diff.
@@ -145,3 +144,7 @@ Read `cloud-units.md` before launching, reviewing or closing a cloud unit.
 ## Adopting it in a project
 
 Read `adopting.md` when adopting delegation in a project.
+
+## Harness facts
+
+Read `harness-facts.md` when a shell, Edit tool, permission rule or auto-mode check behaves unexpectedly: real-session quirks, permission-rule matching and auto-mode boundaries.
