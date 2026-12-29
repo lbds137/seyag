@@ -24,6 +24,8 @@ The context that wrote a diff cannot see its own assumptions; a fresh reader can
 | **Driver** (orchestrator model) | Grounds the unit, re-verifies the premise ledger, writes the spec, dispatches; keeps everything needing secrets, `.env`, a local DB or live services; reads the FULL diff itself; transfers; runs main-tree gates; commits, pushes, opens PRs. | Delegates the diff read to a verifier subagent. |
 | **Worker** (`seyag:implementer`) | Executes the spec in its own worktree, runs the gates, reports. Contract: `plugins/seyag/agents/implementer.md`. | Commits, designs, spawns subagents. |
 
+When the worker runs on the same provider as the driver, prefer a visible subagent to a headless worker: the owner can see what it is doing. Headless commands are for reaching another provider.
+
 In Claude Code, every single-hop dispatch passes `subagent_type: "seyag:implementer"`, `isolation: "worktree"`, and `model` explicitly (the agent's own default is the most expensive tier). On harnesses without built-in worktree isolation (or when crossing lanes), hand-make the unit worktree on a `worktree-agent-<unit>` branch under `<repo>/.claude/worktrees/<unit>` (matching the Step 0 self-heal and cleanup layout below) and dispatch via the harness's subagent tool or a configured first-party worker CLI, passing the target model explicitly where supported:
 
 - **Worker tier (`model: "sonnet"`)** is the default for units whose spec describes the edit precisely: renames, sweeps, fixture updates, applying a settled pattern.
@@ -70,7 +72,10 @@ git log -1 --format='%h %s'
 
 It runs only in the unit's own worktree, and a worker never creates the worktree — in a hand-made dispatch that is the driver's job, in an isolation dispatch the harness cuts the tree. A filled `WT` stops a sibling tree, a missing tree, a relative path — any tree other than `WT` itself. An empty `WT` (isolation dispatch) stops any cwd that is not a linked worktree; it checks linkedness, not identity, so a lost-isolation resume stops when the driver's tree is the main checkout, while a driver running inside a linked worktree relies on the right-after-dispatch `git worktree list` check below for identity. The base self-heal runs in both modes. It resets only when the SHA exists, the tree is clean, the branch is the agent's own `worktree-agent-*`, and no commits sit past the SHA; otherwise it stops. tests/delegation-step0.probe.sh runs the block in a scratch repo: it healed a stale base and stopped on each failing condition (wrong sibling tree, missing unit tree, commits past the SHA, dirty tree, wrong branch, unreachable SHA, driver's tree, a non-repo cwd with a filled WT (a proper STOP), a non-repo cwd with an empty WT (the linked-worktree STOP, no git noise), and a failing `git log` or `git status` during heal). This is the ONE sanctioned `git reset --hard`, and an adopting project must record that exception in its own rules next to its ask-first list.
 
-- **Right after dispatch**, run `git worktree list`: a new tree must be listed. Only the main tree listed means the worker shares your tree; freeze your own checkout/pull/rebase/merge until it reports.
+- **Right after dispatch**, run `git worktree list`: a new tree must be listed, and compare the new tree's HEAD with the base you named, not just that the tree exists. Only the main tree listed means the worker shares your tree; freeze your own checkout/pull/rebase/merge until it reports.
+- Worktrees go under `<repo>/.claude/worktrees/`, never under the user-level `~/.claude`, where every edit is refused as a sensitive file.
+- Headless workers can't edit a repo's `.claude/` files or settings files, because nobody is there to approve. Give those edits to a visible subagent or make them in the main session.
+- A resumed worker or a compacted session may wake in the main checkout. In a worktree, each shell call starts with `cd <worktree> &&` or uses absolute paths, and the first call after a resume prints `pwd` and the branch. Tools that find the repo from the current folder need the `cd` too.
 - **A subagent resume (`SendMessage` in Claude Code, or an equivalent harness subagent resume) can silently drop isolation.** Before resuming, confirm the worker's tree still exists (a no-edit worker's tree is gone: dispatch fresh). As soon as the resume returns, re-run `git worktree list` and `git branch --show-current`, and treat the diff as suspect until both look right.
 - **A bare worktree has no dependencies or build output.** Step 0 runs the project's install and build first, or the first gate fails for reasons unrelated to the diff.
 - **A hand-made worktree may need pre-provisioning before the worker's first gate.** The machine's conventions cover per-worktree allow-list settings and dependency symlinks (e.g. `node_modules`); the driver provisions at dispatch, and step 0 reports what was missing.
@@ -110,6 +115,12 @@ BR=$(git -C "$WT" branch --show-current); case "$BR" in worktree-agent-*) ;; *) 
 Tested: it stops on a non-agent branch and otherwise removes the tree and deletes its branch. The fallback's branch gate is the same gate as the tool's: `SYG_WORKTREE_BRANCH_RE` (default `^worktree-agent-`) — the block's literal `worktree-agent-*` case is that default spelled out. That `--force` removal is sanctioned here, resting on both the byte-identical check and the no-commits check, and post-session under `stale-worktrees.md`. Then rebuild every edited package's build output (stale output lets gates pass on source they never compiled), run the main-tree gates one at a time, commit, push, and open the PR per the project's git workflow.
 
 Remove the tree right after the FINAL transfer, while the transfer pair is still its gate; a tree kept through later review rounds goes through `safe-worktree-clean` after the merge.
+
+- Install a script that may be running with `cp SRC DST.tmp && mv -f DST.tmp DST`. A plain `cp` rewrites the file a running shell is still reading.
+- A move between filesystems can drop the executable bit. Compare `stat -c %a` with `git ls-files -s` afterwards.
+- `git read-tree`, `update-index` and `write-tree` change the checkout's live index. Set `GIT_INDEX_FILE` to a temporary file, or work in your own worktree.
+- An empty source in a push deletes the branch: `git push origin "":refs/heads/X`. Write a computed source as `${SHA:?}`.
+- To diff a file that moved, use `git diff <old>:old/path <new>:new/path`. With `-- new/path` the whole file shows as new.
 
 ## Stale worktrees and branches
 

@@ -22,6 +22,7 @@ Write the design down — in the result doc's own skeleton, filled in from the d
 5. **Metrics, scoring and the decision rule — fixed before results.** For comparisons: one blind reviewer, fresh context, label order randomized and recorded apart from the brief, ONE review pass per comparison — scores compare only within a pass (reviewer noise between passes is routinely 1–2 points on identical diffs); the pass's own noise band is measured by re-scoring one diff inside it, and a gap smaller than that band decides nothing; severity weights stated; machine checks run before judges wherever the output can be checked mechanically, and the judge scores only what machines cannot; a decision rule that can output "cannot decide", with what would decide it; the rule compares rates between arms — no arm loses on a single sampled failure unless a single failure would disqualify every arm alike, the baseline included, and that disqualification, if claimed, is stated in the design; every outcome the rule names is reachable — before the freeze, dry-run it against plausible truths (arms equal, candidate better, candidate worse) and check each outcome can come out; and the bar matches the next step — a cheap reversible trial may screen, stopping only clearly worse candidates, while the strict bar rides the step that adopts.
 6. **Gate-proof mutation (comparisons).** A comparison's design names its gate-proof mutation before any arm runs: one concrete defect in a class the metric or blind reviewer must catch, placed strictly inside one arm's artifact, to be injected after the arms run and before the scored pass is assembled. The class and form are frozen now; the exact site is chosen in the target arm after it lands and before any review output exists. Freeze what a miss means with the decision rule: if the detection run misses the injected defect, the verdict cannot decide on that class — it narrows to what the evidence still supports, and says so; it becomes a full cannot-decide only when the decision depends on that class.
 7. **Cost capture per arm.** Meter deltas, dollars, quota points, wall seconds — before and after readings; shared meters make every delta an upper bound, and the doc says so; aborted tries are counted too. Review and orchestration costs are recorded apart from arm costs, never inside an arm's mean.
+8. **No invented cutoffs.** Write the decision rule as "about the same quality and any saving: switch; clearly worse: don't". Use a number only when it comes from something real, such as a plan limit, a price or measured noise, and say which. Spend the effort on the quality check, and show the owner the actual differences.
 
 ## Sample
 
@@ -43,12 +44,12 @@ sample: <unit class; n distinct items; why they contain the decision's work; "re
 tries-per-arm: <same number for every arm, the baseline included>
 machine-checks: <checks that run before any judge, or "none: judge-scored">
 metric: <what is scored, how, and the severity weights>
-decision-rule: <the named outcomes and their thresholds, each reachable> | cannot-decide when <condition> | single failure disqualifies <which arms, or none>
+decision-rule: <the named outcomes and their thresholds, each reachable; clear gap; too-close-to-call gap>; cannot-decide when <condition>; single failure disqualifies <which arms, or none>
 voids: <run-void rules (see Sample)>
 detection-floor: <what the sample cannot detect (see Sample)>
-gate-proof: <defect class the detection run must catch, injected into one arm after it lands>
+gate-proof: <defect class and form the detection run must catch, injected into one arm after it lands>
 design-review: <fresh-context reviewer, date, before the freeze>
-preregistration: committed before any scored arm ran; sha and date recorded on the first appended line
+preregistration: committed before any scored arm ran; freeze sha recorded on the first appended line (date: above is authoritative)
 cost-capture: <meters or budgets read before and after, per arm>
 ```
 
@@ -72,7 +73,7 @@ Apply the frozen rule to the recorded numbers and say which side each number fal
 
 The deliverable, written even when the verdict is "cannot decide". Skeleton:
 
-> Question → decision it drives → date → arms with harness conditions each → sample and unit class → metric, scoring, decision rule (as frozen) → detection run → scored pass (results, failures and retries) → scope (what this result covers; what it deliberately doesn't) → verdict → **decision taken** (the exact line that changed, or didn't, and where it now reads) → **retest triggers**.
+> The frozen design template above (in full, unmodified) → detection run → scored pass (results, failures and retries) → scope (what this result covers; what it deliberately doesn't) → verdict → **decision taken** (the exact line that changed, or didn't, and where it now reads) → **retest triggers**.
 
 Retest triggers are concrete and checkable: a new model in the tier, a harness or wrapper version change for any arm, an expiry date, or a named observable crossing a threshold. Read alone, the trigger lines must let a new model release list every finding it invalidates.
 
