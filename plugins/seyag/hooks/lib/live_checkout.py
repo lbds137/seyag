@@ -32,6 +32,7 @@ Contract:
 import os
 import posixpath
 import re
+import shlex
 import subprocess
 import sys
 
@@ -293,12 +294,175 @@ def has_remote_branch(eff_dir, branch):
         return False
 
 
+SCRATCH_REF_RE = re.compile(r"^\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})(/[^$`*?\[]*)?$")
+MKTEMP_ASSIGN_FMT = (
+    r"(?<![A-Za-z0-9_])%s=([\"']?)"
+    r"(?:\$\(\s*mktemp(?:\s+([^()`;|&<>\n]*?))?\s*\)|`\s*mktemp(?:\s+([^()`;|&<>\n]*?))?\s*`)\1"
+)
+VAR_WRITERS_RE = r"\b(?:read|unset|for|mapfile|readarray|getopts|local|declare|typeset|nameref|printf\s+-v|select)\b[^;&|\n]*"
+
+
+def _under_live_root(path):
+    real = os.path.realpath(path)
+    return any(real == r or real.startswith(r.rstrip("/") + "/") for r in live_roots)
+
+
+def scratch_var_path(step, ctx):
+    """A `-C` / `cd`-style step that is `$NAME` or `$NAME/sub` for a NAME that
+    this command assigned once from `mktemp -d` (see note_scratch_assignment)
+    resolves to a synthetic directory recorded as a new worktree: a fresh
+    directory outside every live root, never the live checkout. Returns the
+    synthetic path, or None."""
+    m = SCRATCH_REF_RE.match(step or "")
+    if not m:
+        return None
+    name = m.group(1) or m.group(2)
+    if name not in ctx.scratch_vars:
+        return None
+    synth = posixpath.normpath("/__scratch__/" + name + (m.group(3) or ""))
+    ctx.new_worktrees.add("/__scratch__/" + name)
+    return synth
+
+
+def _mktemp_makes_scratch_dir(words, state):
+    """True when `mktemp <words>` makes a directory whose parent resolves, from
+    literal text, to somewhere outside every live root: `-d` / `--directory`
+    given, and any template, `-p DIR` or `--tmpdir=DIR` named literally (or
+    through a variable this command or the environment holds) and absolute.
+    A relative template without -t / -p lands in the cwd, an unresolvable one
+    may land anywhere: both stay unknown."""
+    is_dir = False
+    tmpdir_mode = False
+    p_dirs = []
+    templates = []
+    i = 0
+    while i < len(words):
+        w = words[i]
+        if w == "--directory":
+            is_dir = True
+        elif w == "--tmpdir":
+            tmpdir_mode = True
+        elif w.startswith("--tmpdir="):
+            tmpdir_mode = True
+            p_dirs.append(w[len("--tmpdir=") :])
+        elif w.startswith("--"):
+            pass
+        elif w.startswith("-") and len(w) > 1:
+            if "d" in w[1:]:
+                is_dir = True
+            if "t" in w[1:]:
+                tmpdir_mode = True
+            if "p" in w[1:]:
+                if i + 1 >= len(words):
+                    return False
+                p_dirs.append(words[i + 1])
+                i += 1
+        else:
+            templates.append(w)
+        i += 1
+    if not is_dir:
+        return False
+    if p_dirs:
+        bases = p_dirs
+    elif tmpdir_mode or not templates:
+        bases = [os.environ.get("TMPDIR") or "/tmp"]
+    else:
+        bases = []
+        for t in templates:
+            if "/" not in t:
+                return False  # lands in the cwd
+            bases.append(t.rsplit("/", 1)[0] or "/")
+    for raw in bases:
+        val = expand_home(expand_vars(raw, state))
+        if not val.startswith("/") or unresolvable_cd_target(val) or _under_live_root(val):
+            return False
+    return True
+
+
+def note_scratch_assignment(argv, state, ctx):
+    """`NAME=$(mktemp -d ...)` as a whole command, NAME written nowhere else in
+    the command text: NAME names a fresh directory outside every live root, so
+    `git -C $NAME ...` is not the live checkout. Anything else leaves NAME
+    unresolved (and a commit through it keeps falling back to the cwd)."""
+    if state.vars_disabled:
+        return
+    words = strip_redirections(argv)
+    if len(words) != 1:
+        return
+    m = ASSIGN_RE.match(words[0])
+    if not m:
+        return
+    # The walk hands over the assignment with its substitution cut out
+    # (`NAME=$`), so the substitution is read from the command text; NAME
+    # written exactly once there keeps that read unambiguous.
+    name = m.group(1)
+    sm = re.search(MKTEMP_ASSIGN_FMT % re.escape(name), cmd)
+    if not sm:
+        return
+    inner_text = sm.group(2) if sm.group(2) is not None else (sm.group(3) or "")
+    if len(re.findall(r"(?<![A-Za-z0-9_])" + re.escape(name) + r"\+?=", cmd)) != 1:
+        return
+    if re.search(VAR_WRITERS_RE + r"\b" + re.escape(name) + r"\b", cmd):
+        return
+    try:
+        inner = shlex.split(inner_text)
+    except ValueError:
+        return
+    if _mktemp_makes_scratch_dir(inner, state):
+        ctx.scratch_vars.add(name)
+
+
+def note_git_init(rest, cur_dir, uncertain, state, ctx):
+    """`git init [options] <path>`: the path becomes a fresh repository, so a
+    later `-C <path>` / `cd <path>` in the same command is judged as that new
+    repository, not as the payload cwd, provided it lies outside every live
+    root. A bare `git init` (the cwd) and an unresolvable path record nothing."""
+    path = None
+    i = 0
+    while i < len(rest):
+        w = rest[i]
+        if w in GIT_INIT_VALUE_OPTS:
+            i += 2
+            continue
+        if w == "--":
+            path = rest[i + 1] if i + 1 < len(rest) else None
+            break
+        if w.startswith("-"):
+            i += 1
+            continue
+        path = w
+        break
+    if not path:
+        return
+    scratch = scratch_var_path(path, ctx)
+    if scratch:
+        return
+    exp = expand_home(expand_vars(path, state))
+    if not exp or unresolvable_cd_target(exp):
+        return
+    if exp.startswith("/"):
+        absp = posixpath.normpath(exp)
+    elif not uncertain and is_known_dir(cur_dir, ctx):
+        absp = posixpath.normpath(posixpath.join(cur_dir, exp))
+    else:
+        return
+    if _under_live_root(absp):
+        return
+    ctx.new_worktrees.add(absp)
+
+
+GIT_INIT_VALUE_OPTS = {"-b", "--initial-branch", "--template", "--separate-git-dir", "--object-format", "--ref-format"}
+
+
 def apply_dir_step(step, cur_dir, uncertain, state, ctx):
     """Apply a `-C <step>` directory change; return `(new_dir, new_uncertain)`.
     An unresolvable or non-existent target (unless equal to or under a recorded
     new linked worktree) marks `uncertain=True` and resets to `payload_cwd`."""
     if step is None:
         return payload_cwd, True
+    scratch = scratch_var_path(step, ctx)
+    if scratch:
+        return scratch, False
     step = expand_vars(step, state)
     step = expand_home(step)
     if step in PWD_SUBST:
@@ -885,6 +1049,7 @@ def record_worktree_add(rest, eff_dir, state, ctx):
 
 class Context:
     def __init__(self):
+        self.scratch_vars = set()
         self.blocking = []
         self.visited = set()
         self.subst_states = set()
@@ -1023,6 +1188,8 @@ def judge_git(argv, unwrapped, info, state, ctx):
     if subcmd == "worktree":
         base_dir = wt_eff_dir if has_work_tree else (payload_cwd if gd_unexpanded else start_dir)
         record_worktree_add(rest, base_dir, state, ctx)
+    if subcmd == "init" and not has_git_dir and not has_work_tree:
+        note_git_init(rest, cur_dir, uncertain, state, ctx)
 
     if declared_ids is not None:
         judge_declared(subcmd, rest, has_git_dir, gd_expanded, gd_unexpanded, cur_dir, uncertain, start_dir, ctx)
@@ -1047,6 +1214,7 @@ def judge_git(argv, unwrapped, info, state, ctx):
 
 
 def run_command(argv, state, ctx):
+    note_scratch_assignment(argv, state, ctx)
     unwrapped, info = unwrap_runners(argv)
     if not unwrapped:
         return
