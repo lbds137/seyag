@@ -190,6 +190,8 @@ def remote_start_point(eff_dir, name):
     remote has it; `-b X` is then ignored. None unless both were observed (fail open). Several
     remotes with the name: git refuses or `checkout.defaultRemote` picks one, and the branch name
     is the same either way, so the result is `<remote>/<name>`.
+    Near neighbour: `has_remote_branch` in `hooks/lib/live_checkout.py` (checks
+    whether any remote holds `<branch>` without the non-commit/start-point rules).
     """
     if not name or name == "HEAD" or any(c in name for c in "*?[\\"):
         return None
@@ -205,7 +207,7 @@ def remote_start_point(eff_dir, name):
         if known.returncode != 1:
             return None
         found = subprocess.run(
-            ["git", "-C", eff_dir, "for-each-ref", "--format=%(refname:short)", f"refs/remotes/*/{name}"],
+            ["git", "-C", eff_dir, "for-each-ref", "--format=%(refname:lstrip=2)", f"refs/remotes/*/{name}"],
             capture_output=True,
             env=_git_env(),
             timeout=5,

@@ -437,6 +437,7 @@ evstub odd-nested   "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolU
 # Rewrite candidates: exit 2 with an updatedInput on stdout (run.sh's merge contract).
 RW_JSON='{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":{\"command\":\"NEW\",\"timeout\":5}}}'
 evstub rw-a         "echo \"$RW_JSON\"; echo BANNER-RW-A >&2; exit 2"
+evstub rw-ctx       "echo \"${RW_JSON/\\\"updatedInput/\\\"additionalContext\\\":\\\"RW-CTX\\\",\\\"updatedInput}\"; echo BANNER-RW-CTX >&2; exit 2"
 evstub rw-b         "echo \"$RW_JSON\"; echo BANNER-RW-B >&2; exit 2"
 evstub rw-silent    "echo \"$RW_JSON\"; exit 2"
 evstub rw-perm      "echo \"${RW_JSON/\\\"updatedInput/\\\"permissionDecision\\\":\\\"allow\\\",\\\"updatedInput}\"; echo BANNER-RW-PERM >&2; exit 2"
@@ -946,6 +947,29 @@ evplug ev-rw-ctx "PreToolUse;Bash;warn-json rw-a note-err"
 ev ev-rw-ctx PreToolUse "$(pl Bash)"
 check "event rewrite: additionalContext and an exit-0 stderr pass beside it" 0 "$EVRC" \
   '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"WARN-JSON","updatedInput":{"command":"NEW","timeout":5}}}' "$EVOUT" "NOTE-ERR" "$EVERR"
+evplug ev-rw-cctx-lone "PreToolUse;Bash;rw-ctx"
+ev ev-rw-cctx-lone PreToolUse "$(pl Bash)"
+check "event rewrite: lone candidate forwards its additionalContext beside updatedInput" 0 "$EVRC" \
+  '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"RW-CTX","updatedInput":{"command":"NEW","timeout":5}}}' "$EVOUT" "" "$EVERR"
+evplug ev-rw-cctx-merge "PreToolUse;Bash;warn-json rw-ctx note-err"
+ev ev-rw-cctx-merge PreToolUse "$(pl Bash)"
+check "event rewrite: candidate additionalContext merges after exit-0 additionalContext" 0 "$EVRC" \
+  '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"WARN-JSON\n\nRW-CTX","updatedInput":{"command":"NEW","timeout":5}}}' "$EVOUT" "NOTE-ERR" "$EVERR"
+evplug ev-rw-cctx-blk "PreToolUse;Bash;rw-ctx block-a"
+ev ev-rw-cctx-blk PreToolUse "$(pl Bash)"
+check "event rewrite: losing candidate (other blocker) drops its additionalContext" 2 "$EVRC" "" "$EVOUT" $'BANNER-RW-CTX\n\nBLOCK-A' "$EVERR"
+evplug ev-rw-cctx-ask "PreToolUse;Bash;rw-ctx ask-json"
+ev ev-rw-cctx-ask PreToolUse "$(pl Bash)"
+check "event rewrite: losing candidate (ask) drops its additionalContext" 2 "$EVRC" "" "$EVOUT" $'BANNER-RW-CTX\n\nAlso from seyag hooks:\nASK-WHY' "$EVERR"
+evplug ev-rw-cctx-two "PreToolUse;Bash;rw-ctx rw-b"
+ev ev-rw-cctx-two PreToolUse "$(pl Bash)"
+check "event rewrite: losing candidate (second candidate) drops its additionalContext" 2 "$EVRC" "" "$EVOUT" $'BANNER-RW-CTX\n\nBANNER-RW-B' "$EVERR"
+mkdir -p "$TMP/ev-rw-cctx-lone/hooks/lib"; cp "$SCRIPT_DIR/lib/agy_adapter.py" "$TMP/ev-rw-cctx-lone/hooks/lib/"
+OUT=$(env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED -u SYG_ROLE_HEADLESS -u SYG_PROFILE \
+  -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS CLAUDE_PROJECT_DIR="$TMP/proj-without" \
+  bash "$TMP/ev-rw-cctx-lone/hooks/run.sh" --harness agy --event PreToolUse <"$TMP/ev-agy-payload" 2>"$TMP/ev-agy-rw-ctx.err")
+RC=$?
+check "event rewrite: under agy candidate with additionalContext is a deny without RW-CTX" 0 "$RC" '{"decision": "deny", "reason": "BANNER-RW-CTX"}' "$OUT" "" "$(cat "$TMP/ev-agy-rw-ctx.err")"
 evplug ev-rw-fc "PreToolUse;Bash;rw-a exit-one"
 ev_mark_fc ev-rw-fc exit-one
 ev ev-rw-fc PreToolUse "$(pl Bash)"

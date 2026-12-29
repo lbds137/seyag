@@ -19,7 +19,8 @@ export SYG_CONFIG=0
 unset CLAUDE_CODE_REMOTE SYG_LOCAL_SUITE_RUNNERS SYG_LOCAL_SUITE_JOB_WRAPPERS \
   SYG_LOCAL_SUITE_SELECTION_FLAGS SYG_ALLOW_LOCAL_FULL_SUITE SYG_LONG_JOB_CMD \
   SYG_LOCAL_SUITE_MODE SYG_LOCAL_SUITE_MODE_CMD SYG_LOCAL_SUITE_MODE_CMD_TIMEOUT \
-  SYG_BACKLOG_PRIORITY_STATUSES SYG_QUOTED_CMDSUB_CMDS SYG_LOSSY_PIPE_REWRITE
+  SYG_BACKLOG_PRIORITY_STATUSES SYG_QUOTED_CMDSUB_CMDS SYG_LOSSY_PIPE_REWRITE \
+  SYG_WORKTREE_BRANCH_REWRITE
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOOKS="$REPO/plugins/seyag/hooks"
 COHORT=(cache-rm-redirect force-push-guard discard-guard cwd-drift-guard pr-parity-gate
@@ -510,8 +511,26 @@ bv_row push-bypass-guard "$PB_REPO" \
   "git push --no-verify origin main" \
   "would get a push past the seyag pre-push direct-push check"
 bv_row worktree-branch-guard "$WB_REPO" \
-  "git worktree add -b main .claude/worktrees/bv-fixture" \
+  "git worktree add -b main .claude/worktrees/bv-fixture && git push origin main" \
   "WORKTREE-BRANCH GUARD — blocked"
+# Absolute rewrite rows for worktree-branch-guard (default SYG_WORKTREE_BRANCH_REWRITE=1)
+# in both bundle and fork modes: additionalContext + updatedInput preserving extra keys.
+WBV="$TMP/wb-rewrite"; make_tree "$WBV"
+cp "$HOOKS/events.json" "$WBV/hooks/events.json"
+mkdir -p "$WBV/config"; cp "$REPO/plugins/seyag/config/knobs.tsv" "$WBV/config/"
+WB_RW_CMD="git worktree add -b worktree-bv .claude/worktrees/bv HEAD"
+for mode in 1 0; do
+  jq -n --arg c "$WB_RW_CMD" --arg d "$WB_REPO" '{tool_name:"Bash",tool_input:{command:$c,description:"d",timeout:5},cwd:$d}' >"$WBV/payload"
+  CLAUDE_PROJECT_DIR="$PROJ" SYG_EVENT_BUNDLE=$mode \
+    bash "$WBV/hooks/run.sh" --event PreToolUse --only worktree-branch-guard \
+    <"$WBV/payload" >"$WBV/out" 2>"$WBV/err"; wbv_rc=$?
+  if [ "$wbv_rc" = 0 ] && [ ! -s "$WBV/err" ] \
+    && jq -e '.hookSpecificOutput.hookEventName=="PreToolUse" and .hookSpecificOutput.updatedInput.command=="git worktree add -b worktree-agent-bv .claude/worktrees/bv HEAD" and .hookSpecificOutput.updatedInput.description=="d" and .hookSpecificOutput.updatedInput.timeout==5 and (.hookSpecificOutput.additionalContext | contains("worktree-agent-bv"))' "$WBV/out" >/dev/null 2>&1; then
+    ok "worktree-branch-guard rewrite forwards additionalContext and updatedInput (SYG_EVENT_BUNDLE=$mode)"
+  else
+    bad "worktree-branch-guard rewrite (SYG_EVENT_BUNDLE=$mode): rc=$wbv_rc out=$(cat "$WBV/out") err=$(cat "$WBV/err")"
+  fi
+done
 bv_row temporal-marker-guard "$TP_REPO" \
   "git commit -m x" \
   "TEMPORAL-MARKER GUARD:"
