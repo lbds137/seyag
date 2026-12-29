@@ -26,5 +26,5 @@ Seen 2026-11-25 (TASK-142 driver): a measurement loop `for c in "long-job run x 
 <!-- SECTION:NOTES:BEGIN -->
 Second sighting 2026-11-25: a backlog task create whose quoted -d text named the runner, piped to head, was blocked.
 
-2026-12-29: checked against current main, the two shapes in this card (a quoted for-list item naming the runner with an unrelated `echo | head` in the body; a quoted task-create argument naming the runner piped to head) already pass, while a real runner piped to a filter still blocks; no guard change needed. The probe had no rows for them, so the PR adds them as regression pins (two real-block rows beside them).
+2026-12-29: checked against current main, the two shapes in this card (a quoted for-list item naming the runner with an unrelated `echo | head` in the body; a quoted task-create argument naming the runner piped to head) already pass, while a real runner piped to a filter still blocks; no guard change needed. The probe had no rows for them, so the PR adds them as regression pins (one real-block row beside them). A missed block found on the way (a runner piped to a filter inside a loop body) is filed as TASK-652.
 <!-- SECTION:NOTES:END -->
