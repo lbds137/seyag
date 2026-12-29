@@ -43,6 +43,30 @@ block_pick_cmd() {
     printf '%s' "$p"
 }
 
+# block_size_hint: prints the trimmed single-line SYG_CONTEXT_BLOCK_SIZE_HINT
+# when set and non-empty; rejects newlines/CR so config text cannot inject an
+# extra line into hook messages. Returns 1 when unset, blank, or multi-line.
+block_size_hint() {
+    local h=${SYG_CONTEXT_BLOCK_SIZE_HINT:-}
+    [ -n "$h" ] || return 1
+    case "$h" in *$'\n'* | *$'\r'*) return 1 ;; esac
+    h="${h#"${h%%[![:blank:]]*}"}"
+    h="${h%"${h##*[![:blank:]]}"}"
+    [ -n "$h" ] || return 1
+    printf '%s' "$h"
+}
+
+# block_short_sentence: the up-front short-handoff guidance shared by
+# context-block-gate.sh and context-size-reminder.sh.
+block_short_sentence() {
+    local h=""
+    if h=$(block_size_hint); then
+        printf 'Keep the handoff short (%s) so the first write fits' "$h"
+    else
+        printf 'Keep the handoff short so the first write fits'
+    fi
+}
+
 # How much of the transcript's end the block tier reads.
 BLOCK_TAIL_BYTES=4000000
 

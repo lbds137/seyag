@@ -200,13 +200,15 @@ block_stop_emit() {
 # Used by the threshold arm path and by the compaction-boundary re-send (which
 # has no live TOTAL and passes the armed marker's stored one). Writes no state.
 block_emit() {
-    local ktok=$(($1 / 1000)) instruction="" live="" pick=""
+    local ktok=$(($1 / 1000)) instruction="" live="" pick="" short=""
     local cmds=${SYG_CONTEXT_BLOCK_CMDS:-} paths=${SYG_CONTEXT_BLOCK_PATHS:-}
+    short=$(block_short_sentence)
     read -r -d '' instruction <<EOF || true
 CONTEXT BLOCK: this session is over the hard context limit (~${ktok}k tokens).
 Your next tool calls are blocked except the handoff write itself and read-only
 tools. Write your session handoff now: update your handoff notes (via your
 configured handoff command or a file write to a SYG_CONTEXT_BLOCK_PATHS path).
+${short}.
 EOF
     # The closing sentence: today one handoff write frees the session; with the
     # opt-in stop state it ends the session's work instead.

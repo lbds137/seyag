@@ -20,7 +20,7 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 GATE="$SCRIPT_DIR/context-block-gate.sh"
 
 # The defaults are pinned below; an ambient override must not skew them.
-unset SYG_CONTEXT_BLOCK SYG_CONTEXT_BLOCK_CMDS SYG_CONTEXT_BLOCK_PATHS SYG_STATE_DIR SYG_CONTEXT_BLOCK_STOP SYG_PICK_CMD CLAUDE_CODE_ENTRYPOINT SYG_ROLE_HEADLESS
+unset SYG_CONTEXT_BLOCK SYG_CONTEXT_BLOCK_CMDS SYG_CONTEXT_BLOCK_PATHS SYG_STATE_DIR SYG_CONTEXT_BLOCK_STOP SYG_PICK_CMD CLAUDE_CODE_ENTRYPOINT SYG_ROLE_HEADLESS SYG_CONTEXT_BLOCK_SIZE_HINT
 
 command -v jq >/dev/null 2>&1 || {
     echo "FATAL: jq is required — the hook parses its stdin payload with it" >&2
@@ -107,6 +107,7 @@ LAST_PATHS=""
 LAST_CMDS=""
 LAST_STOP=""
 LAST_PICK=""
+LAST_SIZE_HINT=""
 run_gate() {
     local session="$SESSION_PREFIX-$1" json
     if [ -z "$1" ]; then
@@ -124,8 +125,10 @@ run_gate() {
     LAST_CMDS="${SYG_CONTEXT_BLOCK_CMDS:-}"
     LAST_STOP="${SYG_CONTEXT_BLOCK_STOP:-}"
     LAST_PICK="${SYG_PICK_CMD:-}"
+    LAST_SIZE_HINT="${SYG_CONTEXT_BLOCK_SIZE_HINT:-}"
     OUT=$(printf '%s' "$json" | SYG_CONTEXT_BLOCK="${SYG_CONTEXT_BLOCK:-250000}" \
         SYG_CONTEXT_BLOCK_PATHS="$LAST_PATHS" \
+        SYG_CONTEXT_BLOCK_SIZE_HINT="$LAST_SIZE_HINT" \
         "$GATE" 2>"$TMPDIR_PROBE/err")
     RC=$?
     ERR=$(cat "$TMPDIR_PROBE/err")
@@ -133,18 +136,28 @@ run_gate() {
 
 # The armed (pre-handoff) stderr line, rendered from the last run's own list
 # values. DELIBERATE MESSAGE CHANGE: its first sentence is byte-identical to the
-# old pin, but it now continues with ". Handoff file paths: …; handoff
-# commands: …" (a half with an empty list omitted) and, with the stop state on,
-# the pick sentence (names SYG_PICK_CMD when set, else the fresh-start one).
+# old pin, now followed immediately by the short-handoff instruction (with the
+# optional SYG_CONTEXT_BLOCK_SIZE_HINT parenthetical), then ". Handoff file
+# paths: …; handoff commands: …" (a half with an empty list omitted) and, with
+# the stop state on, the pick sentence (names SYG_PICK_CMD when set, else the
+# fresh-start one).
 block_text() { # $1 = tool_name → the pinned stderr line
-    local t live=""
+    local t live="" hint=""
     t=$(printf 'context-block-gate: blocked %s until the context handoff is written (SYG_CONTEXT_BLOCK active; one write to a SYG_CONTEXT_BLOCK_PATHS path or a SYG_CONTEXT_BLOCK_CMDS command lifts it)' "$1")
+    if [[ $LAST_SIZE_HINT != *$'\n'* && $LAST_SIZE_HINT != *$'\r'* ]]; then
+        hint="${LAST_SIZE_HINT#"${LAST_SIZE_HINT%%[![:blank:]]*}"}"
+        hint="${hint%"${hint##*[![:blank:]]}"}"
+    fi
+    if [ -n "$hint" ]; then
+        t="$t. Keep the handoff short ($hint) so the first write fits; if another guard still refuses it for size, shorten it further or write a second file that a SYG_CONTEXT_BLOCK_PATHS glob allows"
+    else
+        t="$t. Keep the handoff short so the first write fits; if another guard still refuses it for size, shorten it further or write a second file that a SYG_CONTEXT_BLOCK_PATHS glob allows"
+    fi
     [ -z "$LAST_PATHS" ] || live="Handoff file paths: ${LAST_PATHS//:/, }"
     if [ -n "$LAST_CMDS" ]; then
         if [ -n "$live" ]; then live="$live; handoff commands: ${LAST_CMDS//:/, }"; else live="Handoff commands: ${LAST_CMDS//:/, }"; fi
     fi
     [ -z "$live" ] || t="$t. $live"
-    t="$t. If another guard refuses the handoff write for size, shorten the handoff or write a second file that a SYG_CONTEXT_BLOCK_PATHS glob allows"
     if [ "$LAST_STOP" = 1 ]; then
         if [ -n "$LAST_PICK" ]; then
             t="$t. After the handoff, run '$LAST_PICK clear' exactly, as its own command with nothing chained, and end your turn"
@@ -268,8 +281,8 @@ run_gate idle Bash '{"command": "sudo cat /tmp/x"}'
 assert_blocked "unknown first word (sudo) blocked" "Bash"
 # Every compound shape, one case each: deleting a pattern from the gate's
 # compound test must redden exactly its own line here.
-for shape in 'cat /tmp/a | head -1' 'cat /tmp/a && head -1' 'cat /tmp/a || head -1' \
-    'cat /tmp/a; head -1' 'cat /tmp/a > /tmp/y' 'cat /tmp/a < /tmp/y' \
+for shape in 'cat /tmp/a | head -1' 'cat /tmp/a && rm /tmp/y' 'cat /tmp/a || head -1' \
+    'cat /tmp/a; rm /tmp/y' 'cat /tmp/a > /tmp/y' 'cat /tmp/a < /tmp/y' \
     'cat $(which cat)' 'cat `which cat`' 'cat /tmp/a'$'\n''head -1'; do
     run_gate idle Bash "$(jq -nc --arg c "$shape" '{command: $c}')"
     assert_blocked "compound shape blocked: $(printf '%q' "$shape")" "Bash"
@@ -746,7 +759,7 @@ assert_allow "STOP=0: after the handoff write the session runs free (only 1 turn
 # sentence with STOP off. Literal pins beside the block_text-rendered ones.
 arm armtxt
 SYG_CONTEXT_BLOCK_STOP=1 SYG_PICK_CMD='session-pick' run_gate armtxt Bash "$RMJSON"
-want="context-block-gate: blocked Bash until the context handoff is written (SYG_CONTEXT_BLOCK active; one write to a SYG_CONTEXT_BLOCK_PATHS path or a SYG_CONTEXT_BLOCK_CMDS command lifts it). Handoff file paths: */handoff-notes/*. If another guard refuses the handoff write for size, shorten the handoff or write a second file that a SYG_CONTEXT_BLOCK_PATHS glob allows. After the handoff, run 'session-pick clear' exactly, as its own command with nothing chained, and end your turn"
+want="context-block-gate: blocked Bash until the context handoff is written (SYG_CONTEXT_BLOCK active; one write to a SYG_CONTEXT_BLOCK_PATHS path or a SYG_CONTEXT_BLOCK_CMDS command lifts it). Keep the handoff short so the first write fits; if another guard still refuses it for size, shorten it further or write a second file that a SYG_CONTEXT_BLOCK_PATHS glob allows. Handoff file paths: */handoff-notes/*. After the handoff, run 'session-pick clear' exactly, as its own command with nothing chained, and end your turn"
 [ "$RC" = 2 ] && [ "$ERR" = "$want" ] && echo "ok: armed text with STOP on names the pick command" || {
     echo "FAIL: armed STOP-on text: '$ERR'"
     fail=1
@@ -758,7 +771,7 @@ case "$ERR" in
     *) echo "FAIL: fresh-start sentence missing: $ERR"; fail=1 ;;
 esac
 SYG_PICK_CMD='session-pick' SYG_CONTEXT_BLOCK_CMDS='handoff-write --set' run_gate armtxt Bash "$RMJSON"
-want="context-block-gate: blocked Bash until the context handoff is written (SYG_CONTEXT_BLOCK active; one write to a SYG_CONTEXT_BLOCK_PATHS path or a SYG_CONTEXT_BLOCK_CMDS command lifts it). Handoff file paths: */handoff-notes/*; handoff commands: handoff-write --set. If another guard refuses the handoff write for size, shorten the handoff or write a second file that a SYG_CONTEXT_BLOCK_PATHS glob allows"
+want="context-block-gate: blocked Bash until the context handoff is written (SYG_CONTEXT_BLOCK active; one write to a SYG_CONTEXT_BLOCK_PATHS path or a SYG_CONTEXT_BLOCK_CMDS command lifts it). Keep the handoff short so the first write fits; if another guard still refuses it for size, shorten it further or write a second file that a SYG_CONTEXT_BLOCK_PATHS glob allows. Handoff file paths: */handoff-notes/*; handoff commands: handoff-write --set"
 [ "$RC" = 2 ] && [ "$ERR" = "$want" ] && echo "ok: armed text with STOP off carries the lists and no pick sentence" || {
     echo "FAIL: armed STOP-off text: '$ERR'"
     fail=1
@@ -1054,8 +1067,121 @@ chmod +x "$TMPDIR_PROBE/rmbin/rm"
 PATH="$TMPDIR_PROBE/rmbin:$PATH" run_gate ask4 SendMessage "$SENDJSON"
 assert_blocked "an ask marker that cannot be removed grants nothing" "SendMessage"
 case "$ERR" in
-    *"refuses the handoff write for size, shorten the handoff or write a second file"*) echo "ok: the armed text names the size way-out" ;;
+    *"Keep the handoff short so the first write fits; if another guard still refuses it for size, shorten it further or write a second file"*) echo "ok: the armed text names the size way-out" ;;
     *) echo "FAIL: the armed text lacks the size way-out: $ERR"; fail=1 ;;
+esac
+
+# ---- Case 17: task-list tools, chained readers, and size hint (TASK-650) -----
+# (1) TaskCreate, TaskUpdate, TaskList, TaskGet pass while armed or stopped
+#     (and during self-arm) without creating or modifying the done marker.
+arm_old tlarm
+for tool in TaskCreate TaskUpdate TaskList TaskGet; do
+    for S in 0 1; do
+        SYG_CONTEXT_BLOCK_STOP=$S run_gate tlarm "$tool" '{"taskId": "1"}'
+        assert_allow "STOP=$S, armed: $tool passes"
+        assert_no_done "STOP=$S, armed: $tool" tlarm
+    done
+done
+pending_state tlstop ""
+for tool in TaskCreate TaskUpdate TaskList TaskGet; do
+    stop_gate tlstop "$tool" '{"taskId": "1"}'
+    assert_allow "stopped: $tool passes"
+    assert_marker "stopped: $tool leaves done marker untouched" tlstop "$E14"
+done
+T17=$({ user_row; asst 1 259000 1000; } | mk_transcript tlself)
+for tool in TaskCreate TaskUpdate TaskList TaskGet; do
+    suf="tlself-$tool"
+    RG_TRANSCRIPT="$T17" run_gate "$suf" "$tool" '{"subject": "s"}'
+    assert_allow "self-arm on $tool: passes"
+    assert_armed_marker "self-arm on $tool" "$suf" 260001
+    assert_no_done "self-arm on $tool" "$suf"
+done
+
+# (2) Chained allowed readers joined by ; or && pass safely (armed and stopped);
+#     non-readers and unsafe shapes stay blocked.
+for cmd in "date '+%Y-%m-%d'; date -u '+%H:%M'" \
+    'date; date' \
+    'cat /tmp/a && head -1' \
+    'cat /tmp/a; head -1' \
+    "date '+%H:%M' && git status && pwd" \
+    "date '+%H;%M'" \
+    "grep 'a;b' /tmp/x" \
+    'cat /tmp/a; git log -1 && ls -la'; do
+    run_gate tlarm Bash "$(bash_json "$cmd")"
+    assert_allow "armed: chained reader passes: $cmd"
+    stop_gate tlstop Bash "$(bash_json "$cmd")"
+    assert_allow "stopped: chained reader passes: $cmd"
+done
+for cmd in 'date; rm -rf /tmp/x' \
+    'date && rm -rf /tmp/x' \
+    'rm -rf /tmp/x; date' \
+    'date & date' \
+    'date &' \
+    'date &&& date' \
+    'date ;; date' \
+    'date ;& date' \
+    '; date' \
+    'date ;' \
+    '&& date' \
+    'date &&' \
+    'date || date' \
+    'date; cat /tmp/a | head -1' \
+    'date; cat /tmp/a > /tmp/y' \
+    'date; cat $(which cat)' \
+    'date; cat `which cat`' \
+    $'date; cat /tmp/a\ndate' \
+    $'date; cat /tmp/a\rdate' \
+    "date; 'unclosed" \
+    'date; date\' \
+    'find . -name "a; date " -exec rm {} +' \
+    'git diff "a; date " --output=/tmp/x' \
+    'rg "a; date " --pre=sh pat' \
+    $'git diff $\x27a\\\x27; date \x27 --output=/tmp/x \x27HEAD\x27' \
+    'git diff a\; date --output=/tmp/x' \
+    "find . '-exec' rm {} +" \
+    "git diff '--output=/tmp/x'" \
+    "rg '--pre=sh' pat" \
+    'git stash list --output=/tmp/x' \
+    'claude-role --stamp && date'; do
+    run_gate tlarm Bash "$(bash_json "$cmd")"
+    assert_blocked "armed: unsafe/non-reader chain blocked: $(printf '%q' "$cmd")" "Bash"
+    stop_gate tlstop Bash "$(bash_json "$cmd")"
+    assert_stop_blocked "stopped: unsafe/non-reader chain blocked: $(printf '%q' "$cmd")" "Bash"
+done
+
+# (3) Up-front short-handoff wording and SYG_CONTEXT_BLOCK_SIZE_HINT.
+arm_old hint1
+run_gate hint1 Bash "$RMJSON"
+assert_blocked "armed text (hint unset) leads with short-handoff wording before paths" "Bash"
+case "$ERR" in
+    *"Keep the handoff short so the first write fits;"*"Handoff file paths:"*) echo "ok: short-handoff wording precedes handoff file paths" ;;
+    *) echo "FAIL: short-handoff ordering wrong: $ERR"; fail=1 ;;
+esac
+SYG_CONTEXT_BLOCK_SIZE_HINT='under 10000 characters' run_gate hint1 Bash "$RMJSON"
+assert_blocked "armed text includes SYG_CONTEXT_BLOCK_SIZE_HINT" "Bash"
+case "$ERR" in
+    *"Keep the handoff short (under 10000 characters) so the first write fits;"*) echo "ok: size hint rendered in parentheses" ;;
+    *) echo "FAIL: size hint missing or wrong: $ERR"; fail=1 ;;
+esac
+SYG_CONTEXT_BLOCK_SIZE_HINT='  under 8 KB  ' run_gate hint1 Bash "$RMJSON"
+case "$ERR" in
+    *"Keep the handoff short (under 8 KB) so the first write fits;"*) echo "ok: size hint trimmed" ;;
+    *) echo "FAIL: trimmed size hint wrong: $ERR"; fail=1 ;;
+esac
+SYG_CONTEXT_BLOCK_SIZE_HINT='   ' run_gate hint1 Bash "$RMJSON"
+case "$ERR" in
+    *"Keep the handoff short so the first write fits;"*) echo "ok: whitespace-only size hint ignored" ;;
+    *) echo "FAIL: whitespace-only size hint leaked: $ERR"; fail=1 ;;
+esac
+SYG_CONTEXT_BLOCK_SIZE_HINT=$'under 10000\nrm -rf /' run_gate hint1 Bash "$RMJSON"
+case "$ERR" in
+    *"Keep the handoff short so the first write fits;"*) echo "ok: multi-line size hint ignored" ;;
+    *) echo "FAIL: multi-line size hint leaked: $ERR"; fail=1 ;;
+esac
+SYG_CONTEXT_BLOCK_SIZE_HINT=$'under 10000\rrm -rf /' run_gate hint1 Bash "$RMJSON"
+case "$ERR" in
+    *"Keep the handoff short so the first write fits;"*) echo "ok: CR size hint ignored" ;;
+    *) echo "FAIL: CR size hint leaked: $ERR"; fail=1 ;;
 esac
 
 # The Case-1 fixture is armed now (reused); leave the trap to clean up.
