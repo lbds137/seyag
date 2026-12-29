@@ -37,18 +37,17 @@ from shell_quotes import (
     MAX_WRAPPER_DEPTH,
     _Op,
     _PIPE_OPS,
+    _executed_span_interiors,
     _pipelines,
-    _reads_script_from_stdin,
     _tokens,
     heredoc_body_spans,
     single_quoted_regions,
-    strip_heredoc_bodies,
     strip_redirections,
     substitution_span_offsets,
     unwrap_runners,
     wrapped_command_strings,
 )
-from open_quote import neutralize_unbalanced_bodies
+from open_quote import heredoc_scan_text, neutralize_unbalanced_bodies
 from prose_skip import executed_spans, names_shell
 
 GLOB_CHARS = set("*?[")
@@ -385,20 +384,19 @@ def effective_state(state, info):
     return copy
 
 
-def _tokens_of(text):
+def _tokens_of(text, keep_bodies=False):
     """`(tokens, pipelines, scan_text, bodies_dropped)`. With the bodies kept (a
-    shell reads stdin), `scan_text` is the neutralized copy the tokens come
-    from, so no data quote hides a later span."""
-    body_free = strip_heredoc_bodies(text)
-    tokens = _tokens(body_free)
-    pipelines = _pipelines(tokens)
-    if body_free != text and any(
-        _reads_script_from_stdin(c) for p in pipelines for c in p
-    ):
+    shell reads stdin, an executed span feeds a heredoc body into code, or the
+    caller already established that this span's body executes), `scan_text` is
+    the neutralized copy the tokens come from, so no data quote hides a later
+    span."""
+    if keep_bodies:
         kept = neutralize_unbalanced_bodies(text)
         tokens = _tokens(kept)
         return tokens, _pipelines(tokens), kept, False
-    return tokens, pipelines, body_free, body_free != text
+    scan_text, bodies_dropped = heredoc_scan_text(text)
+    tokens = _tokens(scan_text)
+    return tokens, _pipelines(tokens), scan_text, bodies_dropped
 
 
 def pipelines_of(text):
@@ -863,6 +861,7 @@ def walk(
     *,
     skip_single_quoted_spans=False,
     _functions=frozenset(),
+    _keep_bodies=False,
 ):
     """Walk `text`'s commands in EXECUTION order across possible states
     ("worlds", capped at MAX_WORLDS), updating `state` to the final S-path
@@ -876,8 +875,10 @@ def walk(
     `ctx.leftovers` (`(span, depth + 1)` tuples for deferred spans),
     `ctx.deferral_states` (lazily created on `ctx` if absent, mapping each
     `(span, depth + 1)` in `ctx.leftovers` to the set of
-    `(cwd, sorted-env, unknown)` anchor snapshots at deferral time), and
-    `ctx.shell_fed` (lazily created on `ctx` if absent; `Ctx` classes using
+    `(cwd, sorted-env, unknown)` anchor snapshots at deferral time),
+    `ctx.keep_bodies_leftovers` (lazily created set of `(span, depth + 1)`
+    executed-heredoc spans deferred to replay, cleared on each depth-0 walk),
+    and `ctx.shell_fed` (lazily created on `ctx` if absent; `Ctx` classes using
     `__slots__` must declare it).
 
     With `skip_single_quoted_spans=True` (the caller decides the gate on the
@@ -891,7 +892,18 @@ def walk(
     hide nothing at any depth, and the span fed to it is walked. A replay of
     `ctx.leftovers` keeps that verdict. Defaults to `False` so other callers
     keep the fail-closed extract-everything fallback."""
-    tokens, _, scan_text, bodies_dropped = _tokens_of(text)
+    if not hasattr(ctx, "keep_bodies_leftovers"):
+        ctx.keep_bodies_leftovers = set()
+    if depth == 0:
+        ctx.keep_bodies_leftovers.clear()
+    elif not _keep_bodies and (text, depth) in ctx.keep_bodies_leftovers:
+        _keep_bodies = True
+    tokens, _, scan_text, bodies_dropped = _tokens_of(text, keep_bodies=_keep_bodies)
+    exec_interiors = (
+        set(_executed_span_interiors(scan_text, regions=[]))
+        if not bodies_dropped and "<<" in scan_text
+        else ()
+    )
     functions = set(_functions) | _collect_functions(tokens)
     void_names = functions | _VOIDING_NAMES
     if depth == 0 or not hasattr(ctx, "shell_fed"):
@@ -999,6 +1011,7 @@ def walk(
                 run_command,
                 skip_single_quoted_spans=skip_single_quoted_spans,
                 _functions=functions,
+                _keep_bodies=(span in exec_interiors),
             )
         before = w.copy()
         w.uncertain = False
@@ -1305,4 +1318,6 @@ def walk(
         # across positions; disagreeing pushes of such spans drop as ambiguous
         # (commits stay fail-closed unknown-tree).
         ctx.deferral_states.setdefault((span, depth + 1), set()).update(anchors)
+        if span in exec_interiors:
+            ctx.keep_bodies_leftovers.add((span, depth + 1))
         ctx.leftovers.append((span, depth + 1))

@@ -108,11 +108,14 @@ import os
 import re
 import sys
 
+from open_quote import heredoc_scan_text
 from shell_quotes import (
     QUOTED_SPAN,
+    _executed_span_interiors,
     command_pipelines,
     resolve_placeholders,
     strip_heredoc_bodies,
+    strip_quoted,
     strip_quoted_indexed,
     substitution_spans_matching,
     wrapped_command_strings,
@@ -268,7 +271,9 @@ def _erased_executing_heredoc(text):
     stripped = strip_heredoc_bodies(text)
     if stripped == text:
         return False
-    return command_pipelines(text, body_spans=False) != command_pipelines(stripped)
+    return command_pipelines(text, body_spans=False) != command_pipelines(
+        stripped, body_spans=False
+    )
 
 
 # The deepest command-substitution nesting `_substitution_hides_execution`
@@ -300,10 +305,26 @@ def _substitution_hides_execution(text, predicate, keep_bodies=False, depth=0, s
         return True
     if shell_fed is None:
         shell_fed = names_shell(text)
-    for span in executed_spans(text if keep_bodies else strip_heredoc_bodies(text), shell_fed):
+    if keep_bodies:
+        scan_text, bodies_dropped = text, False
+    else:
+        scan_text, bodies_dropped = heredoc_scan_text(text)
+    exec_spans = (
+        set(_executed_span_interiors(scan_text, regions=[]))
+        if not bodies_dropped and "<<" in scan_text
+        else ()
+    )
+    for span in executed_spans(scan_text, shell_fed):
+        is_exec = span in exec_spans
         if wrapped_command_strings(span) or substitution_spans_matching(f"$({span})", predicate):
             return True
-        if _substitution_hides_execution(span, predicate, depth=depth + 1, shell_fed=shell_fed):
+        if is_exec:
+            scanned = strip_quoted(span)
+            if predicate(scanned if scanned is not None else span):
+                return True
+        if _substitution_hides_execution(
+            span, predicate, keep_bodies=is_exec, depth=depth + 1, shell_fed=shell_fed
+        ):
             return True
     return False
 

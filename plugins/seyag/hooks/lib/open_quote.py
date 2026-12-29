@@ -9,9 +9,58 @@ from shell_quotes import (
     MAX_WRAPPER_DEPTH,
     _ScanState,
     _blank_ranges,
+    _executed_span_interiors,
+    _reads_script_from_stdin,
     _scan,
     _strip_heredoc,
+    command_pipelines,
+    strip_heredoc_bodies,
+    substitution_span_offsets,
 )
+
+
+def _has_executed_heredoc_span(body_free, depth=0):
+    if "<<" not in body_free:
+        return False
+    if _executed_span_interiors(body_free, regions=[]):
+        return True
+    if depth >= MAX_WRAPPER_DEPTH:
+        return False
+    for start, end, in_single in substitution_span_offsets(body_free, []):
+        if (
+            not in_single
+            and end is not None
+            and "<<" in body_free[start:end]
+            and _has_executed_heredoc_span(body_free[start:end], depth + 1)
+        ):
+            return True
+    return False
+
+
+def heredoc_scan_text(text):
+    """Return `(scan_text, bodies_dropped)` for scanning `text`.
+
+    Drops heredoc bodies as inert data unless a command reads a script from
+    stdin (`bash <<'EOF'`, `cat <<'EOF' | sh`, including inside substitutions)
+    or an executed substitution feeds a heredoc body into code (`eval "$(cat
+    <<'E' …)"`, `bash -c "$(cat <<'E' …)"`, `"$(cat <<'E' …)"`). When bodies
+    stay, unbalanced body quotes are neutralized via
+    `neutralize_unbalanced_bodies`."""
+    if "<<" not in text:
+        return text, False
+    body_free = strip_heredoc_bodies(text)
+    if body_free == text:
+        return text, False
+    if (
+        any(
+            _reads_script_from_stdin(c)
+            for p in command_pipelines(body_free, body_spans=False)
+            for c in p
+        )
+        or _has_executed_heredoc_span(body_free)
+    ):
+        return neutralize_unbalanced_bodies(text), False
+    return body_free, True
 
 
 def neutralize_unbalanced_bodies(text, depth=0):

@@ -1942,28 +1942,26 @@ def substitution_spans_matching(raw_text, predicate):
     The cleaning mirrors what a guard already does to the command itself, in the
     same order:
 
-    1. strip heredoc bodies from the WHOLE raw command FIRST, so a `$(git …)`
-       sitting in inert heredoc DATA is gone before extraction and cannot be
-       pulled out as a span (a per-span strip cannot see it — the extracted span
-       carries no heredoc marker). This is what keeps a documented bypass
-       example inside a heredoc'd commit message from false-blocking. The `$( )`
-       spans bash runs in an UNQUOTED-delimiter body are added back from
-       `heredoc_body_spans` below.
-    2. extract the substitution spans that remain, and strip heredoc bodies from
-       each extracted span as well (an opener inside a quoted `"$(cat <<'EOF'
-       …)"` span is inside outer quotes at step 1 and becomes top-level once the
-       span is unwrapped).
-    3. strip_quoted each span, so a quoted argument that merely MENTIONS the
-       target (`$(gh pr comment --body "…git commit…")`) is inert prose. None
-       means an unbalanced quote inside the span; fall back to the raw span so a
-       broken quote state over-arms rather than escaping.
-
-    Pinned by the substitution-span cases in hooks/lossy-pipe-guard.probe.sh
-    (heredoc-body, single-quoted-span and quoted-prose cases) and in
-    tests/shell_quotes_cases.py.
+    1. clean `raw_text` with `heredoc_scan_text` (drops data bodies, keeps
+       shell-read and executed-span ones); `heredoc_body_spans` adds back
+       spans bash runs in an UNQUOTED-delimiter body.
+    2. extract the remaining spans and clean each non-executed one with
+       `heredoc_scan_text` (a nested `"$(cat <<'EOF' …)"` is top-level here).
+    3. strip_quoted each span, so quoted prose inside it is inert; None falls
+       back to the raw span. Pinned by hooks/lossy-pipe-guard.probe.sh and
+       tests/shell_quotes_cases.py.
     """
-    for span in substitution_spans(strip_heredoc_bodies(raw_text)) + heredoc_body_spans(raw_text):
-        span = strip_heredoc_bodies(span)
+    from open_quote import heredoc_scan_text  # it imports this module
+
+    scan_text, bodies_dropped = heredoc_scan_text(raw_text)
+    exec_spans = (
+        set(_executed_span_interiors(scan_text, regions=[]))
+        if not bodies_dropped and "<<" in scan_text
+        else ()
+    )
+    for span in substitution_spans(scan_text) + heredoc_body_spans(raw_text):
+        if span not in exec_spans:
+            span = heredoc_scan_text(span)[0]
         scanned = strip_quoted(span)
         if predicate(scanned if scanned is not None else span):
             return True
@@ -3103,6 +3101,7 @@ def _unsplit_span_interiors(text, depth=0, regions=None, offsets=None):
     recursion stops at `MAX_WRAPPER_DEPTH` levels: `'$(' * 40000` does not
     raise `RecursionError`, and a span nested deeper is not seen, the same cap
     wrappers have."""
+    keep_bodies = regions == [] and "<<" in text
     if regions is None:
         regions = _strip_heredoc(text)[1] if "<<" in text else []
     if offsets is None:
@@ -3151,7 +3150,8 @@ def _unsplit_span_interiors(text, depth=0, regions=None, offsets=None):
         elif in_dq:
             found.append(text[start:end])
         elif depth < MAX_WRAPPER_DEPTH:
-            found.extend(_unsplit_span_interiors(text[start:end], depth + 1))
+            r = [] if keep_bodies else None
+            found.extend(_unsplit_span_interiors(text[start:end], depth + 1, regions=r))
     return found
 
 

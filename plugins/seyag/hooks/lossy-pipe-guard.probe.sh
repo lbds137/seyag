@@ -1285,6 +1285,16 @@ rw "keep-tail does not hide a gate from &&" 'mem-gate | keep-tail 1 && go' ''
 rw "keep-tail does not hide a gate from if" 'if mem-gate | keep-tail 1; then x; fi' ''
 rw "keep-tail does not hide a gate discard" 'mem-gate | keep-tail 1; run-probes -j 0' ''
 run 0 "keep-tail on git output passes" 'git push | keep-tail 5'
+# TASK-614: substitutions inside shell-read / executed heredoc bodies still block.
+run 2 "t614: filtered push in subst inside bash heredoc blocks" $'bash <<\'EOF\'\necho "$(git push | tail -5)"\nEOF\n'
+run 2 "t614: filtered push in subst inside cat|sh heredoc blocks" $'cat <<\'EOF\' | sh\necho "$(git push | tail -5)"\nEOF\n'
+run 2 "t614: filtered push in subst inside nested bash heredoc blocks" $'echo "$(bash <<\'EOF\'\necho "$(git push | tail -5)"\nEOF\n)"'
+run 2 "t614: filtered push in subst inside eval cat heredoc blocks" $'eval "$(cat <<\'EOF\'\necho "$(git push | tail -5)"\nEOF\n)"'
+run 2 "t614: filtered push in subst inside nested eval cat heredoc blocks" $'echo "$(eval "$(cat <<\'EOF\'\necho "$(git push | tail -5)"\nEOF\n)")"'
+run 2 "t614: unbalanced apostrophe before subst in bash heredoc still blocks" $'bash <<\'EOF\'\necho \'unclosed\necho "$(git push | tail -5)"\nEOF\n'
+run 2 "t614: unquoted bash heredoc with single-quoted subst blocks" $'bash <<EOF\n\'$(git push | tail -5)\'\nEOF\n'
+run 0 "t614: data heredoc cat <<'EOF' with filtered push in subst passes" $'cat <<\'EOF\'\necho "$(git push | tail -5)"\nEOF\n'
+run 0 "t614: data heredoc echo \$(cat <<'EOF') with filtered push in subst passes" $'echo "$(cat <<\'EOF\'\necho "$(git push | tail -5)"\nEOF\n)"'
 # Through the python runner: the wrapper's own jq refuses a lone surrogate.
 for esc in 'x\u0000 | tail -5' 'x | tail -5\ud800' 'x | tail -5","description":"\ud800'; do
   out=$(printf '{"tool_name":"Bash","tool_input":{"command":"git push %s"}}' "$esc" \

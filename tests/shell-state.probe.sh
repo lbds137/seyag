@@ -979,6 +979,80 @@ check(
     ["$"],
 )
 
+# --- TASK-614: shell-read / executed heredoc bodies with leftover replay ---
+def _walk_sees_gh(text, ctx=None):
+    seen = []
+    if ctx is None:
+        ctx = Ctx()
+
+    def rc(argv, _st, _c):
+        if argv and argv[0] == "gh":
+            seen.append(argv)
+
+    walk(text, 0, State(BASE, payload_cwd=BASE), ctx, rc)
+    while ctx.leftovers:
+        span, depth = ctx.leftovers.pop(0)
+        walk(span, depth, State(BASE, payload_cwd=BASE), ctx, rc)
+    return bool(seen)
+
+
+for _label, _cmd in (
+    ("eval cat heredoc", 'eval "$(cat <<\'E\'\ngh pr merge 2002\nE\n)"'),
+    (
+        "eval cat heredoc with inner quotes (leftover replay)",
+        'eval "$(cat <<\'E\'\necho "hi"\ngh pr merge 2002\nE\n)"',
+    ),
+    (
+        "eval cat heredoc with nested subst",
+        'eval "$(cat <<\'E\'\necho "$(gh pr merge 2002)"\nE\n)"',
+    ),
+    (
+        "echo subst eval cat heredoc",
+        'echo "$(eval "$(cat <<\'E\'\ngh pr merge 2002\nE\n)")"',
+    ),
+    (
+        "assign subst eval cat heredoc",
+        'x=$(eval "$(cat <<\'E\'\ngh pr merge 2002\nE\n)")',
+    ),
+    (
+        "bash -c cat heredoc",
+        'bash -c "$(cat <<\'E\'\ngh pr merge 2002\nE\n)"',
+    ),
+    (
+        "bare subst cat heredoc",
+        '"$(cat <<\'E\'\ngh pr merge 2002\nE\n)"',
+    ),
+    (
+        "echo subst bash heredoc nested subst",
+        'echo "$(bash <<\'S\'\necho "$(gh pr merge 2002)"\nS\n)"',
+    ),
+    (
+        "non-heredoc echo subst eval quoted",
+        'echo "$(eval "gh pr merge 2002")"',
+    ),
+    (
+        "non-heredoc eval echo nested subst",
+        'eval "$(echo "$(gh pr merge 2002)")"',
+    ),
+):
+    check(f"t614: walk+replay sees gh in {_label}", _walk_sees_gh(_cmd), True)
+
+for _label, _cmd in (
+    ("data heredoc cat <<'E'", "cat <<'E'\ngh pr merge 2002\nE\n"),
+    ("echo subst cat <<'E'", 'echo "$(cat <<\'E\'\ngh pr merge 2002\nE\n)"'),
+    ("git commit -m cat <<'E'", 'git commit -m "$(cat <<\'E\'\ngh pr merge 2002\nE\n)"'),
+):
+    check(f"t614: walk+replay ignores gh in {_label}", _walk_sees_gh(_cmd), False)
+
+_t614_ctx = Ctx()
+_first = _walk_sees_gh('eval "$(cat <<\'E\'\necho "hi"\ngh pr merge 2002\nE\n)"', _t614_ctx)
+_second = _walk_sees_gh('echo "$(cat <<\'E\'\ngh pr merge 2002\nE\n)"', _t614_ctx)
+check(
+    "t614: reused ctx clears keep_bodies_leftovers on new depth-0 walk",
+    (_first, _second, _t614_ctx.keep_bodies_leftovers),
+    (True, False, set()),
+)
+
 print("---")
 if failures:
     print(f"{failures} shell-state case(s) failed")
