@@ -534,7 +534,7 @@ expect tsv-unwired "components.tsv names publish-gate but events.json does not w
 mutant headless-drift; sed 's/ context-size-reminder"$/"/' "$REPO/plugins/seyag/hooks/lib/components.sh" > "$TMP/headless-drift/plugins/seyag/hooks/lib/components.sh"
 expect headless-drift "SYG_HEADLESS_OFF_HOOKS differs from the components.tsv hooks of: turn-shape context"
 
-mutant optin-fb-drift; sed 's/^SYG_OPTIN_FALLBACK="security repo-declaration role-start"$/SYG_OPTIN_FALLBACK=""/' "$REPO/plugins/seyag/hooks/lib/components.sh" > "$TMP/optin-fb-drift/plugins/seyag/hooks/lib/components.sh"
+mutant optin-fb-drift; sed 's/^SYG_OPTIN_FALLBACK="[^"]*"$/SYG_OPTIN_FALLBACK=""/' "$REPO/plugins/seyag/hooks/lib/components.sh" > "$TMP/optin-fb-drift/plugins/seyag/hooks/lib/components.sh"
 expect optin-fb-drift "SYG_OPTIN_FALLBACK () differs from the components.tsv @optin components"
 
 mutant optin-stub-on; sed 's/^  syg_enabled() { .*/  syg_enabled() { return 0; }/' "$REPO/plugins/seyag/hooks/session-start.sh" > "$TMP/optin-stub-on/plugins/seyag/hooks/session-start.sh"
