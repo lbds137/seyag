@@ -44,7 +44,8 @@ is checked, and the finished folders are not read.
 When a store sits inside a git repository with a HEAD commit and SYG_BACKLOG_NOTES_CHECK is not
 set to "0", each changed task card directly under backlog/tasks/ (modified, type-changed,
 staged-renamed, or unstaged-retitled with the same id:) is compared against HEAD using the
-shared notes extractor (plugins/seyag/lib/backlog_notes.py). Any non-blank line present in
+shared notes extractor (plugins/seyag/lib/backlog_notes.py, required alongside
+bin/backlog-lint). Any non-blank line present in
 HEAD's notes section (with multiplicity) that is missing from the working-tree card is
 reported, naming the card, the lost line count, and --append-notes; set
 SYG_BACKLOG_NOTES_CHECK=0 for a deliberate rewrite. Non-git stores, unborn HEAD, and new
@@ -249,17 +250,22 @@ def notes_loss_findings(store, live_files, default_status):
         rel_tasks_git = rel_tasks_git[2:]
 
     diff_raw = _git_stdout(
-        store,
-        ["-c", "diff.renames=true", "diff", "--name-status", "-M", "-z",
+        git_top,
+        ["-c", "diff.renames=true", "diff", "--no-relative", "--name-status", "-M", "-z",
          "--no-ext-diff", "--no-textconv", "HEAD", "--", rel_tasks_git],
         text=False,
     )
+    if diff_raw is None:
+        print(
+            f"backlog-lint: git diff failed for {store}; skipping notes-loss check",
+            file=sys.stderr,
+        )
+        return []
     if not diff_raw:
         return []
 
     def _direct_name(git_path):
-        prefix = "" if rel_tasks_git == "." else rel_tasks_git
-        if posixpath.dirname(git_path) != prefix:
+        if posixpath.dirname(git_path) != rel_tasks_git:
             return None
         base = posixpath.basename(git_path)
         return base if base.endswith(".md") else None
@@ -298,7 +304,7 @@ def notes_loss_findings(store, live_files, default_status):
 
     def _read_head_file(git_path):
         if git_path not in head_cache:
-            head_cache[git_path] = _git_stdout(store, ["show", f"HEAD:{git_path}"])
+            head_cache[git_path] = _git_stdout(git_top, ["show", f"HEAD:{git_path}"])
         return head_cache[git_path]
 
     if deleted_paths:
@@ -320,8 +326,8 @@ def notes_loss_findings(store, live_files, default_status):
             live_name = cands[0]
             if live_name in old_for_live:
                 continue
-            live_git_path = live_name if rel_tasks_git == "." else f"{rel_tasks_git}/{live_name}"
-            if _git_stdout(store, ["cat-file", "-e", f"HEAD:{live_git_path}"]) is None:
+            live_git_path = f"{rel_tasks_git}/{live_name}"
+            if _git_stdout(git_top, ["cat-file", "-e", f"HEAD:{live_git_path}"]) is None:
                 old_for_live[live_name] = old_p
 
     out = []

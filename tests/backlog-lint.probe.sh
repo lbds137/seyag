@@ -1724,4 +1724,115 @@ out_ub=$("$LINT" --store "$s" 2>&1); rc_ub=$?
   && ok "case 20i: adding notes where HEAD had none and unborn HEAD both pass silently" \
   || bad "case 20i: empty/unborn (add rc=$rc_add out=$out_add; ub rc=$rc_ub out=$out_ub)"
 
+# 20j. Store in a subdirectory of the git repo (including diff.relative=true) still catches lost lines.
+r20j="$t/n-j"; s="$r20j/sub"; make_store "$s"
+cat >"$s/backlog/tasks/task-1 - sub.md" <<'EOF'
+---
+id: TASK-1
+title: Subdir notes card
+status: To Do
+priority: medium
+---
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Sub note one.
+Sub note two.
+<!-- SECTION:NOTES:END -->
+EOF
+git -C "$r20j" init -q
+git -C "$r20j" config user.name probe
+git -C "$r20j" config user.email probe@example.invalid
+git -C "$r20j" config diff.relative true
+git -C "$r20j" add sub/backlog
+git -C "$r20j" commit -q -m init
+cat >"$s/backlog/tasks/task-1 - sub.md" <<'EOF'
+---
+id: TASK-1
+title: Subdir notes card
+status: To Do
+priority: medium
+---
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Sub note one.
+<!-- SECTION:NOTES:END -->
+EOF
+out_sub=$("$LINT" --store "$s" 2>&1); rc_sub=$?
+[ "$rc_sub" = 1 ] \
+  && grep -qF "backlog/tasks/task-1 - sub.md" <<<"$out_sub" \
+  && grep -qF "lost 1 notes-section line(s) compared with HEAD" <<<"$out_sub" \
+  && ok "case 20j: subdirectory store (with diff.relative=true) catches lost notes lines" \
+  || bad "case 20j: subdir store (rc=$rc_sub out=$out_sub)"
+
+# 20k. Multiplicity: HEAD has the same note line twice, working tree keeps it once -> lost 1.
+s="$t/n-k"; make_store "$s"
+cat >"$s/backlog/tasks/task-1 - dup.md" <<'EOF'
+---
+id: TASK-1
+title: Repeated note line
+status: To Do
+priority: medium
+---
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Repeated line.
+Repeated line.
+<!-- SECTION:NOTES:END -->
+EOF
+git -C "$s" init -q
+git -C "$s" config user.name probe
+git -C "$s" config user.email probe@example.invalid
+git -C "$s" add backlog
+git -C "$s" commit -q -m init
+cat >"$s/backlog/tasks/task-1 - dup.md" <<'EOF'
+---
+id: TASK-1
+title: Repeated note line
+status: To Do
+priority: medium
+---
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Repeated line.
+<!-- SECTION:NOTES:END -->
+EOF
+out_dup=$("$LINT" --store "$s" 2>&1); rc_dup=$?
+[ "$rc_dup" = 1 ] && grep -qF "lost 1 notes-section line(s) compared with HEAD" <<<"$out_dup" \
+  && ok "case 20k: dropping one copy of a repeated note line reports lost 1" \
+  || bad "case 20k: multiplicity (rc=$rc_dup out=$out_dup)"
+
+# 20l. Ambiguous retitle: two live untracked cards carrying the deleted card's id must not match.
+s="$t/n-l"; notes_store "$s"
+rm "$s/backlog/tasks/task-1 - notes.md"
+for suffix in a b; do
+  cat >"$s/backlog/tasks/task-1 - copy-$suffix.md" <<'EOF'
+---
+id: TASK-1
+title: Ambiguous copy
+status: To Do
+priority: medium
+---
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Only one line.
+<!-- SECTION:NOTES:END -->
+EOF
+done
+out_amb=$("$LINT" --store "$s" 2>&1); rc_amb=$?
+[ "$rc_amb" = 1 ] \
+  && grep -qF "duplicate id TASK-1" <<<"$out_amb" \
+  && ! grep -qF "lost " <<<"$out_amb" \
+  && ok "case 20l: ambiguous retitle (two live cards sharing deleted card id) is not matched" \
+  || bad "case 20l: ambiguous retitle (rc=$rc_amb out=$out_amb)"
+
 exit "$fail"
