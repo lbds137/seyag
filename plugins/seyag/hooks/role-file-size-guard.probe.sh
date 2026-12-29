@@ -1,0 +1,465 @@
+#!/bin/bash
+# Probe for role-file-size-guard (PreToolUse: Bash, Edit|Write|MultiEdit|NotebookEdit).
+# Verifies:
+# - exact UTF-16 rendered-size parity with `claude-role --size --file`
+#   (context line, custom / 0-byte / unreadable preamble, custom sections, due lines, non-BMP)
+# - Write / Edit / MultiEdit / NotebookEdit verdicts (under/over cap, new file, shrink-allowed,
+#   grow-blocked, CRLF, replace_all, unmatched fail-open, non-role, archive, outside role dir)
+# - Bash verdicts (>, >>, >|, &>, &>>, heredocs <<'EOF'/<<EOF/<<-EOF, truncate : >,
+#   sed -i shrink/grow/sandbox-refusal, cp/mv/install incl. dir target & -t, cat big,
+#   tee / tee -a static & dynamic, dynamic/unverifiable writes, cd/VAR/bash -c,
+#   sequential compound appends, quoted '>' false-positive pass, claude-role --note pass)
+# - SYG_ROLE_SIZE_LIMIT (custom, 0, off, OFF, invalid fallback)
+# - run.sh toggles (SYG_DISABLE=role-file-size, SYG_PROFILE=guards, SYG_PROFILE=none, headless)
+# - fail-open on malformed JSON / non-object payloads
+# Usage: bash plugins/seyag/hooks/role-file-size-guard.probe.sh
+
+set -uo pipefail
+export SYG_CONFIG=0
+export PYTHONDONTWRITEBYTECODE=1
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HOOK="$SCRIPT_DIR/role-file-size-guard.sh"
+RUN_SH="$SCRIPT_DIR/run.sh"
+CLAUDE_ROLE="$SCRIPT_DIR/../bin/claude-role"
+
+unset SYG_ROLE_SIZE_LIMIT SYG_ROLE_CONTEXT_LINE SYG_ROLE_PREAMBLE_FILE \
+  SYG_NEEDS_OWNER_SECTION SYG_IN_PERSON_SECTION SYG_ROLE_NOW_EPOCH \
+  SYG_DISABLE SYG_ENABLE SYG_PROFILE SYG_ROLE_HEADLESS CLAUDE_CODE_ENTRYPOINT
+
+fail=0
+ok() { echo "ok:   $1"; }
+bad() { echo "FAIL: $1"; fail=1; }
+
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+export XDG_CACHE_HOME="$TMP/xdg-cache"
+export XDG_STATE_HOME="$TMP/xdg-state"
+ROLES="$TMP/roles"
+OTHER="$TMP/other"
+PROJ="$TMP/proj"
+mkdir -p "$ROLES/archive" "$OTHER" "$PROJ"
+
+ROLE_FILE="$ROLES/alpha.md"
+OVER_FILE="$ROLES/over.md"
+REF_FILE="$ROLES/alpha-reference.md"
+ARCH_NAME_FILE="$ROLES/alpha-handoff-archive-2026-12-29.md"
+ARCH_DIR_FILE="$ROLES/archive/alpha-copy.md"
+OUTSIDE_FILE="$OTHER/beta.md"
+
+make_role() {
+  local path=$1 name=$2 body_len=$3
+  local pad
+  pad=$(python3 -c 'import sys; print("a" * int(sys.argv[1]))' "$body_len")
+  printf -- '---\nrole: %s\nsyg_role: true\n---\n\n## Handoff\n%s\n' "$name" "$pad" > "$path"
+}
+
+run_hook() {
+  local payload=$1
+  shift
+  OUT_FILE="$TMP/out"
+  ERR_FILE="$TMP/err"
+  RC=0
+  printf '%s' "$payload" | env SYG_CONFIG=0 SYG_ROLE_DIR="$ROLES" "$@" bash "$HOOK" >"$OUT_FILE" 2>"$ERR_FILE" || RC=$?
+}
+
+run_via_runsh() {
+  local payload=$1
+  shift
+  OUT_FILE="$TMP/out"
+  ERR_FILE="$TMP/err"
+  RC=0
+  printf '%s' "$payload" | env SYG_CONFIG=0 SYG_ROLE_DIR="$ROLES" CLAUDE_PROJECT_DIR="$PROJ" \
+    "$@" bash "$RUN_SH" role-file-size-guard >"$OUT_FILE" 2>"$ERR_FILE" || RC=$?
+}
+
+expect_allow() {
+  local label=$1
+  if [ "$RC" -eq 0 ] && [ ! -s "$OUT_FILE" ] && [ ! -s "$ERR_FILE" ]; then
+    ok "$label"
+  else
+    bad "$label (expected rc=0 silent; got rc=$RC out=$(cat "$OUT_FILE") err=$(cat "$ERR_FILE"))"
+  fi
+}
+
+expect_block() {
+  local label=$1 needle=${2:-}
+  if [ "$RC" -eq 2 ] && [ -s "$ERR_FILE" ]; then
+    if [ -z "$needle" ] || grep -qF -- "$needle" "$ERR_FILE"; then
+      ok "$label"
+    else
+      bad "$label (rc=2 but stderr missing '$needle': $(cat "$ERR_FILE"))"
+    fi
+  else
+    bad "$label (expected rc=2 with stderr; got rc=$RC err=$(cat "$ERR_FILE"))"
+  fi
+}
+
+write_payload() {
+  jq -nc --arg p "$1" --arg c "$2" --arg d "${3:-$PROJ}" \
+    '{tool_name: "Write", tool_input: {file_path: $p, content: $c}, cwd: $d}'
+}
+
+edit_payload() {
+  jq -nc --arg p "$1" --arg o "$2" --arg n "$3" --argjson ra "${4:-false}" --arg d "${5:-$PROJ}" \
+    '{tool_name: "Edit", tool_input: {file_path: $p, old_string: $o, new_string: $n, replace_all: $ra}, cwd: $d}'
+}
+
+bash_payload() {
+  jq -nc --arg c "$1" --arg d "${2:-$PROJ}" \
+    '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}'
+}
+
+# --- Seed fixtures ---
+make_role "$ROLE_FILE" "Alpha" 200
+make_role "$OVER_FILE" "Over" 10200
+printf -- '---\nupdated: 2026-12-29\n---\n\nReference notes\n' > "$REF_FILE"
+make_role "$ARCH_NAME_FILE" "Alpha" 100
+make_role "$ARCH_DIR_FILE" "Alpha" 100
+make_role "$OUTSIDE_FILE" "Beta" 100
+
+BIG_10K=$(python3 -c 'print("x" * 10000)')
+BIG_3K=$(python3 -c 'print("y" * 3000)')
+BIG_6K=$(python3 -c 'print("z" * 6000)')
+
+# --- 1. Exact parity with claude-role --size --file ---
+check_parity() {
+  local label=$1 file=$2
+  shift 2
+  local cr_out cr_n cr_exact_limit hook_n
+  cr_out=$(env SYG_CONFIG=0 SYG_ROLE_DIR="$ROLES" "$@" bash "$CLAUDE_ROLE" --size --file "$file" 2>/dev/null)
+  cr_n=$(sed -n 's/^[^:]*: \([0-9][0-9]*\)\/[0-9][0-9]* .*/\1/p' <<<"$cr_out")
+  if [ -z "$cr_n" ]; then
+    bad "$label (could not parse claude-role --size output: $cr_out)"
+    return
+  fi
+  local content
+  content=$(cat "$file"; printf x); content=${content%x}
+  # At limit == cr_n: Write same content must ALLOW.
+  run_hook "$(write_payload "$file" "$content")" "$@" SYG_ROLE_SIZE_LIMIT="$cr_n"
+  if [ "$RC" -ne 0 ]; then
+    bad "$label (expected allow at exact limit=$cr_n; got rc=$RC err=$(cat "$ERR_FILE"))"
+    return
+  fi
+  # At limit == cr_n - 1: Write same content must BLOCK and report exact cr_n.
+  cr_exact_limit=$((cr_n - 1))
+  run_hook "$(write_payload "$file" "$content")" "$@" SYG_ROLE_SIZE_LIMIT="$cr_exact_limit"
+  hook_n=$(sed -n 's/.* \([0-9][0-9]*\)\/[0-9][0-9]*.*/\1/p' "$ERR_FILE" | head -n 1)
+  if [ "$RC" -eq 2 ] && [ "$hook_n" = "$cr_n" ]; then
+    ok "$label (exact parity: $cr_n UTF-16 units)"
+  else
+    bad "$label (expected rc=2 reporting $cr_n; got rc=$RC hook_n=$hook_n err=$(cat "$ERR_FILE"))"
+  fi
+}
+
+PARITY_FILE="$TMP/roles/parity.md"
+cat > "$PARITY_FILE" <<'EOF'
+---
+role: ParityRole
+syg_role: true
+---
+
+## Next
+- Check due item (due 2026-01-01 09:00)
+
+## Handoff
+Emoji check: 😀🚀 and accented: café
+EOF
+CUSTOM_TPL="$TMP/custom-tpl.md"
+printf '[Custom] {role} @ {path} ({needs} / {in_person})\n\n' > "$CUSTOM_TPL"
+ZERO_TPL="$TMP/zero-tpl.md"
+: > "$ZERO_TPL"
+MISSING_TPL="$TMP/no-such-tpl.md"
+
+check_parity "parity: default preamble" "$PARITY_FILE"
+check_parity "parity: context line + custom sections + due lines" "$PARITY_FILE" \
+  SYG_ROLE_CONTEXT_LINE="Host banner line" \
+  SYG_NEEDS_OWNER_SECTION="Owner Queue" \
+  SYG_IN_PERSON_SECTION="At Desk" \
+  SYG_ROLE_NOW_EPOCH="1800000000"
+check_parity "parity: custom SYG_ROLE_PREAMBLE_FILE" "$PARITY_FILE" \
+  SYG_ROLE_PREAMBLE_FILE="$CUSTOM_TPL"
+check_parity "parity: readable 0-byte SYG_ROLE_PREAMBLE_FILE" "$PARITY_FILE" \
+  SYG_ROLE_PREAMBLE_FILE="$ZERO_TPL"
+check_parity "parity: unreadable SYG_ROLE_PREAMBLE_FILE falls back to default" "$PARITY_FILE" \
+  SYG_ROLE_PREAMBLE_FILE="$MISSING_TPL"
+
+# --- 2. Write / Edit / MultiEdit / NotebookEdit ---
+run_hook "$(write_payload "$ROLE_FILE" $'---\nrole: Alpha\nsyg_role: true\n---\n\nShort body\n')"
+expect_allow "Write under limit allows"
+
+run_hook "$(write_payload "$ROLE_FILE" $'---\nrole: Alpha\nsyg_role: true\n---\n\n'"$BIG_10K"$'\n')"
+expect_block "Write over limit blocks" "role-file-size-guard"
+
+NEW_ROLE="$ROLES/brand-new.md"
+run_hook "$(write_payload "$NEW_ROLE" $'---\nrole: BrandNew\nsyg_role: true\n---\n\n'"$BIG_10K"$'\n')"
+expect_block "Write creating new role file over limit blocks" "brand-new.md"
+
+run_hook "$(write_payload "$OVER_FILE" $'---\nrole: Over\nsyg_role: true\n---\n\n'"$(python3 -c 'print("a" * 10100)')"$'\n')"
+expect_allow "Write shrinking already-over-limit role file allows"
+
+run_hook "$(write_payload "$OVER_FILE" $'---\nrole: Over\nsyg_role: true\n---\n\n'"$(python3 -c 'print("a" * 10250)')"$'\n')"
+expect_block "Write growing already-over-limit role file blocks" "over.md"
+
+OVER_CONTENT=$(cat "$OVER_FILE"; printf x); OVER_CONTENT=${OVER_CONTENT%x}
+run_hook "$(write_payload "$OVER_FILE" "$OVER_CONTENT")"
+expect_block "Write unchanged already-over-limit role file blocks" "over.md"
+
+run_hook "$(write_payload "$REF_FILE" "$BIG_10K$BIG_10K")"
+expect_allow "Write non-role markdown in role dir allows"
+
+run_hook "$(write_payload "$ARCH_NAME_FILE" "$BIG_10K$BIG_10K")"
+expect_allow "Write dated archive filename in role dir allows"
+
+run_hook "$(write_payload "$ARCH_DIR_FILE" "$BIG_10K$BIG_10K")"
+expect_allow "Write file inside archive subdir allows"
+
+run_hook "$(write_payload "$OUTSIDE_FILE" $'---\nrole: Beta\nsyg_role: true\n---\n\n'"$BIG_10K"$'\n')"
+expect_allow "Write role-shaped file outside SYG_ROLE_DIR allows"
+
+# Edit
+run_hook "$(edit_payload "$ROLE_FILE" "aaaa" "bbbb")"
+expect_allow "Edit under limit allows"
+
+run_hook "$(edit_payload "$ROLE_FILE" "aaaa" "$BIG_10K")"
+expect_block "Edit pushing over limit blocks" "alpha.md"
+
+run_hook "$(edit_payload "$OVER_FILE" "aaaaaaaaaa" "a")"
+expect_allow "Edit shrinking already-over-limit file allows"
+
+run_hook "$(edit_payload "$ROLE_FILE" "no-such-match-xyz" "$BIG_10K")"
+expect_allow "Edit unmatched old_string fails open"
+
+# Edit with replace_all
+REP_FILE="$ROLES/rep.md"
+printf -- '---\nrole: Rep\nsyg_role: true\n---\n\n@@ @@ @@ @@ @@\n' > "$REP_FILE"
+run_hook "$(edit_payload "$REP_FILE" "@@" "$(python3 -c 'print("w" * 2000)')" true)"
+expect_block "Edit replace_all pushing over limit blocks" "rep.md"
+
+# Edit with CRLF preservation
+CRLF_FILE="$ROLES/crlf.md"
+printf -- '---\r\nrole: Crlf\r\nsyg_role: true\r\n---\r\n\r\nLINE\r\n' > "$CRLF_FILE"
+CRLF_BASE=$(env SYG_CONFIG=0 SYG_ROLE_DIR="$ROLES" bash "$CLAUDE_ROLE" --size --file "$CRLF_FILE" 2>/dev/null | sed -n 's/^[^:]*: \([0-9][0-9]*\)\/.*/\1/p')
+run_hook "$(edit_payload "$CRLF_FILE" "LINE" $'LINE\r\nLINE\r\nLINE')" SYG_ROLE_SIZE_LIMIT="$((CRLF_BASE + 11))"
+expect_block "Edit CRLF counts \\r\\n accurately (blocks at base+11)" "crlf.md"
+run_hook "$(edit_payload "$CRLF_FILE" "LINE" $'LINE\r\nLINE\r\nLINE')" SYG_ROLE_SIZE_LIMIT="$((CRLF_BASE + 12))"
+expect_allow "Edit CRLF counts \\r\\n accurately (allows at base+12)"
+
+# MultiEdit
+ME_PAYLOAD=$(jq -nc --arg p "$ROLE_FILE" --arg d "$PROJ" --arg a "$BIG_6K" --arg b "$BIG_6K" \
+  '{tool_name: "MultiEdit", tool_input: {file_path: $p, edits: [{old_string: "aaaa", new_string: $a}, {old_string: "## Handoff", new_string: ("## Handoff\n" + $b)}]}, cwd: $d}')
+run_hook "$ME_PAYLOAD"
+expect_block "MultiEdit combined growth over limit blocks" "alpha.md"
+
+ME_SEQ_PAYLOAD=$(jq -nc --arg p "$ROLE_FILE" --arg d "$PROJ" --arg a "$BIG_6K" --arg b "small" \
+  '{tool_name: "MultiEdit", tool_input: {file_path: $p, edits: [{old_string: "aaaa", new_string: $a}, {old_string: $a, new_string: $b}]}, cwd: $d}')
+run_hook "$ME_SEQ_PAYLOAD"
+expect_allow "MultiEdit net under limit allows"
+
+# NotebookEdit passes
+NB_PAYLOAD=$(jq -nc --arg p "$ROLE_FILE" --arg d "$PROJ" --arg c "$BIG_10K" \
+  '{tool_name: "NotebookEdit", tool_input: {notebook_path: $p, new_source: $c}, cwd: $d}')
+run_hook "$NB_PAYLOAD"
+expect_allow "NotebookEdit passes"
+
+# --- 3. Bash writes ---
+# Redirects: >, >>, >|, &>, &>>
+run_hook "$(bash_payload "echo small >> '$ROLE_FILE'")"
+expect_allow "Bash small append allows"
+
+run_hook "$(bash_payload "printf '%s\n' '$BIG_10K' > '$ROLE_FILE'")"
+expect_block "Bash > over limit blocks" "alpha.md"
+
+run_hook "$(bash_payload "echo '$BIG_10K' >> '$ROLE_FILE'")"
+expect_block "Bash >> over limit blocks" "alpha.md"
+
+run_hook "$(bash_payload "echo '$BIG_10K' >| '$ROLE_FILE'")"
+expect_block "Bash >| over limit blocks" "alpha.md"
+
+run_hook "$(bash_payload "echo '$BIG_10K' &> '$ROLE_FILE'")"
+expect_block "Bash &> over limit blocks" "alpha.md"
+
+run_hook "$(bash_payload "echo '$BIG_10K' &>> '$ROLE_FILE'")"
+expect_block "Bash &>> over limit blocks" "alpha.md"
+
+# Truncate
+run_hook "$(bash_payload ": > '$OVER_FILE'")"
+expect_allow "Bash truncate : > over-limit role file allows"
+
+# Static heredocs
+run_hook "$(bash_payload "cat <<'EOF' > '$ROLE_FILE'
+---
+role: Alpha
+syg_role: true
+---
+$BIG_10K
+EOF")"
+expect_block "Bash single-quoted heredoc over limit blocks" "alpha.md"
+
+run_hook "$(bash_payload "cat <<EOF > '$ROLE_FILE'
+---
+role: Alpha
+syg_role: true
+---
+$BIG_10K
+EOF")"
+expect_block "Bash unquoted static heredoc over limit blocks" "alpha.md"
+
+run_hook "$(bash_payload "cat <<-EOF > '$ROLE_FILE'
+	---
+	role: Alpha
+	syg_role: true
+	---
+	$BIG_10K
+	EOF")"
+expect_block "Bash tab-stripped <<-EOF heredoc over limit blocks" "alpha.md"
+
+run_hook "$(bash_payload "cat <<'EOF' > '$ROLE_FILE'
+---
+role: Alpha
+syg_role: true
+---
+short
+EOF")"
+expect_allow "Bash static heredoc under limit allows"
+
+# sed -i
+run_hook "$(bash_payload "sed -i 's/aaaaaaaaaa/a/' '$OVER_FILE'")"
+expect_allow "Bash sed -i shrinking over-limit role file allows"
+
+run_hook "$(bash_payload "sed -i 's/aaaa/$BIG_10K/' '$ROLE_FILE'")"
+expect_block "Bash sed -i growing over limit blocks" "alpha.md"
+
+run_hook "$(bash_payload "sed -i 'w $TMP/side' '$ROLE_FILE'")"
+expect_block "Bash sed -i sandbox refusal (w) blocks" "alpha.md"
+
+# cp / mv / install (file, dir target, -t DIR)
+BIG_SRC="$TMP/big-src.md"
+SMALL_SRC="$TMP/small-src.md"
+printf -- '---\nrole: Alpha\nsyg_role: true\n---\n\n%s\n' "$BIG_10K" > "$BIG_SRC"
+printf -- '---\nrole: Alpha\nsyg_role: true\n---\n\nsmall\n' > "$SMALL_SRC"
+ALPHA_BIG_SRC="$TMP/alpha.md"
+cp "$BIG_SRC" "$ALPHA_BIG_SRC"
+
+run_hook "$(bash_payload "cp '$BIG_SRC' '$ROLE_FILE'")"
+expect_block "Bash cp big file over role blocks" "alpha.md"
+
+run_hook "$(bash_payload "cp '$SMALL_SRC' '$ROLE_FILE'")"
+expect_allow "Bash cp small file over role allows"
+
+run_hook "$(bash_payload "mv '$BIG_SRC' '$ROLE_FILE'")"
+expect_block "Bash mv big file over role blocks" "alpha.md"
+
+run_hook "$(bash_payload "install -m 644 '$BIG_SRC' '$ROLE_FILE'")"
+expect_block "Bash install big file over role blocks" "alpha.md"
+
+run_hook "$(bash_payload "cp '$ALPHA_BIG_SRC' '$ROLES/'")"
+expect_block "Bash cp big file into role dir target blocks" "alpha.md"
+
+run_hook "$(bash_payload "cp -t '$ROLES' '$ALPHA_BIG_SRC'")"
+expect_block "Bash cp -t role dir blocks" "alpha.md"
+
+# cat big > / >>
+run_hook "$(bash_payload "cat '$BIG_SRC' > '$ROLE_FILE'")"
+expect_block "Bash cat big > role blocks" "alpha.md"
+
+run_hook "$(bash_payload "cat '$BIG_SRC' >> '$ROLE_FILE'")"
+expect_block "Bash cat big >> role blocks" "alpha.md"
+
+# tee / tee -a
+run_hook "$(bash_payload "cat <<'EOF' | tee '$ROLE_FILE'
+---
+role: Alpha
+syg_role: true
+---
+$BIG_10K
+EOF")"
+expect_block "Bash heredoc | tee over limit blocks" "alpha.md"
+
+run_hook "$(bash_payload "echo '$BIG_10K' | tee -a '$ROLE_FILE'")"
+expect_block "Bash echo big | tee -a over limit blocks" "alpha.md"
+
+run_hook "$(bash_payload "echo tiny | tee -a '$ROLE_FILE'")"
+expect_allow "Bash echo tiny | tee -a allows"
+
+run_hook "$(bash_payload "some_unknown_cmd | tee -a '$ROLE_FILE'")"
+expect_block "Bash dynamic pipe | tee -a blocks as unverifiable" "unverifiable"
+
+# Dynamic / unverifiable writes
+run_hook "$(bash_payload "some_unknown_cmd >> '$ROLE_FILE'")"
+expect_block "Bash dynamic cmd >> role blocks as unverifiable" "unverifiable"
+
+run_hook "$(bash_payload 'echo "$UNKNOWN_VAR" >> '"'$ROLE_FILE'")"
+expect_block "Bash unknown var echo >> role blocks as unverifiable" "unverifiable"
+
+run_hook "$(bash_payload "some_unknown_cmd >> '$REF_FILE'")"
+expect_allow "Bash dynamic cmd >> non-role ref file allows"
+
+# cd, VAR, bash -c
+run_hook "$(bash_payload "cd '$ROLES' && echo '$BIG_10K' >> alpha.md")"
+expect_block "Bash cd + relative redirect blocks" "alpha.md"
+
+run_hook "$(bash_payload "R='$ROLE_FILE'; echo '$BIG_10K' >> \"\$R\"")"
+expect_block "Bash VAR expansion redirect blocks" "alpha.md"
+
+run_hook "$(bash_payload "bash -c \"echo '$BIG_10K' >> '$ROLE_FILE'\"")"
+expect_block "Bash wrapped bash -c redirect blocks" "alpha.md"
+
+# Sequential compound appends crossing limit on second step
+run_hook "$(bash_payload "echo '$BIG_6K' >> '$ROLE_FILE' && echo '$BIG_6K' >> '$ROLE_FILE'")"
+expect_block "Bash sequential compound appends crossing limit blocks" "alpha.md"
+
+# Quoted '>' false-positive pass
+run_hook "$(bash_payload "echo '>$ROLE_FILE'")"
+expect_allow "Bash quoted redirect string allows"
+
+# claude-role --note passes
+run_hook "$(bash_payload "claude-role --note 'routine note'")"
+expect_allow "Bash claude-role --note allows"
+
+# --- 4. SYG_ROLE_SIZE_LIMIT knob ---
+run_hook "$(write_payload "$ROLE_FILE" $'---\nrole: Alpha\nsyg_role: true\n---\n\n'"$BIG_3K"$'\n')" SYG_ROLE_SIZE_LIMIT=2500
+expect_block "SYG_ROLE_SIZE_LIMIT=2500 blocks 3k body" "2500"
+
+run_hook "$(write_payload "$ROLE_FILE" $'---\nrole: Alpha\nsyg_role: true\n---\n\n'"$BIG_10K"$'\n')" SYG_ROLE_SIZE_LIMIT=0
+expect_allow "SYG_ROLE_SIZE_LIMIT=0 disables guard"
+
+run_hook "$(write_payload "$ROLE_FILE" $'---\nrole: Alpha\nsyg_role: true\n---\n\n'"$BIG_10K"$'\n')" SYG_ROLE_SIZE_LIMIT=off
+expect_allow "SYG_ROLE_SIZE_LIMIT=off disables guard"
+
+run_hook "$(write_payload "$ROLE_FILE" $'---\nrole: Alpha\nsyg_role: true\n---\n\n'"$BIG_10K"$'\n')" SYG_ROLE_SIZE_LIMIT=OFF
+expect_allow "SYG_ROLE_SIZE_LIMIT=OFF disables guard"
+
+run_hook "$(write_payload "$ROLE_FILE" $'---\nrole: Alpha\nsyg_role: true\n---\n\n'"$BIG_10K"$'\n')" SYG_ROLE_SIZE_LIMIT=abc
+expect_block "SYG_ROLE_SIZE_LIMIT=abc falls back to 10000" "/10000"
+
+run_hook "$(write_payload "$ROLE_FILE" $'---\nrole: Alpha\nsyg_role: true\n---\n\n'"$BIG_10K"$'\n')" SYG_ROLE_SIZE_LIMIT=-5
+expect_block "SYG_ROLE_SIZE_LIMIT=-5 falls back to 10000" "/10000"
+
+# --- 5. run.sh toggles ---
+BIG_WRITE_PAYLOAD=$(write_payload "$ROLE_FILE" $'---\nrole: Alpha\nsyg_role: true\n---\n\n'"$BIG_10K"$'\n')
+
+run_via_runsh "$BIG_WRITE_PAYLOAD" SYG_DISABLE=role-file-size
+expect_allow "run.sh SYG_DISABLE=role-file-size disables hook"
+
+run_via_runsh "$BIG_WRITE_PAYLOAD" SYG_PROFILE=guards
+expect_block "run.sh SYG_PROFILE=guards keeps hook enabled" "role-file-size-guard"
+
+run_via_runsh "$BIG_WRITE_PAYLOAD" SYG_PROFILE=none
+expect_allow "run.sh SYG_PROFILE=none disables hook"
+
+run_via_runsh "$BIG_WRITE_PAYLOAD" SYG_ROLE_HEADLESS=1
+expect_block "run.sh SYG_ROLE_HEADLESS=1 keeps hook enabled" "role-file-size-guard"
+
+# --- 6. Fail-open on malformed JSON / non-object ---
+run_hook "{not valid json"
+expect_allow "Malformed JSON fails open"
+
+run_hook '["list", "not", "dict"]'
+expect_allow "Non-object JSON payload fails open"
+
+if [ "$fail" -eq 0 ]; then
+  echo "PASS: role-file-size-guard.probe.sh"
+  exit 0
+fi
+exit 1

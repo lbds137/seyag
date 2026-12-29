@@ -48,6 +48,7 @@ The columns say what the wiring and the adapter carry for each event; tool match
 | `pr-merge-review-check` | guards-pr | PreToolUse | yes | yes | no |
 | `pr-body-ref-gate` | guards-pr | PreToolUse | yes | yes | no |
 | `pr-parity-gate` | pr-parity | PreToolUse | yes | yes | no |
+| `role-file-size-guard` | role-file-size | PreToolUse | yes | yes | no |
 | `dispatch-posture-gate` | dispatch | PreToolUse | yes | yes | no |
 | `clock-stamp-guard` | clock-stamp | PreToolUse | yes | yes | no |
 | `section-write-guard` | section-write | PreToolUse | yes | yes | no |
