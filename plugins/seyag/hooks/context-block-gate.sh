@@ -62,7 +62,9 @@
 #   newline or CR — even inside quotes — is blocked. Chain splitting rejects
 #   lengths over 8192 characters, unclosed quotes, trailing backslashes,
 #   $'...' / $"..." quoting, single &, ;;, ;&, &&&, &&;, and empty segments.
-#   Quotes and backslashes are stripped before checking acting/writing flags.
+#   Quotes and backslashes are stripped before checking acting/writing flags;
+#   brace and parameter expansions (e.g. {-delete,-print}, ${VAR:+--output=…})
+#   are not modelled (the threat model is accidental writes, not an adversary).
 # - SYG_CONTEXT_BLOCK_PATHS globs are matched literally with bash [[ == ]],
 #   extglob off: one glob pattern per colon-separated entry, no ~ or $HOME
 #   expansion, so machine config writes absolute patterns. A file_path
@@ -498,9 +500,12 @@ ask_pass() {
 # unquoted `;` or `&&`. Returns 1 on unsafe or ambiguous syntax: length > 8192,
 # unclosed quotes, trailing backslash, `$'...'`/`$"..."`, single `&`, `;;`,
 # `;&`, `&&&`, `&&;`, or any empty/whitespace-only segment. Pure bash, no forks.
+# Python splitters live in hooks/lib/shell_quotes.py and
+# hooks/lib/delete_commands.py; this pure-bash copy avoids a Python fork per
+# tool call on the PreToolUse path. Update quote rules in all three together.
 READER_SEGS=()
 split_reader_chain() {
-    local cmd=$1 len i=0 quote="" seg="" c next after
+    local LC_ALL=C cmd=$1 len i=0 quote="" seg="" c next after
     READER_SEGS=()
     len=${#cmd}
     [ "$len" -le 8192 ] || return 1
