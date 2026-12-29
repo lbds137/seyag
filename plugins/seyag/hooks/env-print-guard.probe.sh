@@ -1077,6 +1077,12 @@ expect_allow "sed -i .env" "sed -i 's/A/B/' .env"
 expect_allow "sed -i.bak .env" "sed -i.bak 's/A/B/' .env"
 expect_allow "sed --in-place .env" "sed --in-place 's/A/B/' .env"
 expect_allow "sed -ni .env" "sed -ni '1,5p' .env"
+expect_allow "sed redaction on file (L1)" "sed 's/=.*//' .env"
+expect_allow "sed redaction with g flag (L2)" "sed 's/=.*/X/g' .env"
+expect_deny "sed redaction plus ;n leaks (L2)" "cat .env | sed 's/=.*/X/;n'" "prints a secrets file"
+expect_deny "bat .env (L3)" "bat .env" "'bat' on '.env'"
+expect_deny "batcat ~/.netrc (L3)" "batcat ~/.netrc" "contents into the transcript"
+expect_deny "tail -f .env (L3)" "tail -f .env" "'tail' on '.env'"
 expect_allow "sed .env.example" "sed -n '1,5p' .env.example"
 expect_allow "sed replacing .env in README" "sed 's/\\.env/x/' README.md"
 expect_allow "sed .env > /tmp/out" "sed -n 'p' .env > /tmp/out"
@@ -1142,6 +1148,20 @@ expect_deny 'f=.env; jq . "$f"' 'f=.env; jq . "$f"' "bulk jq filter"
 # shellcheck disable=SC2016
 expect_deny 'cat "${ENV_FILE:-.env}"' 'cat "${ENV_FILE:-.env}"' "prints a secrets file"
 # shellcheck disable=SC2016
+expect_deny 'cat "${ENV_FILE:=.env}"' 'cat "${ENV_FILE:=.env}"' "prints a secrets file"
+# shellcheck disable=SC2016
+expect_deny 'cat "${ENV_FILE=.env}"' 'cat "${ENV_FILE=.env}"' "prints a secrets file"
+# shellcheck disable=SC2016
+expect_allow 'cat "${ENV_FILE:=.env.example}"' 'cat "${ENV_FILE:=.env.example}"'
+# shellcheck disable=SC2016
+expect_allow 'f=.env; read f <<< x; cat "$f"' 'f=.env; read f <<< x; cat "$f"'
+# shellcheck disable=SC2016
+expect_allow 'f=.env; mapfile f < x; cat "$f"' 'f=.env; mapfile f < x; cat "$f"'
+# shellcheck disable=SC2016
+expect_deny 'f=.env; declare -p f; cat "$f"' 'f=.env; declare -p f; cat "$f"' "prints a secrets file"
+# shellcheck disable=SC2016
+expect_deny 'f=.env; declare -f fn; cat "$f"' 'f=.env; declare -f fn; cat "$f"' "prints a secrets file"
+# shellcheck disable=SC2016
 expect_deny 'f=.env; f+=.local; cat "$f"' 'f=.env; f+=.local; cat "$f"' "prints a secrets file"
 # shellcheck disable=SC2016
 expect_deny 'f=~/.netrc; cat "$f"' 'f=~/.netrc; cat "$f"' "prints a secrets file"
@@ -1179,6 +1199,9 @@ expect_deny "cat aws.pem" "cat aws.pem" "contents into the transcript"
 expect_deny "cat client.p12" "cat client.p12" "contents into the transcript"
 expect_deny "cat cert.pfx" "cat cert.pfx" "contents into the transcript"
 expect_deny "cat AuthKey.p8" "cat AuthKey.p8" "contents into the transcript"
+expect_deny "cat app.jks" "cat app.jks" "contents into the transcript"
+expect_deny "cat prod.keystore" "cat prod.keystore" "contents into the transcript"
+expect_deny "cat deploy.ppk" "cat deploy.ppk" "contents into the transcript"
 expect_deny "head server.KEY" "head server.KEY" "contents into the transcript"
 expect_deny "rg password ~/.netrc" "rg password ~/.netrc" "contents into the transcript"
 expect_allow "cat id_rsa.pub" "cat id_rsa.pub"
@@ -1282,6 +1305,7 @@ read_tool_case() { # read_tool_case <want-rc> <label> <file_path> [needle]
 }
 read_tool_case 2 "Read .netrc" /home/user/.netrc "contents into the transcript"
 read_tool_case 2 "Read ~/.ssh/id_rsa" /home/user/.ssh/id_rsa "contents into the transcript"
+read_tool_case 2 "Read nested ~/.ssh/keys/id_deploy (M3)" /home/user/.ssh/keys/id_deploy "contents into the transcript"
 read_tool_case 2 "Read server.key" /tmp/proj/server.key "contents into the transcript"
 read_tool_case 2 "Read privkey.pem" /tmp/proj/privkey.pem "contents into the transcript"
 read_tool_case 0 "Read id_rsa.pub" /home/user/.ssh/id_rsa.pub
@@ -1302,14 +1326,16 @@ grep_tool_case() { # grep_tool_case <want-rc> <label> <tool_input_json> [needle]
   fi
 }
 grep_tool_case 2 "Grep content .env" '{"pattern":"KEY","path":"/tmp/proj/.env","output_mode":"content"}' "Grep tool on '/tmp/proj/.env'"
-grep_tool_case 2 "Grep default mode .env" '{"pattern":"KEY","path":"/tmp/proj/.env"}' "Grep tool on '/tmp/proj/.env'"
-grep_tool_case 2 "Grep .netrc" '{"pattern":"password","path":"/home/user/.netrc"}' "contents into the transcript"
-grep_tool_case 2 "Grep id_rsa" '{"pattern":"BEGIN","path":"/home/user/.ssh/id_rsa"}' "contents into the transcript"
-grep_tool_case 2 "Grep server.key" '{"pattern":"BEGIN","path":"/tmp/proj/server.key"}' "contents into the transcript"
-grep_tool_case 2 "Grep glob *.env" '{"pattern":"KEY","glob":"*.env"}' "Grep tool on '*.env'"
-grep_tool_case 2 "Grep glob **/.env*" '{"pattern":"KEY","glob":"**/.env*"}' "Grep tool on '**/.env*'"
-grep_tool_case 2 "Grep glob *.key" '{"pattern":"BEGIN","glob":"*.key"}' "Grep tool on '*.key'"
-grep_tool_case 2 "Grep glob {.env,README.md}" '{"pattern":"KEY","glob":"{.env,README.md}"}' "Grep tool on '{.env,README.md}'"
+grep_tool_case 0 "Grep default mode .env (M1)" '{"pattern":"KEY","path":"/tmp/proj/.env"}'
+grep_tool_case 2 "Grep .netrc" '{"pattern":"password","path":"/home/user/.netrc","output_mode":"content"}' "contents into the transcript"
+grep_tool_case 2 "Grep id_rsa" '{"pattern":"BEGIN","path":"/home/user/.ssh/id_rsa","output_mode":"content"}' "contents into the transcript"
+grep_tool_case 2 "Grep server.key" '{"pattern":"BEGIN","path":"/tmp/proj/server.key","output_mode":"content"}' "contents into the transcript"
+grep_tool_case 2 "Grep glob *.env" '{"pattern":"KEY","glob":"*.env","output_mode":"content"}' "Grep tool on '*.env'"
+grep_tool_case 2 "Grep glob **/.env*" '{"pattern":"KEY","glob":"**/.env*","output_mode":"content"}' "Grep tool on '**/.env*'"
+grep_tool_case 2 "Grep glob *.key" '{"pattern":"BEGIN","glob":"*.key","output_mode":"content"}' "Grep tool on '*.key'"
+grep_tool_case 2 "Grep glob {.env,README.md}" '{"pattern":"KEY","glob":"{.env,README.md}","output_mode":"content"}' "Grep tool on '{.env,README.md}'"
+grep_tool_case 2 "Grep brace glob *.{env,pem} (M3)" '{"pattern":"KEY","glob":"*.{env,pem}","output_mode":"content"}' "Grep tool on '*.{env,pem}'"
+grep_tool_case 2 "Grep brace glob *.{key,txt} (M3)" '{"pattern":"BEGIN","glob":"*.{key,txt}","output_mode":"content"}' "Grep tool on '*.{key,txt}'"
 grep_tool_case 0 "Grep files_with_matches .env" '{"pattern":"KEY","path":"/tmp/proj/.env","output_mode":"files_with_matches"}'
 grep_tool_case 0 "Grep count .env" '{"pattern":"KEY","path":"/tmp/proj/.env","output_mode":"count"}'
 grep_tool_case 0 "Grep .env.example" '{"pattern":"KEY","path":"/tmp/proj/.env.example"}'
@@ -1358,8 +1384,12 @@ grep_py_starts_case() { # grep_py_starts_case <none|some> <label> <tool_input_js
 }
 grep_py_starts_case none "an ordinary Grep starts no python" '{"pattern":"foo","path":"/tmp/proj/src"}'
 grep_py_starts_case none "a Grep files_with_matches on .env starts no python" '{"pattern":"KEY","path":"/tmp/proj/.env","output_mode":"files_with_matches"}'
+grep_py_starts_case none "a Grep default mode on .env starts no python (M1)" '{"pattern":"KEY","path":"/tmp/proj/.env"}'
 grep_py_starts_case some "a Grep content on .env starts python" '{"pattern":"KEY","path":"/tmp/proj/.env","output_mode":"content"}'
-grep_py_starts_case some "a Grep with glob *.env starts python" '{"pattern":"KEY","glob":"*.env"}'
+grep_py_starts_case some "a Grep with glob *.env starts python" '{"pattern":"KEY","glob":"*.env","output_mode":"content"}'
+grep_py_starts_case some "a Grep brace glob *.{env,pem} starts python (M3)" '{"pattern":"KEY","glob":"*.{env,pem}","output_mode":"content"}'
+grep_py_starts_case some "a Grep brace glob *.{key,txt} starts python (M3)" '{"pattern":"BEGIN","glob":"*.{key,txt}","output_mode":"content"}'
+py_starts_case some "a Read of nested ~/.ssh/keys/id_deploy starts python (M3)" /home/user/.ssh/keys/id_deploy
 
 # --- Equivalence: batch vs single ---
 EQ_KIND=()

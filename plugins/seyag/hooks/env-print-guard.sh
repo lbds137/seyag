@@ -67,8 +67,8 @@
 #          captured.
 #      The same file names are refused to the `Read` and `Grep` tools
 #      (events.json wires this hook on `Read|Grep` too; `Grep` passes
-#      `output_mode` `files_with_matches` and `count`); their messages name the
-#      shell routes, since a tool call has no command to prefix.
+#      omitted/`files_with_matches`/`count` `output_mode`); their messages name
+#      the shell routes, since a tool call has no command to prefix.
 #
 # Accepted gaps:
 #   - bare `export`, `export -p`, bare `declare`, `declare -x`, `declare -p`,
@@ -82,6 +82,8 @@
 #     holds a secret file without naming it, variables set in an earlier tool
 #     call or from command substitution, a captured value that is then echoed
 #     (`echo "$(cat .env)"`), and other file-reading tools;
+#   - `awk -F= '{print $1}'` stays denied (shape 1's rule: continuation lines
+#     of multi-line values carry no `=` and pass whole; use `cut -s -d= -f1`);
 #   - the jq check is an allowlist of provably-narrow shapes; aggregation
 #     filters (`to_entries`, `{env}`, `..`, `del(...)`, comma lists) deny even
 #     when their intent looks narrow;
@@ -215,8 +217,8 @@ TRUSTED_VARS="${SYG_EPG_TRUSTED_VARS:-}"
 # The command words are lowercase only; secret file names count in any case.
 _ADMIT_RE='(^|[^A-Za-z0-9_])(env|printenv|set|jq)([^A-Za-z0-9_]|$)|\.[eE][nN][vV]([^A-Za-z0-9_]|$)|[._][nN][eE][tT][rR][cC]([^A-Za-z0-9_]|$)|\.([pP][eE][mM]|[kK][eE][yY]|[pP]12|[pP][fF][xX]|[pP]8|[jJ][kK][sS]|[kK][eE][yY][sS][tT][oO][rR][eE]|[pP][pP][kK])([^A-Za-z0-9_]|$)|(^|[^A-Za-z0-9_])[iI][dD]_([rR][sS][aA]|[eE][dD]25519|[eE][cC][dD][sS][aA]|[dD][sS][aA])([^A-Za-z0-9]|$)|\.[sS][sS][hH]/'
 _SECRET_BASE_RE='\.[eE][nN][vV]|^[._][nN][eE][tT][rR][cC](\.|$)|\.([pP][eE][mM]|[kK][eE][yY]|[pP]12|[pP][fF][xX]|[pP]8|[jJ][kK][sS]|[kK][eE][yY][sS][tT][oO][rR][eE]|[pP][pP][kK])\*?$|^[iI][dD]_([rR][sS][aA]|[eE][dD]25519|[eE][cC][dD][sS][aA]|[dD][sS][aA])'
-_SECRET_SSH_RE='(^|/)\.[sS][sS][hH]/([iI][dD]_|[iI][dD][eE][nN][tT][iI][tT][yY]$)'
-_SECRET_GLOB_RE='\.[eE][nN][vV]|[._][nN][eE][tT][rR][cC]|\.([pP][eE][mM]|[kK][eE][yY]|[pP]12|[pP][fF][xX]|[pP]8|[jJ][kK][sS]|[kK][eE][yY][sS][tT][oO][rR][eE]|[pP][pP][kK])([^A-Za-z0-9_]|$)|[iI][dD]_([rR][sS][aA]|[eE][dD]25519|[eE][cC][dD][sS][aA]|[dD][sS][aA])|\.[sS][sS][hH]/'
+_SECRET_SSH_RE='(^|/)\.[sS][sS][hH]/(.*/)?([iI][dD]_|[iI][dD][eE][nN][tT][iI][tT][yY]$)'
+_SECRET_GLOB_RE='\.[eE][nN][vV]|[._][nN][eE][tT][rR][cC]|\.([pP][eE][mM]|[kK][eE][yY]|[pP]12|[pP][fF][xX]|[pP]8|[jJ][kK][sS]|[kK][eE][yY][sS][tT][oO][rR][eE]|[pP][pP][kK])([^A-Za-z0-9_]|$)|[iI][dD]_([rR][sS][aA]|[eE][dD]25519|[eE][cC][dD][sS][aA]|[dD][sS][aA])|\.[sS][sS][hH]/|\{'
 
 _maybe_secret_path() {
   local p=$1 base
@@ -452,6 +454,7 @@ if [ -z "$COMMAND" ]; then
   # keeps python off the path for every other read/grep. It must admit every
   # name secret_file_reads.secret_file knows, in any letter case; check() decides.
   _M=()
+  # On jq failure, _M stays empty and the case below falls through to exit 0.
   mapfile -d '' _M < <(
     printf '%s' "$INPUT" | jq -j '
       if .tool_name == "Read" then
@@ -462,7 +465,7 @@ if [ -z "$COMMAND" ]; then
         + ((.tool_input.glob // "") | tostring) + "\u0000"
       else empty end
     ' 2>/dev/null
-  ) || exit 0
+  )
   case "${_M[0]:-}" in
     Read)
       if _maybe_secret_path "${_M[1]:-}"; then
@@ -471,7 +474,7 @@ if [ -z "$COMMAND" ]; then
       ;;
     Grep)
       case "${_M[1]:-}" in
-        files_with_matches | count) exit 0 ;;
+        "" | files_with_matches | count) exit 0 ;;
       esac
       if _maybe_secret_path "${_M[2]:-}" || [[ "${_M[3]:-}" =~ $_SECRET_GLOB_RE ]]; then
         exec python3 -I "${SYG_PY_CACHE_ARG:--B}" "$LIB_DIR/cli_runner.py" checks/env-print-guard <<<"$INPUT"

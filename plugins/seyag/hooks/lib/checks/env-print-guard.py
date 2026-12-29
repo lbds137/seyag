@@ -46,7 +46,6 @@ import secret_file_reads
 from shell_quotes import (  # noqa: E402
     command_pipelines,
     strip_backtick_glue,
-    strip_redirections as _lib_strip_redirections,
     unwrap_runners,
 )
 
@@ -129,13 +128,7 @@ def _scan(cmd, cwd):
     print argument; the caller adds the trailing newline) or "" to allow."""
     
     _ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-    _NON_ENV_RUNNERS = frozenset({
-        "sudo", "command", "builtin", "nohup", "setsid",
-        "unbuffer", "time", "exec", "nice", "timeout", "stdbuf",
-    })
-    _ENV_ARG_FLAGS = frozenset({
-        "-u", "--unset", "-C", "--chdir",
-    })
+    _ENV_ARG_FLAGS = secret_file_reads.ENV_ARG_FLAGS
     _INFO_FLAGS = frozenset({
         "--version", "-V", "--help", "-h",
     })
@@ -151,12 +144,9 @@ def _scan(cmd, cwd):
         "--word-regexp", "--line-regexp", "--no-messages", "--quiet", "--silent",
         "--text", "--null-data", "--with-filename", "--no-filename",
     })
-    _REDIRECT_PARSE_RE = re.compile(
-        r"^([0-9]{0,9})(&>>|&>|>>|>\||>&|>|<>|<&|<<<|<<|<)(.*)$"
-    )
+    _REDIRECT_PARSE_RE = secret_file_reads.REDIRECT_PARSE_RE
     _QUOTED_REDIRECT_RE = re.compile(r"""(['"\\])[0-9]*&?>""")
-    _BARE_AMP_REDIRECT_RE = re.compile(r"^\d*[<>]&$")
-    _FD_DUP_TARGET_RE = re.compile(r"^[0-9]+-?$")
+    _FD_DUP_TARGET_RE = secret_file_reads.FD_DUP_TARGET_RE
     _VAR_PREFIX_RE = re.compile(r"^\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})")
     _VALID_VAR_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
     _FILE_REM_RE = re.compile(r"^[A-Za-z0-9._/+@%,=-]*$")
@@ -242,44 +232,8 @@ def _scan(cmd, cwd):
         return _wrap
     
     
-    def strip_redirections(args: list[str]) -> list[str]:
-        return _lib_strip_redirections(
-            ["&>" if _BARE_AMP_REDIRECT_RE.match(w) else w for w in args]
-        )
-    
-    
-    def unwrap_non_env_runners(tokens: list[str]) -> list[str]:
-        i = 0
-        n = len(tokens)
-        while i < n:
-            tok = tokens[i]
-            if _ASSIGN_RE.match(tok):
-                i += 1
-                continue
-            base = os.path.basename(tok)
-            if base not in _NON_ENV_RUNNERS:
-                break
-            i += 1
-            while i < n and tokens[i].startswith("-"):
-                flag = tokens[i]
-                i += 1
-                if flag == "--":
-                    break
-                if base == "sudo" and flag in ("-u", "-g", "-C", "-D", "-R", "-T", "-h", "-p"):
-                    if i < n:
-                        i += 1
-                elif base == "timeout" and flag in ("-k", "-s", "--kill-after", "--signal"):
-                    if i < n:
-                        i += 1
-                elif base == "nice" and flag in ("-n", "--adjustment"):
-                    if i < n:
-                        i += 1
-                elif base == "stdbuf" and flag in ("-i", "-o", "-e"):
-                    if i < n:
-                        i += 1
-            if base == "timeout" and i < n and re.match(r"^[0-9]+(\.[0-9]+)?[smhd]?$", tokens[i]):
-                i += 1
-        return tokens[i:]
+    strip_redirections = secret_file_reads.strip_redirs
+    unwrap_non_env_runners = secret_file_reads.unwrap_non_env_runners
     
     
     @_fail_closed(True)
@@ -308,10 +262,7 @@ def _scan(cmd, cwd):
         _SINGLE_STATEMENT = False
     
     
-    def _strip_outer_quotes(s: str) -> str:
-        if len(s) >= 2 and s[0] == s[-1] and s[0] in ("'", '"'):
-            return s[1:-1]
-        return s
+    _strip_outer_quotes = secret_file_reads.strip_outer_quotes
     
     
     @_fail_closed(False)
