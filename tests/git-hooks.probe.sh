@@ -1395,6 +1395,53 @@ else
   bad "backlog-lint B16 symlink: rc=$rc xrc=$xrc $(cat "$TMP/out" "$TMP/extract.out")"
 fi
 
+# B17: linked-worktree push of a non-HEAD branch passes even when HEAD has more notes.
+fresh private
+init_backlog "$R"
+cat >"$R/backlog/tasks/task-1 - notes.md" <<'EOF'
+---
+id: TASK-1
+title: Notes card
+status: To Do
+priority: medium
+---
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Note line one.
+<!-- SECTION:NOTES:END -->
+EOF
+git -C "$R" add backlog && git -C "$R" commit -q -m "seed notes card"
+git -C "$R" push -q origin main
+git -C "$R" checkout -q -b side
+write_task "$R" "task-2 - extra.md" "TASK-2" "To Do" "medium"
+git -C "$R" add backlog && git -C "$R" commit -q -m "side branch card"
+git -C "$R" checkout -q main
+cat >"$R/backlog/tasks/task-1 - notes.md" <<'EOF'
+---
+id: TASK-1
+title: Notes card
+status: To Do
+priority: medium
+---
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Note line one.
+Note line two.
+<!-- SECTION:NOTES:END -->
+EOF
+git -C "$R" add backlog && git -C "$R" commit -q -m "add second note on main"
+git -C "$R" worktree add -q "$TMP/wt-b17" -b wt-b17 main
+git -C "$TMP/wt-b17" push -q origin side:side >"$TMP/out" 2>&1; rc=$?
+if [ "$rc" = 0 ]; then
+  ok "backlog-lint B17: linked-worktree push of non-HEAD branch passes even when HEAD has more notes"
+else
+  bad "backlog-lint B17 linked-worktree non-HEAD push: rc=$rc $(cat "$TMP/out")"
+fi
+
 # python3 -I ignores PYTHONDONTWRITEBYTECODE, so the hook must pass -B itself.
 if [ "$PYC_BEFORE" = absent ] && [ -e "$REPO/plugins/seyag/hooks/lib/__pycache__" ]; then
   bad "the pre-push left a __pycache__ beside hooks/lib"

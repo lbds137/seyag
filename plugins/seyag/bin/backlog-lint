@@ -210,11 +210,22 @@ def notes_check_enabled():
     return (os.environ.get("SYG_BACKLOG_NOTES_CHECK") or "").strip() != "0"
 
 
+_GIT_ENV_DROP = frozenset((
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_PREFIX",
+))
+
+
 def _git_stdout(store, args, text=True):
+    env = {k: v for k, v in os.environ.items() if k not in _GIT_ENV_DROP}
     try:
         r = subprocess.run(
             ["git", "-C", store, *args],
             capture_output=True,
+            env=env,
             timeout=30,
         )
     except (OSError, subprocess.SubprocessError):
