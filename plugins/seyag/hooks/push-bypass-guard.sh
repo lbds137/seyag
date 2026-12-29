@@ -68,8 +68,8 @@
 #   - An alias is read as the config stands before the command, in this hook's
 #     own environment: a harmless alias that the same command redefines first,
 #     or that a swapped `HOME` defines differently, still reads as harmless.
-#   - `env -i` and `env -u HOME` are seen only when env is named without a path
-#     (not `/usr/bin/env -i git push`).
+#   - `${SYG_DIRECT_PUSH:=1}` beside a push blocks (only literal
+#     `SYG_DIRECT_PUSH=1` assignments are excluded).
 #   - Other variables that change what the direct-push check finds are not
 #     counted, such as PATH, BASH_ENV or XDG_CACHE_HOME (its rules cache).
 #   - The variable names are matched in the whole command text, so a commit
