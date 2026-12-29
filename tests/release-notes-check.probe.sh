@@ -400,6 +400,86 @@ if grep -qF "with no PR (backlog: em dash" <<< "$OUT"; then
   bad "row 20: the em-dash backlog commit was treated as code: $OUT"
 fi
 
+# Row 21: diverged --base (TASK-607). A non-skipping --base REF run checks commits
+# reachable from either REF or HEAD since P_SHA (matching CI's merge-ref), while
+# excluding P_SHA and its ancestors.
+# Row 21a: diverged --base carrying an uncited code commit fails naming its PR.
+mkfix r21a "$CL_ALL"; write_map "$T/r21a.map"
+git -C "$T/r21a" checkout -q -b rel21a "$SHA_B"
+pjson "$T/r21a" 0.2.0
+cp "$CL_ALL" "$T/r21a/CHANGELOG.md"
+commit "$T/r21a" "release 0.2.0 on branch"
+git -C "$T/r21a" checkout -q --detach "$SHA_B"
+printf 'base\n' > "$T/r21a/src/base_only"
+commit "$T/r21a" "feat: base only"; SHA_BASE21=$(git -C "$T/r21a" rev-parse HEAD)
+printf '%s\t21\n' "$SHA_BASE21" >> "$T/r21a.map"
+git -C "$T/r21a" checkout -q rel21a
+run_rn "$T/r21a" "$T/r21a.map" --base "$SHA_BASE21"
+check "row 21a: diverged --base with uncited code commit fails naming #21" 1 "0.2.0 notes miss #21 ("
+
+# Row 21b: same diverged geometry passes when #21 is cited.
+CL_21="$T/cl-21.md"
+write_cl "$CL_21" '- **alpha:** first change (#11)' '- **beta:** second change (TASK-1) (#12)' '- **base:** base change (#21)'
+mkfix r21b "$CL_21"; write_map "$T/r21b.map"
+git -C "$T/r21b" checkout -q -b rel21b "$SHA_B"
+pjson "$T/r21b" 0.2.0
+cp "$CL_21" "$T/r21b/CHANGELOG.md"
+commit "$T/r21b" "release 0.2.0 on branch"
+git -C "$T/r21b" checkout -q --detach "$SHA_B"
+printf 'base\n' > "$T/r21b/src/base_only"
+commit "$T/r21b" "feat: base only"; SHA_BASE21=$(git -C "$T/r21b" rev-parse HEAD)
+printf '%s\t21\n' "$SHA_BASE21" >> "$T/r21b.map"
+git -C "$T/r21b" checkout -q rel21b
+run_rn "$T/r21b" "$T/r21b.map" --base "$SHA_BASE21"
+check "row 21b: diverged --base with cited code commit passes" 0 "(4 code commits, 3 PRs)"
+
+# Row 21c: diverged --base carrying only an exempt backlog commit passes without citation.
+mkfix r21c "$CL_ALL"; write_map "$T/r21c.map"
+git -C "$T/r21c" checkout -q -b rel21c "$SHA_B"
+pjson "$T/r21c" 0.2.0
+cp "$CL_ALL" "$T/r21c/CHANGELOG.md"
+commit "$T/r21c" "release 0.2.0 on branch"
+git -C "$T/r21c" checkout -q --detach "$SHA_B"
+printf 'b\n' > "$T/r21c/backlog/base21c.md"
+commit "$T/r21c" "backlog: base only"; SHA_BASE21C=$(git -C "$T/r21c" rev-parse HEAD)
+printf '%s\t22\n' "$SHA_BASE21C" >> "$T/r21c.map"
+git -C "$T/r21c" checkout -q rel21c
+run_rn "$T/r21c" "$T/r21c.map" --base "$SHA_BASE21C"
+check "row 21c: diverged --base with exempt-only commit passes" 0 "notes cite every PR"
+
+# Row 21d: --base older than P_SHA still excludes P_SHA and its ancestors.
+mkdir -p "$T/r21d/plugins/seyag/.claude-plugin" "$T/r21d/src"
+git init -q "$T/r21d"
+git -C "$T/r21d" config user.name "Fixture Bot"
+git -C "$T/r21d" config user.email fixture@example.invalid
+git -C "$T/r21d" config commit.gpgsign false
+git -C "$T/r21d" config core.hooksPath "$T/nohooks"
+pjson "$T/r21d" 0.0.1
+printf '# Changelog\n\n## 0.0.1 - 2026-11-28\n\n### Features\n- **init:** initial (#1)\n' > "$T/r21d/CHANGELOG.md"
+commit "$T/r21d" "release 0.0.1"; SHA_R0=$(git -C "$T/r21d" rev-parse HEAD)
+printf 'pre\n' > "$T/r21d/src/pre"
+commit "$T/r21d" "feat: pre-0.1.0"; SHA_PRE=$(git -C "$T/r21d" rev-parse HEAD)
+pjson "$T/r21d" 0.1.0
+printf '# Changelog\n\n## 0.1.0 - 2026-11-29\n\n### Features\n- **old:** earlier change (#10)\n\n## 0.0.1 - 2026-11-28\n\n### Features\n- **init:** initial (#1)\n' > "$T/r21d/CHANGELOG.md"
+commit "$T/r21d" "release 0.1.0"; SHA_P21=$(git -C "$T/r21d" rev-parse HEAD)
+printf 'a\n' > "$T/r21d/src/a"
+commit "$T/r21d" "feat: a"; SHA_A21=$(git -C "$T/r21d" rev-parse HEAD)
+printf 'b\n' > "$T/r21d/src/b"
+commit "$T/r21d" "feat: b"; SHA_B21=$(git -C "$T/r21d" rev-parse HEAD)
+cp "$CL_ALL" "$T/r21d/CHANGELOG.md"
+pjson "$T/r21d" 0.2.0
+commit "$T/r21d" "release 0.2.0"; SHA_V21=$(git -C "$T/r21d" rev-parse HEAD)
+{
+  printf '%s\t1\n' "$SHA_R0"
+  printf '%s\t5\n' "$SHA_PRE"
+  printf '%s\t10\n' "$SHA_P21"
+  printf '%s\t11\n' "$SHA_A21"
+  printf '%s\t12\n' "$SHA_B21"
+  printf '%s\t13\n' "$SHA_V21"
+} > "$T/r21d.map"
+run_rn "$T/r21d" "$T/r21d.map" --base "$SHA_PRE"
+check "row 21d: --base older than P_SHA excludes pre-P_SHA commits" 0 "notes cite every PR"
+
 # Usage and data errors (exit 2).
 run_rn "$T/r1" "$T/r1.map" --bogus
 check "usage: unknown argument exits 2" 2 "unknown argument: --bogus"

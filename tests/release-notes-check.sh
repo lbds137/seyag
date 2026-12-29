@@ -13,8 +13,10 @@
 #   Run from inside a git work tree. Defaults: --changelog <root>/CHANGELOG.md,
 #   --plugin-json <root>/plugins/seyag/.claude-plugin/plugin.json.
 #   --base REF    skip (exit 0) when the work-tree plugin.json version equals the
-#                 version at REF (not a release). A run that does not skip checks
-#                 the range through HEAD. On a merge-ref checkout (a CI pull_request
+#                 version at REF (not a release). A non-skipping --base REF run
+#                 checks commits reachable from either REF or HEAD since the
+#                 previous release, matching CI's merge-ref.
+#                 On a merge-ref checkout (a CI pull_request
 #                 event: HEAD is a two-parent non-octopus merge commit with REF on
 #                 HEAD^1's lineage — base.sha equals the base tip when fresh, is an
 #                 ancestor of it when the pin is stale — and HEAD^2 not already an
@@ -78,8 +80,9 @@ else
 fi
 PLUGIN_FILE="$ROOT/$PLUGIN_REL"
 [ -f "$CHANGELOG" ] || die "no changelog at $CHANGELOG"
+BASE_SHA=""
 if [ -n "$BASE" ]; then
-  G rev-parse --verify -q "$BASE^{commit}" >/dev/null || die "--base is not a commit: $BASE"
+  BASE_SHA=$(G rev-parse --verify -q "$BASE^{commit}") || die "--base is not a commit: $BASE"
 fi
 if [ -n "${SYG_RELEASE_NOTES_EXEMPT_RE:-}" ]; then
   grep -Eq -- "$SYG_RELEASE_NOTES_EXEMPT_RE" <<< "" ; [ $? -eq 2 ] && die "invalid SYG_RELEASE_NOTES_EXEMPT_RE: $SYG_RELEASE_NOTES_EXEMPT_RE"
@@ -242,7 +245,11 @@ is_exempt() {
   return 0
 }
 
-range_out=$(G rev-list "$P_SHA..$END") || die "cannot list commits in $(G rev-parse --short "$P_SHA")..$(G rev-parse --short "$END")"
+if [ -n "$BASE_SHA" ]; then
+  range_out=$(G rev-list "$BASE_SHA" "$END" "^$P_SHA") || die "cannot list commits in $(G rev-parse --short "$P_SHA")..($(G rev-parse --short "$BASE_SHA"), $(G rev-parse --short "$END"))"
+else
+  range_out=$(G rev-list "$P_SHA..$END") || die "cannot list commits in $(G rev-parse --short "$P_SHA")..$(G rev-parse --short "$END")"
+fi
 CODE=()
 while read -r sha; do
   [ -n "$sha" ] || continue
