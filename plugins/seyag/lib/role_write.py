@@ -7,11 +7,11 @@
 # CR_NEED_DONE, CR_HAS_NOTE, CR_NOTE, CR_HAS_NEXT, CR_NEXT, CR_HAS_STAMP, CR_HEAD, CR_LIB,
 # CR_CLOCK_LIB, CR_NEEDS_SEC and CR_INPERSON_SEC, plus SYG_ROLE_NOW_EPOCH,
 # SYG_ROLE_NOTE_MAX_AGE_DAYS, SYG_ROLE_SOFT_TARGET and SYG_CLOCK_STAMP_PATHS_FILE.
-import datetime, json, os, re, subprocess, sys, time
+import atexit, contextlib, datetime, json, os, re, subprocess, sys, time
 sys.path.insert(0, os.environ["CR_LIB"])
 from next_due import due_lines, fence_scan, ITEM_MARKER
 from role_text import (TAG_ADDED_FIND_RE, TAG_DUE_FIND_RE, TAG_RUN_RE, frontmatter_role_info,
-                       is_filler, tag_prose_tokens)
+                       is_filler, role_lock, tag_prose_tokens)
 
 def die2(msg):
     sys.stderr.write(msg + "\n")
@@ -128,6 +128,15 @@ if not os.path.isfile(path):
     sys.exit(f"claude-role --set: no role file at {path}")
 if handoff_path and not os.path.isfile(handoff_path):
     sys.exit(f"claude-role --set: no handoff file at {handoff_path}")
+
+# Hold an exclusive advisory lock across read, archive and replace so concurrent writers never lose
+# an update; atexit releases it on every early sys.exit/die2 path.
+_lock_stack = contextlib.ExitStack()
+try:
+    _lock_stack.enter_context(role_lock(path))
+except (TimeoutError, OSError) as exc:
+    sys.exit(f"claude-role --set: cannot lock {path}: {exc}")
+atexit.register(_lock_stack.close)
 
 try:
     raw = open(path, encoding="utf-8").read()
@@ -770,8 +779,8 @@ if has_next:
         sys.stderr.write(f"claude-role --next: note: '{tok}' is read as text, not a due date (use --due YYYY-MM-DD)\n")
 
 # Archive first: a failure between the two writes leaves the notes in both files (a retry archives
-# them again, a duplicate), never in neither. No lock: two writes at the same moment can lose one
-# archive block, because the last rename wins.
+# them again, a duplicate), never in neither. role_lock(path) serializes writers across read,
+# archive and replace.
 if arch_blocks:
     rendered_blocks = "\n\n".join(
         "\n".join([hdr] + blines) for hdr, blines in arch_blocks
@@ -792,6 +801,7 @@ if text != raw:
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(text)
     os.replace(tmp, path)
+_lock_stack.close()
 for msg in out_msgs:
     print(msg)
 stamp_tail = f"; status set from Next: {stamp_text}" if stamp_text else ""

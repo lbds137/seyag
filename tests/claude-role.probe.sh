@@ -2508,5 +2508,128 @@ intact=$(python3 -I -B -c "$rh_py" "$REPO/plugins/seyag/lib" "$rp" intact 2>&1)
   && ok "render: a samefile OSError keeps the given path spelling" \
   || bad "render samefile: raised=[$raised] intact=[$intact]"
 
+# 19. Concurrent writers (TASK-648): an exclusive lock spans read, change and replace so parallel writes
+# do not lose updates or leave lock files in the role dir.
+t19="$home/t19"; mkdir -p "$t19"
+rf="$t19/race.md"
+printf -- '---\nrole: "Race role"\nsyg_role: true\nstatus: "init"\n---\n\n## Handoff\n- seed\n\n## Next\n- first\n' > "$rf"
+pids=()
+for i in 1 2 3 4 5 6 7 8; do
+    "$CR" --note "concurrent-note-$i" --file "$rf" >/dev/null 2>&1 &
+    pids+=("$!")
+done
+rc_all=0
+for p in "${pids[@]}"; do wait "$p" || rc_all=1; done
+found_notes=0
+for i in 1 2 3 4 5 6 7 8; do
+    grep -qF "concurrent-note-$i" "$rf" && found_notes=$((found_notes + 1))
+done
+[ "$rc_all" = 0 ] && [ "$found_notes" = 8 ] \
+  && ok "concurrent --note: all 8 parallel writes landed" \
+  || bad "concurrent --note: rc_all=$rc_all found=$found_notes/8"
+
+mf_mix="$t19/mixed.md"
+printf -- '---\nrole: "Mixed race"\nsyg_role: true\nstatus: "init"\n---\n\n## Handoff\n- seed\n\n## Next\n- first\n' > "$mf_mix"
+pids=()
+"$CR" --note "mixed-note" --file "$mf_mix" >/dev/null 2>&1 & pids+=("$!")
+"$CR" --next "mixed-next" --file "$mf_mix" >/dev/null 2>&1 & pids+=("$!")
+"$CR" --need "mixed-need — unblocks test" --file "$mf_mix" >/dev/null 2>&1 & pids+=("$!")
+"$CR" --set holds="mixed-hold" --file "$mf_mix" >/dev/null 2>&1 & pids+=("$!")
+rc_mix=0
+for p in "${pids[@]}"; do wait "$p" || rc_mix=1; done
+if [ "$rc_mix" = 0 ] \
+  && grep -qF "mixed-note" "$mf_mix" \
+  && grep -qF "mixed-next" "$mf_mix" \
+  && grep -qF "mixed-need" "$mf_mix" \
+  && grep -qF 'holds: "mixed-hold"' "$mf_mix"; then
+    ok "concurrent mixed writers: note, next, need and holds all landed"
+else
+    bad "concurrent mixed writers: rc_mix=$rc_mix"
+fi
+
+mf_mig="$t19/migrate-race.md"
+printf -- '---\nrole: "Mig Race"\nstatus: "init"\n---\n\n## Handoff\n- seed\n' > "$mf_mig"
+"$CR" --migrate --file "$mf_mig" >/dev/null 2>&1 & p_mig=$!
+"$CR" --note "after-migrate" --file "$mf_mig" >/dev/null 2>&1 & p_note=$!
+wait "$p_mig"; rc_mig=$?
+wait "$p_note"; rc_note=$?
+if [ "$rc_mig" = 0 ] && [ "$rc_note" = 0 ] \
+  && grep -qE '^syg_role: true$' "$mf_mig" \
+  && grep -qF "after-migrate" "$mf_mig"; then
+    ok "concurrent --migrate and --note: both marker and note landed"
+else
+    bad "concurrent --migrate and --note: rc_mig=$rc_mig rc_note=$rc_note"
+fi
+
+# 19a. Timeout + realpath canonicalization: holding role_lock on the real path blocks a waiter
+# opening the symlinked path until timeout_s expires.
+ln -s "$t19" "$home/t19-link"
+ready_to="$t19/ready-timeout"
+python3 -I -B - "$REPO/plugins/seyag/lib" "$rf" "$ready_to" <<'PY' &
+import sys, time
+sys.path.insert(0, sys.argv[1])
+from role_text import role_lock
+with role_lock(sys.argv[2]):
+    open(sys.argv[3], "w").close()
+    time.sleep(0.6)
+PY
+p_hold=$!
+to_res=$(python3 -I -B - "$REPO/plugins/seyag/lib" "$home/t19-link/race.md" "$ready_to" 2>&1 <<'PY'
+import os, sys, time
+sys.path.insert(0, sys.argv[1])
+from role_text import role_lock
+deadline = time.monotonic() + 5.0
+while not os.path.exists(sys.argv[3]) and time.monotonic() < deadline:
+    time.sleep(0.01)
+if not os.path.exists(sys.argv[3]):
+    print("holder-not-ready")
+    sys.exit(1)
+try:
+    with role_lock(sys.argv[2], timeout_s=0.15):
+        print("acquired-unexpectedly")
+        sys.exit(1)
+except TimeoutError:
+    print("timeout-ok")
+PY
+)
+wait "$p_hold" || true
+[ "$to_res" = "timeout-ok" ] \
+  && ok "role_lock: timeout fires across symlinked path (realpath canonicalization)" \
+  || bad "role_lock timeout: got [$to_res]"
+
+# 19b. Contended CLI write waits for an active holder and lands once released.
+ready_w="$t19/ready-wait"
+python3 -I -B - "$REPO/plugins/seyag/lib" "$rf" "$ready_w" <<'PY' &
+import sys, time
+sys.path.insert(0, sys.argv[1])
+from role_text import role_lock
+with role_lock(sys.argv[2]):
+    open(sys.argv[3], "w").close()
+    time.sleep(0.25)
+PY
+p_whold=$!
+for _ in $(seq 1 500); do [ -e "$ready_w" ] && break; sleep 0.01; done
+rc_wait=0
+"$CR" --note "waited-note" --file "$rf" >/dev/null 2>&1 || rc_wait=$?
+wait "$p_whold" || true
+[ "$rc_wait" = 0 ] && grep -qF "waited-note" "$rf" \
+  && ok "role_lock: contended CLI --note waits for holder and lands" \
+  || bad "role_lock contended CLI --note: rc_wait=$rc_wait"
+
+# 19c. Fallback lock dir when XDG_STATE_HOME points at a non-directory blocker.
+printf 'block\n' > "$t19/state-blocker"
+fb_tmp="$home/fb-tmp"; mkdir -p "$fb_tmp"
+rc_fb=0
+TMPDIR="$fb_tmp" XDG_STATE_HOME="$t19/state-blocker" "$CR" --note "fallback-note" --file "$rf" >/dev/null 2>&1 || rc_fb=$?
+fb_locks=$(find "$fb_tmp" -name '*.lock')
+[ "$rc_fb" = 0 ] && grep -qF "fallback-note" "$rf" && [ -n "$fb_locks" ] \
+  && ok "role_lock: falls back to TMPDIR when XDG_STATE_HOME is blocked" \
+  || bad "role_lock fallback: rc_fb=$rc_fb fb_locks=[$fb_locks]"
+
+lock_litter=$(find "$t19" "$roles" -name '*.lock')
+[ -z "$lock_litter" ] \
+  && ok "concurrent writers: no .lock files left in the role dir" \
+  || bad "concurrent writers: lock litter found: $lock_litter"
+
 echo "claude-role probe: $pass passed, $fail failed"
 [ "$fail" = 0 ]

@@ -684,7 +684,7 @@ case "${1:-}" in
         CR_LIB="$CR_LIB" python3 -I -B - "$dry_run" "$has_file" "$file" "$ROLES" <<'PYEOF'
 import errno, os, re, stat, sys, tempfile
 sys.path.insert(0, os.environ["CR_LIB"])
-from role_text import frontmatter_role_info
+from role_text import frontmatter_role_info, role_lock
 
 dry_run = sys.argv[1] == "1"
 single_mode = sys.argv[2] == "1"
@@ -704,11 +704,25 @@ def clean_cr(line):
     return line[:-1] if line.endswith("\r") else line
 
 def process_file(p, single):
-    global stamped, already_marked, skipped, errors
+    global skipped, errors
     base = os.path.basename(p)
     if not single and ARCHIVE_RE.match(base):
         skipped += 1
         return
+    if dry_run:
+        _process_file(p, single, base)
+        return
+    try:
+        with role_lock(p):
+            _process_file(p, single, base)
+    except (TimeoutError, OSError) as exc:
+        if single:
+            sys.exit(f"claude-role --migrate: cannot lock {p}: {exc}")
+        sys.stderr.write(f"claude-role --migrate: skipping {p}: {exc}\n")
+        errors += 1
+
+def _process_file(p, single, base):
+    global stamped, already_marked, skipped, errors
 
     fd = -1
     try:
