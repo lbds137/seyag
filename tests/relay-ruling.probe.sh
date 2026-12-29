@@ -9,7 +9,8 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RR="$REPO/plugins/seyag/bin/relay-ruling"
 [ -x "$RR" ] || { echo "FAIL: $RR is not executable (chmod +x it)"; exit 1; }
 unset SYG_OWNER_NAME SYG_NEEDS_OWNER_SECTION CLAUDE_PROJECTS_DIR CLAUDE_CONFIG_DIR \
-  SYG_SESSION_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID ANTIGRAVITY_APP_DATA_DIR SYG_AGY_BRAIN_DIR
+  SYG_SESSION_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID ANTIGRAVITY_APP_DATA_DIR SYG_AGY_BRAIN_DIR \
+  SYG_TYPED_LOG_DIR
 export SYG_CONFIG=0
 fail=0
 ok() { echo "ok:   $1"; }
@@ -17,7 +18,11 @@ bad() { echo "FAIL: $1"; fail=1; }
 export TZ=UTC
 
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
-T="$t/s.jsonl"
+PDIR="$t/projects"
+AGY_BRAIN="$t/agy-app/brain"
+mkdir -p "$PDIR" "$t/state"
+export CLAUDE_PROJECTS_DIR="$PDIR" SYG_AGY_BRAIN_DIR="$AGY_BRAIN" XDG_STATE_HOME="$t/state"
+T="$PDIR/s.jsonl"
 # Fixture transcript: two of the owner's turns (one string, one text-part array), a peer message (isMeta, as
 # Claude Code writes them), a compaction-style summary with no origin, and a tool result.
 cat >"$T" <<'EOF'
@@ -138,14 +143,15 @@ run --to alpha --quote "Ship it after the gate" --run "ls -la" --in delta --any-
 out=$(env -u CLAUDE_CODE_SESSION_ID "$RR" --to alpha --quote x 2>"$t/err"); rc=$?; err=$(cat "$t/err")
 [ "$rc" = 4 ] && [ -z "$out" ] && grep -qF "pass --transcript FILE" <<<"$err" && ok "no session id and no --transcript: exit 4" || bad "no transcript (rc $rc: $err)"
 
-run --to alpha --quote x --transcript "$t/missing.jsonl"
+run --to alpha --quote x --transcript "$PDIR/missing.jsonl"
 [ "$rc" = 4 ] && [ -z "$out" ] && ok "missing --transcript file: exit 4" || bad "missing file (rc $rc)"
 
 run --to alpha --quote x --bogus --transcript "$T"
 [ "$rc" = 2 ] && [ -z "$out" ] && grep -qF "unknown argument: --bogus" <<<"$err" && ok "unknown argument: exit 2" || bad "unknown arg (rc $rc: $err)"
 
 run --quote x --transcript "$T"
-[ "$rc" = 2 ] && [ -z "$out" ] && ok "missing --to: exit 2" || bad "missing --to (rc $rc)"
+[ "$rc" = 2 ] && [ -z "$out" ] && grep -qF -- "--to and --quote are required" <<<"$err" \
+  && ok "missing --to (without --check): exit 2" || bad "missing --to (rc $rc: $out $err)"
 
 # --check: only whether the owner's own turns or answers hold the quote. Exit 0 or 3, silent either way.
 silent() { [ "$rc" = "$1" ] && [ -z "$out" ] && [ -z "$err" ]; }
@@ -165,13 +171,19 @@ for flag in "--to alpha" "--peer" "--supersedes old" "--run ls" "--in delta" "--
   { [ "$rc" = 2 ] && [ -z "$out" ] && grep -qF -- "--check does not take ${words[0]}" <<<"$err"; } || check_bad="$check_bad ${words[0]}(rc $rc)"
 done
 [ -z "$check_bad" ] && ok "--check refuses --to, --peer, --supersedes, --run, --in, --cwd, --any-cwd (exit 2)" || bad "--check refusals:$check_bad"
-run --quote "Ship it after the gate" --transcript "$T"
-[ "$rc" = 2 ] && [ -z "$out" ] && grep -qF -- "--to and --quote are required" <<<"$err" \
-  && ok "without --check, --to is still required (exit 2)" || bad "--to without --check (rc $rc: $out $err)"
+run --check --transcript "$T"
+[ "$rc" = 2 ] && [ -z "$out" ] && grep -qF -- "--check needs --quote" <<<"$err" \
+  && ok "--check with no --quote: exit 2, message printed" || bad "--check no quote (rc $rc: $out $err)"
+run --check --quote "   " --transcript "$T"
+[ "$rc" = 2 ] && [ -z "$out" ] && grep -qF -- "--quote is empty" <<<"$err" \
+  && ok "--check with blank --quote: exit 2, message printed" || bad "--check blank quote (rc $rc: $out $err)"
+run --check --quote x --transcript "$PDIR/missing.jsonl"
+[ "$rc" = 4 ] && [ -z "$out" ] && [ -n "$err" ] \
+  && ok "--check with missing --transcript: exit 4, message printed" || bad "--check missing file (rc $rc: $out $err)"
 
 # Default transcript lookup: CLAUDE_CODE_SESSION_ID under $HOME/.claude/projects/*/.
 mkdir -p "$t/home/.claude/projects/-p"; cp "$T" "$t/home/.claude/projects/-p/sid-123.jsonl"
-out=$(HOME="$t/home" CLAUDE_CODE_SESSION_ID=sid-123 "$RR" --to alpha --quote "Ship it after the gate" 2>"$t/err"); rc=$?
+out=$(HOME="$t/home" CLAUDE_PROJECTS_DIR="" CLAUDE_CODE_SESSION_ID=sid-123 "$RR" --to alpha --quote "Ship it after the gate" 2>"$t/err"); rc=$?
 [ "$rc" = 0 ] && has "The owner said (Mon 2026-11-02 12:00 UTC" && ok "default lookup finds this session's transcript by CLAUDE_CODE_SESSION_ID" \
   || bad "default lookup (rc $rc: $out $(cat "$t/err"))"
 
@@ -405,7 +417,7 @@ run --to alpha --quote "Ship it after the gate" --cwd /tmp --run "true; git --ve
 # Default transcript root: CLAUDE_PROJECTS_DIR, else CLAUDE_CONFIG_DIR/projects, else ~/.claude/projects.
 mkdir -p "$t/cfgdir/projects/-p" "$t/pdir/-q" "$t/nohome"
 cp "$T" "$t/cfgdir/projects/-p/sid-cfg.jsonl"; cp "$T" "$t/pdir/-q/sid-pd.jsonl"
-out=$(HOME="$t/nohome" CLAUDE_CONFIG_DIR="$t/cfgdir" CLAUDE_CODE_SESSION_ID=sid-cfg "$RR" --to alpha --quote "Ship it after the gate" 2>"$t/err"); rc=$?
+out=$(HOME="$t/nohome" CLAUDE_PROJECTS_DIR="" CLAUDE_CONFIG_DIR="$t/cfgdir" CLAUDE_CODE_SESSION_ID=sid-cfg "$RR" --to alpha --quote "Ship it after the gate" 2>"$t/err"); rc=$?
 [ "$rc" = 0 ] && has "The owner said (Mon 2026-11-02 12:00 UTC" && ok "default lookup reads CLAUDE_CONFIG_DIR/projects" || bad "config dir lookup (rc $rc: $out $(cat "$t/err"))"
 out=$(HOME="$t/nohome" CLAUDE_CONFIG_DIR="$t/cfgdir" CLAUDE_PROJECTS_DIR="$t/pdir" CLAUDE_CODE_SESSION_ID=sid-pd "$RR" --to alpha --quote "Ship it after the gate" 2>"$t/err"); rc=$?
 [ "$rc" = 0 ] && has "The owner said (" && ok "CLAUDE_PROJECTS_DIR wins for the default lookup" || bad "projects dir lookup (rc $rc: $out $(cat "$t/err"))"
@@ -413,7 +425,7 @@ out=$(HOME="$t/nohome" CLAUDE_CONFIG_DIR="$t/cfgdir" CLAUDE_PROJECTS_DIR="$t/pdi
 [ "$rc" = 4 ] && ok "with CLAUDE_PROJECTS_DIR set the config-dir transcript is not searched (exit 4)" || bad "projects dir exclusive (rc $rc: $out)"
 
 # Non-object nested fields (message, origin, attachment) before a real owner turn: skipped, the real turn is still found, no traceback.
-odd="$t/odd.jsonl"
+odd="$PDIR/odd.jsonl"
 cat >"$odd" <<'EOF'
 {"type":"user","timestamp":"2026-11-02T09:00:00.000Z","sessionId":"ccdd-2222","message":"plain string"}
 {"type":"user","timestamp":"2026-11-02T09:01:00.000Z","sessionId":"ccdd-2222","message":[1]}
@@ -426,7 +438,7 @@ run --to alpha --quote "Ship it after the odd gate" --transcript "$odd"
   && ok "non-object message, origin and attachment fields are skipped; the owner turn after them is found" || bad "non-object fields (rc $rc: $out $err)"
 
 # Non-string text parts and non-string timestamps (a turn, a queued message, a peer attachment) are skipped or read as unknown: no traceback.
-numts="$t/numts.jsonl"
+numts="$PDIR/numts.jsonl"
 cat >"$numts" <<'EOF'
 {"type":"user","timestamp":"2026-11-02T09:10:00.000Z","sessionId":"ccdd-2222","origin":{"kind":"human"},"message":{"role":"user","content":[{"type":"text","text":5},{"type":"text","text":"Ship it after the numeric-text gate"}]}}
 {"type":"user","timestamp":12345,"sessionId":"ccdd-2222","origin":{"kind":"human"},"message":{"role":"user","content":"Ship it after the numeric-stamp gate"}}
@@ -444,7 +456,7 @@ run --to alpha --quote "queued numeric zz4" --transcript "$numts"
 [ "$rc" = 0 ] && has "Mon 2026-11-02 14:00 UTC" && ! has "time unknown" && ok "a non-string enqueue stamp falls back to the turn's own time" || bad "numeric enqueue (rc $rc: $out $err)"
 
 # A non-string sessionId reads as missing: the turn is still found, and the source falls back to the file's name.
-numsid="$t/fallback.jsonl"
+numsid="$PDIR/fallback.jsonl"
 cat >"$numsid" <<'EOF'
 {"type":"user","timestamp":"2026-11-02T15:00:00.000Z","sessionId":12345,"origin":{"kind":"human"},"message":{"role":"user","content":"Ship it after the numeric-session gate"}}
 EOF
@@ -453,7 +465,7 @@ run --to alpha --quote "Ship it after the numeric-session gate" --transcript "$n
   && ok "a non-string sessionId reads as missing; the source falls back to the file name" || bad "numeric sessionId (rc $rc: $out $err)"
 
 # A stamp near year 1 can't be shown in a zone west of UTC (astimezone overflows): it reads as an unknown time, no traceback.
-year1="$t/year1.jsonl"
+year1="$PDIR/year1.jsonl"
 cat >"$year1" <<'EOF'
 {"type":"user","timestamp":"0001-01-01T00:00:00Z","sessionId":"ccdd-2222","origin":{"kind":"human"},"message":{"role":"user","content":"Ship it after the year-one gate"}}
 EOF
@@ -640,7 +652,6 @@ PATH="$t/bytebin:$PATH" run --to alpha --quote "Ship it after the gate" --cwd /t
 refuse_run "--any-cwd with a leading cd refuses and points to --cwd" "use --cwd DIR instead of --any-cwd and drop the cd" --any-cwd --run "cd /tmp && ls" --in delta
 
 # ---- Antigravity (agy) transcript support & cross-vendor session discovery -----------------------
-AGY_BRAIN="$t/agy-app/brain"
 AGY_CID1="agycid11-aaaa-bbbb"
 AGY_CID2="agycid22-cccc-dddd"
 AGY_LOG1="$AGY_BRAIN/$AGY_CID1/.system_generated/logs/transcript_full.jsonl"
@@ -780,17 +791,17 @@ out=$(SYG_AGY_BRAIN_DIR="$AGY_BRAIN" ANTIGRAVITY_CONVERSATION_ID="$AGY_CID2" "$R
   && ok "env lookup: falls back to transcript.jsonl when transcript_full.jsonl is absent" \
   || bad "agy compact fallback (rc $rc: $out $(cat "$t/err"))"
 
-out=$(ANTIGRAVITY_APP_DATA_DIR="$t/agy-app" ANTIGRAVITY_CONVERSATION_ID="$AGY_CID2" "$RR" --to alpha --quote "fallback compact transcript works" 2>"$t/err"); rc=$?
+out=$(env -u SYG_AGY_BRAIN_DIR ANTIGRAVITY_APP_DATA_DIR="$t/agy-app" ANTIGRAVITY_CONVERSATION_ID="$AGY_CID2" "$RR" --to alpha --quote "fallback compact transcript works" 2>"$t/err"); rc=$?
 [ "$rc" = 0 ] && has "in session agycid22" \
   && ok "env lookup: ANTIGRAVITY_APP_DATA_DIR/brain used when SYG_AGY_BRAIN_DIR is unset" \
   || bad "agy app data dir lookup (rc $rc: $out $(cat "$t/err"))"
 
-out=$(HOME="$t/nohome" SYG_AGY_BRAIN_DIR="$AGY_BRAIN" SYG_SESSION_ID="$AGY_CID1" "$RR" --to alpha --quote "freeze the beta release" 2>"$t/err"); rc=$?
+out=$(HOME="$t/nohome" CLAUDE_PROJECTS_DIR="" SYG_AGY_BRAIN_DIR="$AGY_BRAIN" SYG_SESSION_ID="$AGY_CID1" "$RR" --to alpha --quote "freeze the beta release" 2>"$t/err"); rc=$?
 [ "$rc" = 0 ] && has "in session agycid11" \
   && ok "env lookup: SYG_SESSION_ID finds agy transcript when no Claude transcript exists" \
   || bad "SYG_SESSION_ID agy lookup (rc $rc: $out $(cat "$t/err"))"
 
-out=$(HOME="$t/home" SYG_AGY_BRAIN_DIR="$AGY_BRAIN" SYG_SESSION_ID="sid-123" "$RR" --to alpha --quote "Ship it after the gate" 2>"$t/err"); rc=$?
+out=$(HOME="$t/home" CLAUDE_PROJECTS_DIR="" SYG_AGY_BRAIN_DIR="$AGY_BRAIN" SYG_SESSION_ID="sid-123" "$RR" --to alpha --quote "Ship it after the gate" 2>"$t/err"); rc=$?
 [ "$rc" = 0 ] && has "in session aaaabbbb" \
   && ok "env lookup: SYG_SESSION_ID finds Claude transcript" \
   || bad "SYG_SESSION_ID claude lookup (rc $rc: $out $(cat "$t/err"))"
@@ -810,16 +821,26 @@ out=$(CLAUDE_CODE_SESSION_ID="../evil" "$RR" --to alpha --quote "x" 2>"$t/err");
   && ok "path-traversal CLAUDE_CODE_SESSION_ID refused (exit 4)" \
   || bad "cc traversal (rc $rc: $out $(cat "$t/err"))"
 
-# Simultaneous env precedence: SYG_SESSION_ID > CLAUDE_CODE_SESSION_ID > ANTIGRAVITY_CONVERSATION_ID.
-out=$(HOME="$t/home" SYG_AGY_BRAIN_DIR="$AGY_BRAIN" SYG_SESSION_ID="$AGY_CID2" CLAUDE_CODE_SESSION_ID="sid-123" ANTIGRAVITY_CONVERSATION_ID="$AGY_CID1" "$RR" --to alpha --quote "fallback compact transcript works" 2>"$t/err"); rc=$?
-[ "$rc" = 0 ] && has "in session agycid22" \
-  && ok "env precedence: SYG_SESSION_ID wins over CLAUDE_CODE_SESSION_ID and ANTIGRAVITY_CONVERSATION_ID" \
-  || bad "env precedence syg (rc $rc: $out $(cat "$t/err"))"
-
-out=$(HOME="$t/home" SYG_AGY_BRAIN_DIR="$AGY_BRAIN" CLAUDE_CODE_SESSION_ID="sid-123" ANTIGRAVITY_CONVERSATION_ID="$AGY_CID1" "$RR" --to alpha --quote "Ship it after the gate" 2>"$t/err"); rc=$?
+# Simultaneous env precedence (TASK-647b): CLAUDE_CODE_SESSION_ID > ANTIGRAVITY_CONVERSATION_ID > SYG_SESSION_ID.
+out=$(HOME="$t/home" CLAUDE_PROJECTS_DIR="" SYG_AGY_BRAIN_DIR="$AGY_BRAIN" SYG_SESSION_ID="$AGY_CID2" CLAUDE_CODE_SESSION_ID="sid-123" ANTIGRAVITY_CONVERSATION_ID="$AGY_CID1" "$RR" --to alpha --quote "Ship it after the gate" 2>"$t/err"); rc=$?
 [ "$rc" = 0 ] && has "in session aaaabbbb" \
-  && ok "env precedence: CLAUDE_CODE_SESSION_ID wins over ANTIGRAVITY_CONVERSATION_ID" \
-  || bad "env precedence cc (rc $rc: $out $(cat "$t/err"))"
+  && ok "env precedence: CLAUDE_CODE_SESSION_ID wins over ANTIGRAVITY_CONVERSATION_ID and SYG_SESSION_ID" \
+  || bad "env precedence cc over syg (rc $rc: $out $(cat "$t/err"))"
+
+out=$(HOME="$t/home" CLAUDE_PROJECTS_DIR="" SYG_AGY_BRAIN_DIR="$AGY_BRAIN" SYG_SESSION_ID="sid-123" ANTIGRAVITY_CONVERSATION_ID="$AGY_CID1" "$RR" --to alpha --quote "freeze the beta release" 2>"$t/err"); rc=$?
+[ "$rc" = 0 ] && has "in session agycid11" \
+  && ok "env precedence: ANTIGRAVITY_CONVERSATION_ID wins over SYG_SESSION_ID" \
+  || bad "env precedence agy over syg (rc $rc: $out $(cat "$t/err"))"
+
+out=$(HOME="$t/home" CLAUDE_PROJECTS_DIR="" SYG_AGY_BRAIN_DIR="$AGY_BRAIN" CLAUDE_CODE_SESSION_ID="no-such-sid" SYG_SESSION_ID="sid-123" "$RR" --to alpha --quote "Ship it after the gate" 2>"$t/err"); rc=$?
+[ "$rc" = 4 ] && [ -z "$out" ] && grep -qF "no-such-" "$t/err" \
+  && ok "env precedence: unfound CLAUDE_CODE_SESSION_ID fails closed without falling back to SYG_SESSION_ID" \
+  || bad "env precedence cc missing fail-closed (rc $rc: $out $(cat "$t/err"))"
+
+out=$(HOME="$t/home" CLAUDE_PROJECTS_DIR="" SYG_AGY_BRAIN_DIR="$AGY_BRAIN" ANTIGRAVITY_CONVERSATION_ID="no-such-cid" SYG_SESSION_ID="sid-123" "$RR" --to alpha --quote "Ship it after the gate" 2>"$t/err"); rc=$?
+[ "$rc" = 4 ] && [ -z "$out" ] && grep -qF "no-such-" "$t/err" \
+  && ok "env precedence: unfound ANTIGRAVITY_CONVERSATION_ID fails closed without falling back to SYG_SESSION_ID" \
+  || bad "env precedence agy missing fail-closed (rc $rc: $out $(cat "$t/err"))"
 
 # Review regressions: stale ask queue, bare A1 spoof, truncated USER_INPUT, inline/u2028 peer, mixed counts, relative transcript path.
 run --to alpha --quote "Proceed now" --transcript "$AGY_LOG1"
@@ -860,22 +881,27 @@ out=$(cd "$(dirname "$AGY_LOG1")" && "$RR" --to alpha --quote "freeze the beta r
   || bad "relative agy path (rc $rc: $out $(cat "$t/err"))"
 
 # Agy transcripts outside <brain>/<cid>/.system_generated/logs/ use the full filename instead of truncated "transcri".
-mkdir -p "$t/flat-agy"
-cp "$AGY_LOG2_COMPACT" "$t/flat-agy/transcript.jsonl"
-cp "$AGY_LOG1" "$t/flat-agy/transcript_full.jsonl"
-run --to alpha --quote "fallback compact transcript works" --transcript "$t/flat-agy/transcript.jsonl"
+FLAT_AGY="$PDIR/flat-agy"
+mkdir -p "$FLAT_AGY"
+cp "$AGY_LOG2_COMPACT" "$FLAT_AGY/transcript.jsonl"
+cp "$AGY_LOG1" "$FLAT_AGY/transcript_full.jsonl"
+run --to alpha --quote "fallback compact transcript works" --transcript "$FLAT_AGY/transcript.jsonl"
 [ "$rc" = 0 ] && has "in transcript.jsonl):" && ! has "in transcri):" \
   && ok "agy transcript.jsonl outside brain layout uses full filename instead of truncated 'transcri'" \
   || bad "agy flat transcript.jsonl fallback (rc $rc: $out $err)"
-run --to alpha --quote "freeze the beta release" --transcript "$t/flat-agy/transcript_full.jsonl"
+run --to alpha --quote "freeze the beta release" --transcript "$FLAT_AGY/transcript_full.jsonl"
 [ "$rc" = 0 ] && has "in transcript_full.jsonl):" && ! has "in transcri):" \
   && ok "agy transcript_full.jsonl outside brain layout uses full filename instead of truncated 'transcri'" \
   || bad "agy flat transcript_full.jsonl fallback (rc $rc: $out $err)"
 
+# #1002 (2): --check hit on an Antigravity fixture.
+run --check --quote "freeze the beta release" --transcript "$AGY_LOG1"
+silent 0 && ok "--check: an agy owner quote exits 0, nothing printed" || bad "--check agy hit (rc $rc: $out $err)"
+
 # Mid-turn owner messages stored as queued_command attachments whose prompt is a list of content blocks: the text
 # blocks are read. The list form's enqueue entry has no content, so the stamp is the attachment's own time, which is
 # the time it was sent (in the logs the two are milliseconds apart; a minute here shows which one is read).
-lp="$t/listprompt.jsonl"
+lp="$PDIR/listprompt.jsonl"
 cat >"$lp" <<'EOF'
 {"type":"queue-operation","operation":"enqueue","timestamp":"2026-11-03T09:14:00.000Z","sessionId":"eeff-3333"}
 {"type":"attachment","timestamp":"2026-11-03T09:15:00.000Z","sessionId":"eeff-3333","attachment":{"type":"queued_command","humanTurn":true,"commandMode":"prompt","origin":{"kind":"human"},"prompt":[{"type":"text","text":"paint the shed\nblue instead"}]}}
@@ -905,7 +931,7 @@ run --peer --to alpha --quote "sell the shed now" --transcript "$lp"
 # either side still match, and the deep line's own turn does not. The stack is pinned: how deep is too
 # deep follows the stack size.
 deep=$(deep_json)
-DT="$t/deep-session.jsonl"
+DT="$PDIR/deep-session.jsonl"
 { echo '{"type":"user","timestamp":"2026-11-02T10:00:00.000Z","sessionId":"aaaabbbb-1111","origin":{"kind":"human"},"message":{"role":"user","content":"deep fixture first turn"}}'
   printf '{"type":"user","timestamp":"2026-11-02T10:30:00.000Z","sessionId":"aaaabbbb-1111","origin":{"kind":"human"},"message":{"role":"user","content":"deep fixture hidden turn"},"x":%s}\n' "$deep"
   echo '{"type":"user","timestamp":"2026-11-02T11:00:00.000Z","sessionId":"aaaabbbb-1111","origin":{"kind":"human"},"message":{"role":"user","content":"deep fixture last turn"}}'; } > "$DT"
@@ -932,5 +958,93 @@ o_alpha=$( (ulimit -Ss 8192; "$RR" --to alpha --quote "Alpha pick" --transcript 
   && ! grep -q Traceback "$t/agy-deep.err" \
   && ok "agy: a questions string nested too deep is skipped; the answered questions either side still count" \
   || bad "agy deep questions: rc gamma=$rc_gamma alpha=$rc_alpha out=[$o_gamma] err=$(cat "$t/agy-deep.err")"
+
+# 19. TASK-647 (a): --transcript must resolve inside a harness transcript folder (Claude projects dir or agy brain dir).
+OUTSIDE="$t/outside.jsonl"
+cp "$T" "$OUTSIDE"
+ln -s "$OUTSIDE" "$PDIR/escape.jsonl"
+run --to alpha --quote "Ship it after the gate" --transcript "$OUTSIDE"
+[ "$rc" = 2 ] && [ -z "$out" ] && grep -qF "transcript folder" <<<"$err" \
+  && ok "TASK-647a: --transcript outside transcript folders refused (exit 2)" \
+  || bad "TASK-647a outside (rc $rc: $out $err)"
+run --check --quote "Ship it after the gate" --transcript "$OUTSIDE"
+[ "$rc" = 2 ] && [ -z "$out" ] && grep -qF "transcript folder" <<<"$err" \
+  && ok "TASK-647a: --check with --transcript outside transcript folders refused (exit 2)" \
+  || bad "TASK-647a check outside (rc $rc: $out $err)"
+run --to alpha --quote "Ship it after the gate" --transcript "$PDIR/escape.jsonl"
+[ "$rc" = 2 ] && [ -z "$out" ] && grep -qF "transcript folder" <<<"$err" \
+  && ok "TASK-647a: symlink inside projects dir escaping outside refused (exit 2)" \
+  || bad "TASK-647a symlink escape (rc $rc: $out $err)"
+run --to alpha --quote "Ship it after the gate" --transcript "$PDIR/../outside.jsonl"
+[ "$rc" = 2 ] && [ -z "$out" ] && grep -qF "transcript folder" <<<"$err" \
+  && ok "TASK-647a: '..' traversal out of projects dir refused (exit 2)" \
+  || bad "TASK-647a traversal (rc $rc: $out $err)"
+SYG_AGY_BRAIN_DIR=off run --to alpha --quote "freeze the beta release" --transcript "$AGY_LOG1"
+[ "$rc" = 2 ] && [ -z "$out" ] && grep -qF "transcript folder" <<<"$err" \
+  && ok "TASK-647a: agy --transcript refused when SYG_AGY_BRAIN_DIR=off (exit 2)" \
+  || bad "TASK-647a agy off (rc $rc: $out $err)"
+
+# 20. TASK-647 (c): AskUserQuestion answers marked relayed=true in the typed-text log (or peer/isMeta) are never quoted as owner words.
+TLOG="$t/typed-log"
+mkdir -p "$TLOG"
+cat >"$TLOG/sent-2026-11-02.jsonl" <<EOF
+{"by":"relay-tool","key":"Return","kind":"key","pane":"%1","relayed":true,"session":"aaaabbbb-1111","tool_use_id":"t1","ts":1793656800.0}
+{"by":"relay-tool","key":"Return","kind":"key","pane":"%1","relayed":false,"session":"aaaabbbb-1111","tool_use_id":"t2","ts":1793656800.0}
+{"by":"relay-tool","key":"Return","kind":"key","pane":"%1","relayed":true,"session":"other-session","tool_use_id":"t10","ts":1793656800.0}
+{"by":"relay-tool","key":"Return","kind":"key","pane":"%1","relayed":true,"session":null,"tool_use_id":"t11","ts":1793656800.0}
+not json
+{"x":$deep}
+EOF
+cat >"$t/sym-sent.jsonl" <<'EOF'
+{"by":"relay-tool","key":"Return","kind":"key","pane":"%1","relayed":true,"session":"aaaabbbb-1111","tool_use_id":"t2","ts":1793656800.0}
+EOF
+ln -s "$t/sym-sent.jsonl" "$TLOG/sent-2026-11-03.jsonl"
+
+SYG_TYPED_LOG_DIR="$TLOG" run --to alpha --quote "Allow, this week (Recommended)" --transcript "$T"
+[ "$rc" = 3 ] && [ -z "$out" ] && ! grep -q Traceback <<<"$err" \
+  && ok "TASK-647c: relayed AskUserQuestion answer (matching session + tool_use_id) excluded (exit 3)" \
+  || bad "TASK-647c relayed t1 (rc $rc: $out $err)"
+SYG_TYPED_LOG_DIR="$TLOG" run --check --quote "Allow, this week (Recommended)" --transcript "$T"
+silent 3 && ok "TASK-647c: --check excludes relayed AskUserQuestion answer (silent exit 3)" \
+  || bad "TASK-647c check relayed t1 (rc $rc: $out $err)"
+SYG_TYPED_LOG_DIR="$TLOG" run --to alpha --quote "Don't allow zz3" --transcript "$T"
+[ "$rc" = 3 ] && [ -z "$out" ] && ok "TASK-647c: relayed answer with session=null excluded by tool_use_id (exit 3)" \
+  || bad "TASK-647c relayed t11 (rc $rc: $out $err)"
+SYG_TYPED_LOG_DIR="$TLOG" run --to alpha --quote "Denylist" --transcript "$T"
+[ "$rc" = 0 ] && has '"Denylist"' && ok "TASK-647c: relayed=false and symlinked sent-*.jsonl do not exclude answer" \
+  || bad "TASK-647c t2 not excluded (rc $rc: $out $err)"
+SYG_TYPED_LOG_DIR="$TLOG" run --to alpha --quote "wait for the review zz2" --transcript "$T"
+[ "$rc" = 0 ] && has "wait for the review zz2" \
+  && ok "TASK-647c: relayed answer for a different session does not exclude this session's answer" \
+  || bad "TASK-647c t10 other session (rc $rc: $out $err)"
+SYG_TYPED_LOG_DIR=off run --to alpha --quote "Allow, this week (Recommended)" --transcript "$T"
+[ "$rc" = 0 ] && has '"Allow, this week (Recommended)"' \
+  && ok "TASK-647c: SYG_TYPED_LOG_DIR=off disables relayed-answer exclusion" \
+  || bad "TASK-647c off (rc $rc: $out $err)"
+mkdir -p "$t/xdg-state/typed-text"
+cp "$TLOG/sent-2026-11-02.jsonl" "$t/xdg-state/typed-text/sent-2026-11-02.jsonl"
+XDG_STATE_HOME="$t/xdg-state" run --to alpha --quote "Allow, this week (Recommended)" --transcript "$T"
+[ "$rc" = 3 ] && [ -z "$out" ] \
+  && ok "TASK-647c: default XDG_STATE_HOME/typed-text path excludes relayed answer (exit 3)" \
+  || bad "TASK-647c xdg default (rc $rc: $out $err)"
+
+# AskUserQuestion answer marked with peer origin, isMeta, or missing sessionId matched by tool_use_id.
+PM="$PDIR/peer-auq.jsonl"
+cat >"$PM" <<'EOF'
+{"type":"assistant","timestamp":"2026-11-02T21:59:00.000Z","sessionId":"aaaabbbb-1111","message":{"role":"assistant","content":[{"type":"tool_use","id":"p1","name":"AskUserQuestion","input":{}},{"type":"tool_use","id":"p2","name":"AskUserQuestion","input":{}},{"type":"tool_use","id":"p3","name":"AskUserQuestion","input":{}}]}}
+{"type":"user","timestamp":"2026-11-02T22:00:00.000Z","sessionId":"aaaabbbb-1111","origin":{"kind":"peer"},"message":{"role":"user","content":[{"type":"tool_result","content":"answered","tool_use_id":"p1"}]},"toolUseResult":{"questions":[{"question":"Peer?"}],"answers":{"Peer?":"peer origin answer zz9"}}}
+{"type":"user","timestamp":"2026-11-02T22:01:00.000Z","sessionId":"aaaabbbb-1111","isMeta":true,"message":{"role":"user","content":[{"type":"tool_result","content":"answered","tool_use_id":"p2"}]},"toolUseResult":{"questions":[{"question":"Meta?"}],"answers":{"Meta?":"meta flag answer zz9"}}}
+{"type":"user","timestamp":"2026-11-02T22:02:00.000Z","message":{"role":"user","content":[{"type":"tool_result","content":"answered","tool_use_id":"p3"}]},"toolUseResult":{"questions":[{"question":"NoSid?"}],"answers":{"NoSid?":"nosid relayed answer zz9"}}}
+EOF
+echo '{"by":"relay-tool","key":"Return","kind":"key","pane":"%1","relayed":true,"session":"aaaabbbb-1111","tool_use_id":"p3","ts":1793656800.0}' >>"$TLOG/sent-2026-11-02.jsonl"
+SYG_TYPED_LOG_DIR="$TLOG" run --to alpha --quote "peer origin answer zz9" --transcript "$PM"
+[ "$rc" = 3 ] && [ -z "$out" ] && ok "TASK-647c: AskUserQuestion result with origin.kind=peer rejected (exit 3)" \
+  || bad "TASK-647c peer origin (rc $rc: $out $err)"
+SYG_TYPED_LOG_DIR="$TLOG" run --to alpha --quote "meta flag answer zz9" --transcript "$PM"
+[ "$rc" = 3 ] && [ -z "$out" ] && ok "TASK-647c: AskUserQuestion result with isMeta=true rejected (exit 3)" \
+  || bad "TASK-647c isMeta (rc $rc: $out $err)"
+SYG_TYPED_LOG_DIR="$TLOG" run --to alpha --quote "nosid relayed answer zz9" --transcript "$PM"
+[ "$rc" = 3 ] && [ -z "$out" ] && ok "TASK-647c: AskUserQuestion result with missing sessionId excluded by relayed tool_use_id (exit 3)" \
+  || bad "TASK-647c missing sid (rc $rc: $out $err)"
 
 exit $fail
