@@ -1,9 +1,10 @@
 #!/bin/bash
-# seyag-git-hooks: report, install, relink and uninstall the seyag git hooks:
-# a stable dispatcher dir (one small /bin/sh stub per hook name plus a
-# `plugin-root` file) set as the global core.hooksPath, which runs the
-# plugin's pre-push (the private-term and session-link scan) and every repo's
-# own hooks.
+# seyag-git-hooks: report, install, relink and uninstall the seyag git hooks,
+# and run the direct-push guard (`direct-push <remote> <url>`) from a repo-local
+# pre-push (such as husky): a stable dispatcher dir (one small /bin/sh stub per
+# hook name plus a `plugin-root` file) set as the global core.hooksPath, which
+# runs the plugin's pre-push (the private-term and session-link scan) and every
+# repo's own hooks.
 
 set -uo pipefail
 
@@ -18,7 +19,14 @@ Usage:
   seyag-git-hooks install --global
   seyag-git-hooks relink
   seyag-git-hooks uninstall --global
+  seyag-git-hooks direct-push <remote> <url>
   seyag-git-hooks -h|--help
+
+Repos with a repo-local core.hooksPath (such as husky) override the global
+dispatcher dir. Call the direct-push guard from their pre-push:
+  if command -v seyag-git-hooks >/dev/null 2>&1; then
+    seyag-git-hooks direct-push "$1" "$2" || exit $?
+  fi
 
 The global core.hooksPath points at a dispatcher dir; install writes it at
 ${XDG_DATA_HOME:-~/.local/share}/seyag/git-hooks (XDG_DATA_HOME only when it
@@ -72,19 +80,24 @@ for a in "$@"; do
   case $a in -h | --help) usage; exit 0 ;; esac
 done
 
-SELF=$(readlink -f "${BASH_SOURCE[0]}")
-HOOKS_DIR=$(cd "$(dirname "$SELF")/../git-hooks" 2>/dev/null && pwd -P) \
+if command -v readlink >/dev/null 2>&1; then
+  SELF=$(readlink -f "${BASH_SOURCE[0]}")
+else
+  _syg_src=${BASH_SOURCE[0]}
+  if [[ $_syg_src == */* ]]; then _syg_sdir=${_syg_src%/*}; else _syg_sdir=.; fi
+  [ -n "$_syg_sdir" ] || _syg_sdir=/
+  SELF="$(CDPATH='' cd "$_syg_sdir" 2>/dev/null && pwd -P)/${_syg_src##*/}"
+fi
+HOOKS_DIR=$(CDPATH='' cd "${SELF%/*}/../git-hooks" 2>/dev/null && pwd -P) \
   || die "hooks directory not found next to $SELF"
 PLUGIN_ROOT=${HOOKS_DIR%/*}
 
 # Optional config files (config.toml) fill in knobs the environment left unset
 # before any knob below is read; the environment still wins.
+# direct-push loads config only inside its own verified-project-dir subshell
+# (and skips it entirely for non-github.com remotes or SYG_DIRECT_PUSH=0).
 TERMS_FROM_ENV=0; [ -n "${SYG_PRIVATE_TERMS_FILE:-}" ] && TERMS_FROM_ENV=1
-if [[ $PLUGIN_ROOT == /* ]] && [ -r "$PLUGIN_ROOT/hooks/lib/config-env.sh" ] \
-  && source "$PLUGIN_ROOT/hooks/lib/config-env.sh" 2>/dev/null \
-  && declare -F syg_config_env >/dev/null; then
-  syg_config_env "$PLUGIN_ROOT"
-fi
+DIRECT_PUSH_FROM_ENV=0; [ -n "${SYG_DIRECT_PUSH+x}" ] && DIRECT_PUSH_FROM_ENV=1
 
 LIB="$PLUGIN_ROOT/hooks/lib"
 DATA=${XDG_DATA_HOME:-}
@@ -114,10 +127,19 @@ is_ours() {
   [ -d "$1" ] && [ ! -L "$1" ] && [ -f "$1/$MARKER" ]
 }
 
-GLOBAL=$(global_value)
-# The dispatcher dir in use: the one the global core.hooksPath names when it
-# holds the marker, else the install path.
-if [ -n "$GLOBAL" ] && is_ours "$GLOBAL"; then DIR=$GLOBAL; else DIR=$STABLE; fi
+GLOBAL=""
+DIR=$STABLE
+if [ "${1:-}" != direct-push ]; then
+  if [[ $PLUGIN_ROOT == /* ]] && [ -r "$PLUGIN_ROOT/hooks/lib/config-env.sh" ] \
+    && source "$PLUGIN_ROOT/hooks/lib/config-env.sh" 2>/dev/null \
+    && declare -F syg_config_env >/dev/null; then
+    syg_config_env "$PLUGIN_ROOT"
+  fi
+  GLOBAL=$(global_value)
+  # The dispatcher dir in use: the one the global core.hooksPath names when it
+  # holds the marker, else the install path.
+  if [ -n "$GLOBAL" ] && is_ours "$GLOBAL"; then DIR=$GLOBAL; else DIR=$STABLE; fi
+fi
 
 hook_names() { # every hook name the dispatcher dir gets a stub for
   local f n
@@ -325,13 +347,14 @@ cmd_status() {
   fi
   terms_source "$repo"
   repo_warnings "$repo"
-  state=$(python3 -I -B - "$LIB" "$repo" <<'PYEOF'
+  state=$(python3 -I -B - "$LIB" "$repo" "$DIRECT_PUSH_FROM_ENV" <<'PYEOF'
 import os
 import sys
 sys.path.insert(0, sys.argv[1])
 import prepush_state
 
 d = sys.argv[2]
+dp_from_env = sys.argv[3]
 s = prepush_state.hooks_state(d)
 if not s["repo"]:
     print(f"repo {d}: not a git repository")
@@ -340,12 +363,21 @@ yn = {True: "yes", False: "no"}
 value = f"{s['value']} ({s['scope']})" if s["value"] else "(unset)"
 print(f"repo {d}: core.hooksPath {value}")
 print(f"  seyag pre-push ACTIVE: {yn[s['active']]}")
+gh_remote = prepush_state.has_github_remote(d)
 if os.environ.get("SYG_DIRECT_PUSH") == "0":
-    print("  direct-push guard (pull-request rule check) IN FORCE here: no (SYG_DIRECT_PUSH=0 in this environment)")
+    src = "SYG_DIRECT_PUSH=0 in this environment" if dp_from_env == "1" else "SYG_DIRECT_PUSH=0 in config.toml"
+    print(f"  direct-push guard (pull-request rule check) IN FORCE here: no ({src})")
+elif s["active"]:
+    if gh_remote:
+        print("  direct-push guard (pull-request rule check) would run here: yes (github.com remote present)")
+    else:
+        print("  direct-push guard (pull-request rule check) would run here: no (no github.com remote configured)")
 else:
-    print(f"  direct-push guard (pull-request rule check) would run here: {yn[s['active']]} (github.com remotes only; SYG_DIRECT_PUSH=0 in a config file turns it off)")
-if not s["active"]:
-    print("  (a repo-local core.hooksPath, as husky sets, wins: the direct-push guard does not run here)")
+    print("  direct-push guard (pull-request rule check) would run here: no (seyag pre-push not active)")
+    if s["scope"] == "local":
+        print('  (a repo-local core.hooksPath, as husky sets, wins; call \'seyag-git-hooks direct-push "$1" "$2"\' from its pre-push to run the guard there)')
+    else:
+        print('  (install with \'seyag-git-hooks install --global\', or call \'seyag-git-hooks direct-push "$1" "$2"\' from the repo\'s pre-push)')
 print(f"  marked public (seyag.publicRepo): {yn[s['public']]}")
 for line in s["bad_aliases"]:
     print(f"  alias that skips the hook: {line}")
@@ -418,6 +450,12 @@ cmd_uninstall() {
   fi
 }
 
+cmd_direct_push() {
+  [ -r "$LIB/prepush-direct.sh" ] && source "$LIB/prepush-direct.sh" \
+    || die "direct-push helper not found at $LIB/prepush-direct.sh"
+  _syg_run_direct_push "$PLUGIN_ROOT" - "$1" "$2"
+}
+
 [ $# -ge 1 ] || { usage >&2; exit 2; }
 case $1 in
   status)
@@ -434,6 +472,11 @@ case $1 in
   relink)
     [ $# -eq 1 ] || { echo "seyag-git-hooks: unknown argument: $2" >&2; usage >&2; exit 2; }
     cmd_relink
+    ;;
+  direct-push)
+    [ $# -eq 3 ] || { echo "seyag-git-hooks: direct-push takes <remote> <url>" >&2; usage >&2; exit 2; }
+    case $2 in -*) echo "seyag-git-hooks: unknown argument: $2" >&2; usage >&2; exit 2 ;; esac
+    cmd_direct_push "$2" "$3"
     ;;
   *)
     echo "seyag-git-hooks: unknown argument: $1" >&2

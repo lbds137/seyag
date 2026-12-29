@@ -152,9 +152,23 @@
 
 set -uo pipefail
 
-SELF=$(readlink -f "${BASH_SOURCE[0]}")
-LIB="$(dirname "$SELF")/../hooks/lib"
-BIN="$(dirname "$SELF")/../bin"
+if command -v readlink >/dev/null 2>&1; then
+  SELF=$(readlink -f "${BASH_SOURCE[0]}")
+else
+  _syg_src=${BASH_SOURCE[0]}
+  if [[ $_syg_src == */* ]]; then _syg_sdir=${_syg_src%/*}; else _syg_sdir=.; fi
+  [ -n "$_syg_sdir" ] || _syg_sdir=/
+  SELF="$(CDPATH='' cd "$_syg_sdir" 2>/dev/null && pwd -P)/${_syg_src##*/}"
+fi
+PLUGIN_ROOT=${SELF%/*/*}
+LIB="$PLUGIN_ROOT/hooks/lib"
+BIN="$PLUGIN_ROOT/bin"
+
+# Shared _syg_load_config and _syg_run_direct_push (also sourced by bin/seyag-git-hooks).
+if [ -r "$LIB/prepush-direct.sh" ]; then
+  # shellcheck source=../hooks/lib/prepush-direct.sh
+  source "$LIB/prepush-direct.sh"
+fi
 
 own_hook() { # prints the repo's own pre-push when it should run
   local common own
@@ -163,42 +177,6 @@ own_hook() { # prints the repo's own pre-push when it should run
   [ -f "$own" ] && [ -x "$own" ] || return 1
   [ "$(readlink -f "$own")" != "$SELF" ] || return 1
   printf '%s\n' "$own"
-}
-
-# Resolve verified project dir into _syg_pdir and load optional config.toml
-# files. Call ONLY inside a subshell so nothing the loader exports leaks into
-# the repo's own chained pre-push below.
-_syg_load_config() {
-  local _syg_self _syg_root _syg_gitdir _syg_top
-  _syg_self=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || true)
-  _syg_root=${_syg_self%/*/*}
-  # Project scope only where the toplevel verifiably resolves to this git
-  # dir. A foreign `git --git-dir=<repo>/.git push` run inside another
-  # (non-bare) checkout makes git report that foreign directory as the
-  # toplevel — the implicit work-tree — while the git dir stays in <repo>:
-  # trusting the toplevel at face value would load the foreign cwd's
-  # .claude/seyag.toml. So the claimed toplevel and git dir must repeat
-  # themselves exactly when re-run from the toplevel with GIT_DIR,
-  # GIT_WORK_TREE and GIT_COMMON_DIR cleared; a directory whose .git file
-  # points at this git dir passes that check too — git treats it as a
-  # work-tree of the repo, so its own seyag.toml loads (the pointer is
-  # one-way, but the association is git's own). Anything else — a bare
-  # push, a foreign --git-dir push on a non-bare repo, a failed rev-parse —
-  # gets CLAUDE_PROJECT_DIR=/dev/null: that disables the project file and
-  # the loader's $PWD fallback with it, while the user config.toml still
-  # loads.
-  _syg_gitdir=$(git rev-parse --absolute-git-dir 2>/dev/null || true)
-  _syg_top=$(git rev-parse --show-toplevel 2>/dev/null || true)
-  _syg_pdir=/dev/null
-  if [ -n "$_syg_top" ] && [ -n "$_syg_gitdir" ] \
-    && [ "$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git -C "$_syg_top" rev-parse --show-toplevel --absolute-git-dir 2>/dev/null || true)" = "$(printf '%s\n%s' "$_syg_top" "$_syg_gitdir")" ]; then
-    _syg_pdir=$_syg_top
-  fi
-  if [[ $_syg_self == /*/*/* ]] && [ -r "$_syg_root/hooks/lib/config-env.sh" ] \
-    && source "$_syg_root/hooks/lib/config-env.sh" 2>/dev/null \
-    && declare -F syg_config_env >/dev/null; then
-    CLAUDE_PROJECT_DIR=$_syg_pdir syg_config_env "$_syg_root"
-  fi
 }
 
 # Public unless seyag.publicRepo is unset or a valid false; a value that is
@@ -241,7 +219,7 @@ secret_knob() {
     rc=$?
     [ "$rc" -ne 1 ] || return 0
     [ "$rc" -eq 0 ] || secret_refuse "the user config $ufile cannot be read"
-    _syg_load_config
+    _syg_load_config "$PLUGIN_ROOT"
     if [ -z "${SYG_PRE_PUSH_SECRET_SCAN+x}" ]; then
       LC_ALL=C grep -aiqE \
         -e '^[[:space:]]*([^#[:space:]].*)?secret[-_. ]*scan' \
@@ -298,7 +276,7 @@ if [ "$PUBLIC" = "true" ]; then
     # inside this subshell, so nothing the loader exports leaks into the repo's
     # own chained pre-push below, and the parent's EXIT trap keeps $BUF alive
     # for it. (The heredoc stays at column 0: its body is Python.)
-    _syg_load_config
+    _syg_load_config "$PLUGIN_ROOT"
     TERMS=${SYG_PRIVATE_TERMS_FILE:-}
     # The global value only: a repo's own config must not point the check at an
     # empty list. A configured or exported path that is unreadable (stale, or an
@@ -368,7 +346,8 @@ if { [ "${SYG_PRE_PUSH_BACKLOG_LINT:-1}" != "0" ] || [ "${SYG_PRE_PUSH_TASK_ID_C
   [ "$rc" -eq 0 ] || exit 1
   if [ -n "$TOUCHED" ]; then
     (
-      _syg_load_config
+      _syg_pdir=/dev/null
+      _syg_load_config "$PLUGIN_ROOT"
       _syg_rc=0
       if [ "${SYG_PRE_PUSH_BACKLOG_LINT:-1}" != "0" ]; then
         printf '%s\n' "$TOUCHED" | python3 -I -B "$LIB/prepush_backlog.py" --lint "$BIN/backlog-lint" "$_syg_pdir" || _syg_rc=1
@@ -396,27 +375,12 @@ fi
 # config.toml here (the config-chain probe pins that for private repos).
 _syg_url=${SYG_DIRECT_PUSH_URL_OVERRIDE:-${2:-}}
 if [ "${SYG_DIRECT_PUSH:-1}" != "0" ] && [[ ${_syg_url,,} == *github.com* ]]; then
-  _syg_bypass=${SYG_ALLOW_DIRECT_PUSH:-}
-  if command -v python3 >/dev/null 2>&1; then
-    (
-      _syg_load_config
-      [ "${SYG_DIRECT_PUSH:-1}" != "0" ] || exit 0
-      unset SYG_ALLOW_DIRECT_PUSH
-      [ -z "$_syg_bypass" ] || export SYG_ALLOW_DIRECT_PUSH=$_syg_bypass
-      python3 -I -B "$LIB/prepush_direct.py" "$BUF" "${1:-}" "${2:-}" "$BIN/change-class"
-    )
-    rc=$?
+  if declare -F _syg_run_direct_push >/dev/null; then
+    _syg_run_direct_push "$PLUGIN_ROOT" "$BUF" "${1:-}" "${2:-}" || exit 1
   else
-    # No python3: the same split as the check's internal-failure path.
-    rc=0
-    if [ "$_syg_bypass" != "1" ] && grep -Eq '^[^ ]+ [^ ]*[1-9a-fA-F][^ ]* refs/heads/(main|master) ' "$BUF"; then
-      printf 'seyag pre-push: blocked: python3 not found, so the direct-push check cannot read the repo rules, and this push updates main or master. Install python3, or (the owner'\''s word only) set SYG_ALLOW_DIRECT_PUSH=1 for this push.\n' >&2
-      rc=1
-    else
-      printf 'seyag pre-push: note: python3 not found; the direct-push check did not run.\n' >&2
-    fi
+    printf 'seyag pre-push: blocked: direct-push helper not found at %s/prepush-direct.sh.\n' "$LIB" >&2
+    exit 1
   fi
-  [ "$rc" -eq 0 ] || exit 1
 fi
 
 # PR-state warning (TASK-84): a push that continues a merged or closed pull request
@@ -426,7 +390,7 @@ fi
 if [ "${SYG_PRE_PUSH_PR_STATE:-1}" != "0" ] && [[ ${_syg_url,,} == *github.com* ]] \
   && command -v python3 >/dev/null 2>&1; then
   (
-    _syg_load_config
+    _syg_load_config "$PLUGIN_ROOT"
     [ "${SYG_PRE_PUSH_PR_STATE:-1}" != "0" ] || exit 0
     python3 -I -B "$LIB/prepush_pr_state.py" "$BUF" "${1:-}" "${2:-}"
   ) || true
