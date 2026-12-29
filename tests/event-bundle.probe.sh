@@ -20,7 +20,7 @@ unset CLAUDE_CODE_REMOTE SYG_LOCAL_SUITE_RUNNERS SYG_LOCAL_SUITE_JOB_WRAPPERS \
   SYG_LOCAL_SUITE_SELECTION_FLAGS SYG_ALLOW_LOCAL_FULL_SUITE SYG_LONG_JOB_CMD \
   SYG_LOCAL_SUITE_MODE SYG_LOCAL_SUITE_MODE_CMD SYG_LOCAL_SUITE_MODE_CMD_TIMEOUT \
   SYG_BACKLOG_PRIORITY_STATUSES SYG_QUOTED_CMDSUB_CMDS SYG_LOSSY_PIPE_REWRITE \
-  SYG_WORKTREE_BRANCH_REWRITE
+  SYG_WORKTREE_BRANCH_REWRITE SYG_ROLE_SIZE_LIMIT
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOOKS="$REPO/plugins/seyag/hooks"
 COHORT=(cache-rm-redirect force-push-guard discard-guard cwd-drift-guard pr-parity-gate
@@ -30,7 +30,7 @@ COHORT=(cache-rm-redirect force-push-guard discard-guard cwd-drift-guard pr-pari
   grep-escaped-dollar-guard long-job-chain-guard live-checkout-guard
   python-heredoc-edit-guard upstream-submission-guard lossy-pipe-guard
   env-print-guard pr-body-ref-gate pipe-status-guard repo-declaration-guard
-  subagent-alias-notice command-rules-guard push-bypass-guard)
+  subagent-alias-notice command-rules-guard push-bypass-guard role-file-size-guard)
 fail=0
 ok() { echo "ok: $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
@@ -648,6 +648,37 @@ eq_hook live-checkout-guard -- \
   "$PROJ|git status --short" \
   "$LV_REPO|git commit -m wip" \
   "$LV_REPO|git stash list"
+
+# role-file-size-guard: Bash equivalence + explicit rc-2 block verdicts for
+# both Bash and Write/Edit under bundle mode.
+RFS_ROLES="$FIX/rfs-roles"
+mkdir -p "$RFS_ROLES"
+RFS_FILE="$RFS_ROLES/fixture.md"
+RFS_BIG=$(python3 -c 'print("x" * 10000)')
+printf -- '---\nrole: Fixture\nsyg_role: true\n---\n\nShort\n' > "$RFS_FILE"
+eq_hook role-file-size-guard "SYG_ROLE_DIR=$RFS_ROLES" -- \
+  "$PROJ|git status --short" \
+  "$PROJ|echo small >> '$RFS_FILE'" \
+  "$PROJ|echo '$RFS_BIG' >> '$RFS_FILE'"
+ev_run "$TMP/eq-role-file-size-guard" "$TMP/rfs-b.out" "$TMP/rfs-b.err" \
+  role-file-size-guard "echo '$RFS_BIG' >> '$RFS_FILE'" "$PROJ" \
+  env "SYG_ROLE_DIR=$RFS_ROLES" XDG_STATE_HOME="$TMP/eq-state-rfs-b"
+if [ "$EV_RC" = 2 ] && grep -qF "role-file-size-guard" "$TMP/rfs-b.err"; then
+  ok "bundle block verdict role-file-size-guard (Bash)"
+else
+  bad "bundle block verdict role-file-size-guard (Bash): rc=$EV_RC err=$(cat "$TMP/rfs-b.err")"
+fi
+RFS_W_RC=0
+jq -nc --arg p "$RFS_FILE" --arg c $'---\nrole: Fixture\nsyg_role: true\n---\n\n'"$RFS_BIG"$'\n' --arg d "$PROJ" \
+  '{tool_name: "Write", tool_input: {file_path: $p, content: $c}, cwd: $d}' \
+  | CLAUDE_PROJECT_DIR="$PROJ" env "SYG_ROLE_DIR=$RFS_ROLES" XDG_STATE_HOME="$TMP/eq-state-rfs-w" \
+    bash "$TMP/eq-role-file-size-guard/hooks/run.sh" --event PreToolUse --only role-file-size-guard \
+    >"$TMP/rfs-w.out" 2>"$TMP/rfs-w.err" || RFS_W_RC=$?
+if [ "$RFS_W_RC" = 2 ] && grep -qF "role-file-size-guard" "$TMP/rfs-w.err"; then
+  ok "bundle block verdict role-file-size-guard (Write)"
+else
+  bad "bundle block verdict role-file-size-guard (Write): rc=$RFS_W_RC err=$(cat "$TMP/rfs-w.err")"
+fi
 
 # repo-declaration-guard (opt-in component: SYG_ENABLE names it; one declared
 # repo, LV_REPO stands in as the undeclared one): a non-git word, a commit in
