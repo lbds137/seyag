@@ -93,7 +93,11 @@ def _leading_keywords(segment):
 
 
 def _paren_delta(text):
-    """Net change in unquoted `(` / `)` count across text."""
+    """Net change in unquoted `(` / `)` count across text.
+
+    Note: `case` pattern `)` closers also decrement depth (clamped at 0 by the
+    caller), so a `case` block inside a subshell can undercount depth.
+    """
     return text.count("(") - text.count(")")
 
 
@@ -443,7 +447,7 @@ def gate_discard_block(
                         group_end = min(end, _brace_group_end(segs, k, end + 1))
                 body = _block_body(segs[k][0])
                 is_launch = _launch_start(body) is not None
-                if is_launch and not negated and in_fail_arm:
+                if is_launch and in_fail_arm:
                     return True
                 if not is_launch and _reads_status(body, piped):
                     honoured = True

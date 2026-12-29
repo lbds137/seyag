@@ -1130,6 +1130,12 @@ run_gate - 0 "gate-discard: negated if ! gate with exit in then arm passes" 'for
 run_gate - 2 "gate-discard: exit in negated gate || success arm does not guard failure" 'for i in 1 2 3; do ! mem-gate || exit 0; sleep 5; done; pytest -q'
 run_gate - 2 "gate-discard: || true in loop discards verdict despite && ok=1" 'for i in 1 2 3; do mem-gate || true && ok=1; sleep 5; done; [ "$ok" = 1 ] || exit 1; pytest -q'
 run_gate - 0 "gate-discard: redirected brace closer inside bounded loop passes" 'for i in 1 2 3; do mem-gate && { ok=1; break; } >/dev/null; sleep 5; done; [ "$ok" = 1 ] || exit 1; pytest -q'
+run_gate - 2 "gate-discard: negated gate && launch runs on STOP, blocks" '! mem-gate && pytest -q; echo done'
+run_gate - 2 "gate-discard: negated gate && launch inside loop blocks" 'for i in 1 2 3; do ! mem-gate && pytest -q; done'
+run_gate - 0 "gate-discard: piped while ! gate with pipefail passes" 'set -o pipefail; while ! mem-gate | cat; do sleep 5; done; pytest -q'
+run_gate - 2 "gate-discard: nested loop break 2 breaks outer while ! gate, blocks" 'while ! mem-gate; do for x in 1 2; do break 2; done; sleep 5; done; pytest -q'
+run_gate - 2 "gate-discard: bounded select loop falling through blocks" 'select x in a b; do if mem-gate; then break; fi; done; pytest -q'
+run_gate - 2 "gate-discard: subshell-wrapped loop exit does not guard outer launch" '( for i in 1 2 3; do if mem-gate; then break; fi; sleep 5; done; exit 1 ); pytest -q'
 BANNER_DISCARD_ERR=$(printf '%s' 'mem-gate; pytest -q' \
   | jq -Rs '{tool_name:"Bash",tool_input:{command:.}}' \
   | "$HOOK" 2>&1 >/dev/null); BANNER_DISCARD_RC=$?
