@@ -347,6 +347,35 @@ expect_verdict notice "once: XDG_STATE_HOME naming a regular file: the notice"
 run_raw "$(bash_payload_as 'git log' once-d)" SYG_COMMAND_RULES_FILE="$RULES" XDG_STATE_HOME="$TMP/state-file"
 expect_verdict notice "once: XDG_STATE_HOME naming a regular file: the notice again"
 
+# HOME and XDG_STATE_HOME unset, or relative XDG_STATE_HOME: notices twice, writes nothing under cwd.
+CR_NOHOME="$TMP/cr-no-home-cwd"
+mkdir -p "$CR_NOHOME"
+for mode in unset rel; do
+  if [ "$mode" = unset ]; then
+    extra=()
+    label="HOME and XDG_STATE_HOME unset"
+  else
+    extra=(XDG_STATE_HOME=rel-state)
+    label="relative XDG_STATE_HOME"
+  fi
+  for call in 1 2; do
+    LAST_OUT=$(
+      cd "$CR_NOHOME" || exit 99
+      printf '%s' "$(bash_payload_as 'git log' "once-nh-$mode")" | env -u SYG_COMMAND_RULES_FILE \
+        -u XDG_CONFIG_HOME -u HOME -u XDG_STATE_HOME \
+        SYG_COMMAND_RULES_FILE="$RULES" "${extra[@]}" bash "$HOOK" 2>"$TMP/hook.err"
+    )
+    LAST_RC=$?
+    LAST_ERR=$(cat "$TMP/hook.err")
+    expect_verdict notice "once: $label (call $call): notices"
+  done
+  if [ -z "$(find "$CR_NOHOME" -mindepth 1)" ]; then
+    pass "once: $label: wrote nothing under cwd"
+  else
+    fail_row "once: $label: wrote under cwd ($(find "$CR_NOHOME" -mindepth 1 | tr '\n' ' '))"
+  fi
+done
+
 # --- prune: a marker 40 days old goes once a new marker is made; a fresh one stays ---
 PRUNE="$TMP/state-prune/seyag/command-rules-guard"
 mkdir -p "$PRUNE"

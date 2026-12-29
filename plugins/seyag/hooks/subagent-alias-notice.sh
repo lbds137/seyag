@@ -29,7 +29,8 @@
 #      No marker can be kept (ids missing or invalid, unwritable state): the
 #      notice is shown without one. A new caller folder prunes the sibling
 #      caller folders whose mtime is over 14 days old (their regular files,
-#      then the folder; links are not followed).
+#      then the folder; links are not followed), so a session idle for 14 days
+#      can see the notice again.
 #
 # WHY: a subagent that runs on a remapped alias (a gateway or a third-party
 # model behind ANTHROPIC_DEFAULT_*_MODEL) can silently run on a model the
