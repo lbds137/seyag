@@ -10,8 +10,15 @@ branching at conditional and uncertain directory moves, background lists,
 pipelines and compound commands, and tracks the directory (with OLDPWD, the
 pushd stack and unknown moves), shell variables for expansion (`expand_vars`),
 and exported values; each caller passes its own `run_command(argv, state, ctx)`.
-Known gap: variable assignments and directory moves inside `eval` (walked on a
-state copy) and `source`/`.` scripts are not tracked in the outer state. Pinned
+Known gap: directory moves inside `eval` (walked on a state copy), `source`/`.`
+scripts, and same-text function calls are not tracked in the outer state.
+After `eval`, `source`, `.`, or a same-text function call (including via
+`builtin`/`command` or a tracked variable, or an unresolvable command word
+when `TRACKED_ENV` is already set), tracked `state.vars` are nulled and
+already-tracked `TRACKED_ENV` entries in `state.env` are marked `"$"`
+(unverifiable); `TRACKED_ENV` exports observed inside an `eval`/`source`/`.`
+inner walk propagate back as `"$"`; loop bodies containing a voiding command
+or `TRACKED_ENV` export/unset void `TRACKED_ENV` at loop entry. Pinned
 directly by tests/shell-state.probe.sh and end-to-end by the guards' probes.
 """
 
@@ -437,7 +444,9 @@ def _disable_vars(state):
     """Mark `state` as having an active nameref: disable variable expansion,
     null tracked `vars`, seed `TRACKED_ENV` keys as None so callers scanning
     `state.vars` for repo-env repointing see it even through an alias, and
-    mark already-tracked `state.env` entries unresolvable (`"$"`)."""
+    mark already-tracked `state.env` entries unresolvable (`"$"`). A nameref
+    deliberately over-blocks across consumers (repointed/elsewhere for every
+    repo env; literal `SYG_ALLOW_*` exports become `"$"`)."""
     state.vars_disabled = True
     for k in state.vars:
         state.vars[k] = None
@@ -578,6 +587,213 @@ def _track_vars(argv, state):
             state.vars["BASH_CMDS"] = None
 
 
+# Commands that run shell text the outer walk cannot merge back into state:
+# `eval` walks a copy, `source`/`.` scripts are never read, and same-text
+# function calls join them via `_collect_functions`.
+_VOIDING_NAMES = frozenset(("eval", "source", "."))
+_CMD_POS_WORDS = frozenset(
+    ("{", "then", "do", "else", "elif", "if", "while", "until", "!", "time")
+)
+_FUNC_SKIP_WORDS = _CMD_POS_WORDS | frozenset(
+    ("fi", "for", "select", "done", "case", "esac", "in", "}", "function")
+)
+_LOOP_OPENERS = frozenset(("for", "select", "while", "until"))
+
+
+def _collect_functions(tokens):
+    """Return function names defined in command position within `tokens`
+    (`name(){ ... }` or `function name`)."""
+    functions = set()
+    at_cmd = True
+    in_time = False
+    for i, tok in enumerate(tokens):
+        if isinstance(tok, _Op):
+            at_cmd = True
+            in_time = False
+            continue
+        if in_time and tok in ("-p", "--"):
+            if tok == "--":
+                in_time = False
+            continue
+        in_time = False
+        if not at_cmd:
+            continue
+        if tok == "time":
+            in_time = True
+            continue
+        if tok in _CMD_POS_WORDS:
+            continue
+        if tok == "function":
+            if i + 1 < len(tokens) and not isinstance(tokens[i + 1], _Op) and tokens[i + 1]:
+                functions.add(tokens[i + 1])
+            at_cmd = False
+            continue
+        if (
+            tok
+            and tok not in _FUNC_SKIP_WORDS
+            and not _ASSIGN_RE.match(tok)
+            and tokens[i + 1 : i + 3] == [_Op("("), _Op(")")]
+        ):
+            functions.add(tok)
+        at_cmd = False
+    return functions
+
+
+def _void_tracked(state):
+    """Null tracked `state.vars` and mark present `TRACKED_ENV` entries `"$"`."""
+    for k in state.vars:
+        state.vars[k] = None
+    for k in state.env:
+        if k in TRACKED_ENV:
+            state.env[k] = "$"
+
+
+def _is_voiding_cmd(argv, state, void_names):
+    """True when `argv` invokes a voiding builtin/function (directly, via
+    `builtin`/`command`, or via a tracked variable), or runs an unresolvable
+    command word while a `TRACKED_ENV` key is already present."""
+    unwrapped, info = unwrap_runners(argv)
+    if not unwrapped or not (set(info["runners"]) <= _BUILTIN_RUNNERS):
+        return False
+    cmd = expand_vars(unwrapped[0], state)
+    if cmd in void_names:
+        return True
+    if ("$" in cmd or "`" in cmd) and any(k in state.env for k in TRACKED_ENV):
+        return True
+    return False
+
+
+def _loop_body_tokens(pieces, p_idx, start):
+    """Tokens and operators of the loop body opening at `pieces[p_idx][0][start]`
+    from its `do` through the matching `done` (nesting-aware), or None if unclosed."""
+    depth = 1
+    seen_do = False
+    body = []
+    for i in range(p_idx, len(pieces)):
+        piece, op = pieces[i]
+        toks = piece[start + 1 :] if i == p_idx else piece
+        head = True
+        in_time = False
+        ended = False
+        for tok in toks:
+            if isinstance(tok, _Op):
+                head = False
+                in_time = False
+                body.append(tok)
+                continue
+            if head:
+                if in_time and tok in ("-p", "--"):
+                    if tok == "--":
+                        in_time = False
+                    continue
+                in_time = False
+                if tok == "time":
+                    in_time = True
+                    continue
+                if tok == "do":
+                    seen_do = True
+                    continue
+                if tok == "done":
+                    if not seen_do:
+                        head = False
+                    elif depth == 1:
+                        ended = True
+                        break
+                    else:
+                        depth -= 1
+                    continue
+                if tok in _LOOP_OPENERS:
+                    depth += 1
+                    continue
+                if tok in ("!", "then"):
+                    continue
+                head = False
+            body.append(tok)
+        if ended:
+            return body
+        body.append(op)
+    return None
+
+
+def _scan_env_writes(argvs, void_names, _depth=0):
+    """Return `(has_void, has_dyn_cmd, exported_keys, unset_keys)` for `argvs`."""
+    has_void = False
+    has_dyn_cmd = False
+    exported_keys = set()
+    unset_keys = set()
+    for argv in argvs:
+        unwrapped, info = unwrap_runners(argv)
+        if not unwrapped or not (set(info["runners"]) <= _BUILTIN_RUNNERS):
+            continue
+        name = unwrapped[0]
+        if name in void_names:
+            has_void = True
+            if name in _VOIDING_NAMES and _depth == 0:
+                for inner in wrapped_command_strings(shlex.join(argv)):
+                    inner_argvs = [
+                        a for p in _pipelines(_tokens(inner)) for a in p
+                    ]
+                    _, _, i_exp, i_unset = _scan_env_writes(
+                        inner_argvs, void_names, _depth=1
+                    )
+                    exported_keys.update(i_exp)
+                    unset_keys.update(i_unset)
+        elif name in ("export", "declare", "typeset"):
+            is_decl = name in ("declare", "typeset")
+            exporting = not is_decl
+            unexport = False
+            skip = False
+            args = strip_redirections(unwrapped[1:])
+            i = 0
+            while i < len(args) and args[i][:1] in ("-", "+") and len(args[i]) > 1:
+                opt = args[i]
+                i += 1
+                if opt == "--":
+                    break
+                letters = opt[1:]
+                if "f" in letters or (is_decl and ("F" in letters or "p" in letters)):
+                    skip = True
+                    break
+                if opt.startswith("+"):
+                    if is_decl and "x" in letters:
+                        unexport = True
+                elif is_decl:
+                    if "x" in letters:
+                        exporting = True
+                elif "n" in letters:
+                    unexport = True
+            if skip:
+                continue
+            for w in args[i:]:
+                k = w.partition("=")[0]
+                if k not in TRACKED_ENV:
+                    continue
+                if unexport:
+                    unset_keys.add(k)
+                elif exporting:
+                    exported_keys.add(k)
+        elif name == "unset":
+            args = strip_redirections(unwrapped[1:])
+            i = 0
+            skip = False
+            while i < len(args) and args[i].startswith("-") and len(args[i]) > 1:
+                opt = args[i]
+                i += 1
+                if opt == "--":
+                    break
+                if "f" in opt[1:]:
+                    skip = True
+                    break
+            if skip:
+                continue
+            for w in args[i:]:
+                if w in TRACKED_ENV:
+                    unset_keys.add(w)
+        elif "$" in name or "`" in name:
+            has_dyn_cmd = True
+    return has_void, has_dyn_cmd, exported_keys, unset_keys
+
+
 def _anchor_snapshot(st):
     """`(cwd, sorted env items, unknown)` for recording/replaying deferral anchors."""
     return (st.cwd, tuple(sorted(st.env.items())), st.unknown)
@@ -638,7 +854,16 @@ def _unplaced_anchor(span, piece_records, entry_snapshots):
     return out
 
 
-def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False):
+def walk(
+    text,
+    depth,
+    state,
+    ctx,
+    run_command,
+    *,
+    skip_single_quoted_spans=False,
+    _functions=frozenset(),
+):
     """Walk `text`'s commands in EXECUTION order across possible states
     ("worlds", capped at MAX_WORLDS), updating `state` to the final S-path
     world. A command substitution runs just before the command whose word
@@ -667,6 +892,8 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
     `ctx.leftovers` keeps that verdict. Defaults to `False` so other callers
     keep the fail-closed extract-everything fallback."""
     tokens, _, scan_text, bodies_dropped = _tokens_of(text)
+    functions = set(_functions) | _collect_functions(tokens)
+    void_names = functions | _VOIDING_NAMES
     if depth == 0 or not hasattr(ctx, "shell_fed"):
         ctx.shell_fed = names_shell(text)
     if not hasattr(ctx, "deferral_states"):
@@ -771,16 +998,22 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
                 ctx,
                 run_command,
                 skip_single_quoted_spans=skip_single_quoted_spans,
+                _functions=functions,
             )
         before = w.copy()
         w.uncertain = False
         ctx.visited.add(w.snapshot())
         _track_vars(argv, w)
         run_command(argv, w, ctx)
+        voided = _is_voiding_cmd(argv, w, void_names)
+        if voided:
+            _void_tracked(w)
         ctx.visited.add(w.snapshot())
         unwrapped, _ = unwrap_runners(argv)
         if unwrapped and unwrapped[0] in ("exit", "return"):
             return [], []
+        if voided:
+            return [w], [w.copy()]
         if w._key() == before._key():
             return [w], [w.copy()]
         if not w.uncertain:
@@ -824,24 +1057,42 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
                 p_s.extend(s1)
                 p_f.extend(f1)
             p_s, p_f = _dedup(p_s), _dedup(p_f)
+            unwrapped, info = unwrap_runners(argv)
+            same_shell = (
+                bool(unwrapped)
+                and set(info["runners"]) <= _BUILTIN_RUNNERS
+                and unwrapped[0] in _VOIDING_NAMES
+            )
+            inner_tracked = set()
             if depth < MAX_WRAPPER_DEPTH:
                 joined = shlex.join(argv)
                 # `. <(echo …)` runs what the command inside prints; that
                 # command is the next piece, so hand the splitter both.
                 # Single-stage only: multi-stage pipelines do not receive `inside`.
-                if inside and argv[-1] == "<" and unwrap_runners(argv)[0][:1] in (["."], ["source"]):
+                if inside and argv[-1] == "<" and unwrapped[:1] in (["."], ["source"]):
                     joined += f" ({shlex.join(inside)})"
                 wrap_worlds = _dedup(p_f + p_s) or [w.copy() for w in in_worlds]
                 for inner in wrapped_command_strings(joined):
                     for w in wrap_worlds:
+                        child = w.copy()
                         walk(
                             inner,
                             depth + 1,
-                            w.copy(),
+                            child,
                             ctx,
                             run_command,
                             skip_single_quoted_spans=skip_single_quoted_spans,
+                            _functions=functions,
                         )
+                        if same_shell:
+                            for k in TRACKED_ENV:
+                                if k in child.env and k not in w.env:
+                                    inner_tracked.add(k)
+            if inner_tracked:
+                for w in p_s + p_f:
+                    for k in inner_tracked:
+                        w.env[k] = "$"
+                p_s, p_f = _dedup(p_s), _dedup(p_f)
             return p_s, p_f
 
         acc = [w.copy() for w in in_worlds]
@@ -864,6 +1115,7 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
                         ctx,
                         run_command,
                         skip_single_quoted_spans=skip_single_quoted_spans,
+                        _functions=functions,
                     )
         return [w.copy() for w in acc], [w.copy() for w in acc]
 
@@ -885,6 +1137,23 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
                     idx += 1
                 continue
             if w in ("if", "while", "until"):
+                if w in ("while", "until"):
+                    body = _loop_body_tokens(pieces, piece_index, idx)
+                    if body:
+                        has_void, has_dyn, exp_k, unset_k = _scan_env_writes(
+                            [a for p in _pipelines(body) for a in p], void_names
+                        )
+                        if has_void or has_dyn or exp_k or unset_k:
+                            for st in worlds + S + F + list_entry:
+                                if has_void or (
+                                    has_dyn and any(k in st.env for k in TRACKED_ENV)
+                                ):
+                                    _void_tracked(st)
+                                for k in exp_k:
+                                    st.env[k] = "$"
+                                for k in unset_k:
+                                    if k in st.env:
+                                        st.env[k] = "$"
                 cur = _dedup(F + S) if list_op else worlds
                 frames.append((w, [st.copy() for st in cur]))
                 idx += 1
@@ -900,6 +1169,22 @@ def walk(text, depth, state, ctx, run_command, *, skip_single_quoted_spans=False
                         st.vars[vname] = None
                         if w == "select":  # select also rewrites REPLY
                             st.vars["REPLY"] = None
+                body = _loop_body_tokens(pieces, piece_index, idx)
+                if body:
+                    has_void, has_dyn, exp_k, unset_k = _scan_env_writes(
+                        [a for p in _pipelines(body) for a in p], void_names
+                    )
+                    if has_void or has_dyn or exp_k or unset_k:
+                        for st in worlds + S + F + list_entry:
+                            if has_void or (
+                                has_dyn and any(k in st.env for k in TRACKED_ENV)
+                            ):
+                                _void_tracked(st)
+                            for k in exp_k:
+                                st.env[k] = "$"
+                            for k in unset_k:
+                                if k in st.env:
+                                    st.env[k] = "$"
                 cur = _dedup(F + S) if list_op else worlds
                 frames.append(("for", [st.copy() for st in cur]))
                 break
