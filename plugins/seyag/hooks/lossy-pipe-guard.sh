@@ -81,9 +81,9 @@
 #      token would over-match the quote placeholder `S`, as for STATE_CMDS:
 #      never list one.
 #
-#      Sub-check (rule name `gate-discard`; toggle
-#      SYG_LOSSY_PIPE_GATE_DISCARDS=0 disables only it, and
-#      SYG_LOSSY_PIPE_GATES=0 disables both): a gate whose
+#      Sub-check (rule name `gate-discard`, implemented in
+#      `lib/gate_discard.py`; toggle SYG_LOSSY_PIPE_GATE_DISCARDS=0 disables
+#      only it, and SYG_LOSSY_PIPE_GATES=0 disables both): a gate whose
 #      verdict `;` or a newline throws away before a LAUNCH. `<gate> | tail -1;
 #      <launch>` and `<gate>; <launch>` run the launch whatever the gate said.
 #      Blocks when a listed gate is the first word of a stage in a segment
@@ -97,7 +97,9 @@
 #      gate tokens; UNSET or SET-BUT-EMPTY adds none, so a machine lists its
 #      own launchers there; a listed word followed by status, wait, results,
 #      list, show, log, logs, help, --help, -h or --version only reads and is no
-#      launch). `<gate> && echo ok; <launch>` and `<gate> || true;
+#      launch; `--help`, `-h` or `--version` in the launch's own pipe stage
+#      before `--` also exempts suite flag-runners and long-job run, never
+#      `.probe.sh`). `<gate> && echo ok; <launch>` and `<gate> || true;
 #      <launch>` block: the verdict guards only the list. Exempt: a `||` in
 #      the list followed by `exit`/`return` (`<gate> || exit 1; <launch>`)
 #      or by a `{ ...; exit 1; }` group holding one (a `( ... )` subshell
@@ -112,10 +114,18 @@
 #      counts; `set -e` (`-o errexit`) before a gate that is the WHOLE list
 #      and not `!`-negated (errexit does not fire inside `&&`/`||`),
 #      unpiped, or piped with `set -o pipefail` too (set text read as for
-#      pipefail above, same gap). A segment's leading `!` and `if`/`elif`/
-#      `while`/`until`/`then`/`do` are stripped before it is read, so a
-#      launch in a loop body counts and `if [ $? -ne 0 ]` is a test; so
-#      is a gate in such a body. A quoted `"$?"` is unquoted first.
+#      pipefail above, same gap). A wait loop that can run out of tries
+#      (bounded `for`, counted `while`/`until`, compound gate condition, or
+#      `break` out of the loop body) blocks before a post-loop launch unless
+#      the body exits/returns outside the gate's success arm, or the post-loop
+#      exits/returns, test-guards the launch (`[ ... ] && <launch>` /
+#      `if [ ... ]; then <launch>; fi`), or runs a fresh matching gate.
+#      Strictly unbounded `while ! <gate>` / `until <gate>` (single unpiped
+#      condition, or piped with `pipefail`, and no `break` out of the loop)
+#      passes. A segment's leading `!` and `if`/`elif`/`while`/`until`/`then`/
+#      `do` are stripped before it is read, so a launch in a loop body counts
+#      and `if [ $? -ne 0 ]` is a test; so is a gate in such a body. A quoted
+#      `"$?"` is unquoted first.
 #      Known gaps: a launch inside a substitution; textual errexit/pipefail
 #      (a later `set +e` is not followed); a launch word not listed; a later
 #      re-run of the gate (`gate; gate && launch`) still blocks (over-block);
@@ -210,7 +220,9 @@
 #
 # KNOWN GAP, named rather than hidden: `awk "NR<=5"` truncates a gh read exactly
 # as `head -5` does, and is not blocked. See the TRUNCATORS comment for why
-# blocking awk is worse than the gap it would close.
+# blocking awk is worse than the gap it would close. Nested substitution
+# interiors are scanned up to `MAX_WRAPPER_DEPTH` (past the cap they are scanned
+# unblanked), and `bash -c` command strings are not parsed.
 #
 # Subshells and the stage split: an UNQUOTED substitution carrying its own
 # pipe (`git commit -m $(echo x | head -1) | cat`) once read as three stages,
