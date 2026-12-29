@@ -3,9 +3,10 @@ id: TASK-513
 title: >-
   a ready command handed to the owner must be one line, with any payload in a
   file: enforce it
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-21T01:25:00Z'
+updated_date: '2026-12-29T11:35:43Z'
 labels:
   - hook
   - owner-experience
@@ -31,3 +32,14 @@ Implemented opt-in Stop hook `owner-command-shape-check` (`plugins/seyag/hooks/o
 - Folded carried lows: `docs/hooks.md` (`#985` r2 (1)-(2): Components table rows for `lesson-claim`, `unchecked-admission`, `backlog-priority`, `local-suite`; `SYG_DISABLE` on `live-checkout-guard` and `backlog-priority-guard`) and `plugins/seyag/config/knobs.tsv` (`#998`: `SYG_OPTIN_FALLBACK` default synced).
 - Default-on promotion awaits Deck confirmation (per card description).
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Shipped opt-in Stop hook `owner-command-shape-check` (`plugins/seyag/hooks/owner-command-shape-check.sh`), judge `plugins/seyag/hooks/lib/owner_command_shape.py`, and probe `plugins/seyag/hooks/owner-command-shape-check.probe.sh`.
+
+- Wired opt-in component `owner-command-shape` (`@optin` in `plugins/seyag/hooks/components.tsv`, headless-off, fallback kept off in `lib/components.sh` and `session-start.sh`, `events.json`, `knobs.tsv`, regenerated `docs/config.md` and `docs/harness-coverage.md`, updated `docs/hooks.md`, `docs/harness-parity.md` `SYG-11`, and `tests/hook-wiring.probe.sh` `optin-fb-drift` + `headless-drift`).
+- Local replay (`tests/replay-stop-hook.sh owner-command-shape-check --since 7`): `0/515 turn ends tripped across 60 files (0/0 inferred in 0 files without Stop records); 0 live blocks in the logs`.
+- Folded carried lows: `#985` r2 (1)-(2) in `docs/hooks.md` and `#998` (`SYG_OPTIN_FALLBACK`) in `plugins/seyag/config/knobs.tsv`.
+- Default-on promotion awaits Deck confirmation (per card description).
+<!-- SECTION:FINAL_SUMMARY:END -->

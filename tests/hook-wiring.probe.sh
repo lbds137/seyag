@@ -531,7 +531,7 @@ jq 'del(.. | select(type == "object" and ((.command? // "") | tostring | endswit
   "$REPO/plugins/seyag/hooks/events.json" > "$TMP/tsv-unwired/plugins/seyag/hooks/events.json"
 expect tsv-unwired "components.tsv names publish-gate but events.json does not wire it"
 
-mutant headless-drift; sed 's/ context-size-reminder"$/"/' "$REPO/plugins/seyag/hooks/lib/components.sh" > "$TMP/headless-drift/plugins/seyag/hooks/lib/components.sh"
+mutant headless-drift; sed '/^SYG_HEADLESS_OFF_HOOKS=/s/ context-size-reminder//' "$REPO/plugins/seyag/hooks/lib/components.sh" > "$TMP/headless-drift/plugins/seyag/hooks/lib/components.sh"
 expect headless-drift "SYG_HEADLESS_OFF_HOOKS differs from the components.tsv hooks of: turn-shape context"
 
 mutant optin-fb-drift; sed 's/^SYG_OPTIN_FALLBACK="[^"]*"$/SYG_OPTIN_FALLBACK=""/' "$REPO/plugins/seyag/hooks/lib/components.sh" > "$TMP/optin-fb-drift/plugins/seyag/hooks/lib/components.sh"
