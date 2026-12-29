@@ -33,9 +33,10 @@ in force) and bin/seyag-git-hooks status.
 `direct_push_applies(d)`: the pre-push's OTHER check, the direct-push one,
 runs for pushes from `d`: `active`, SYG_DIRECT_PUSH is not `0`, and a remote
 URL or pushurl is a github.com repo as lib/prepush_direct.py's `github_repo`
-parses it. It covers private repos too; push-bypass-guard judges by it
-(`direct_push_judge`, `direct_push_global`). `git_builtins()` tells it which
-subcommands cannot be an alias, `git_alias(d, name)` what an alias holds.
+parses it (`has_github_remote(d)`). It covers private repos too;
+push-bypass-guard judges by it (`direct_push_judge`, `direct_push_global`).
+`git_builtins()` tells it which subcommands cannot be an alias,
+`git_alias(d, name)` what an alias holds.
 
 A git that answers with an error reads as "not set", so a doubt never reads as
 enforcing. A git that does not answer (a timeout, a start failure, a kill by a
@@ -309,7 +310,7 @@ def direct_push_on():
     return os.environ.get("SYG_DIRECT_PUSH", "") != "0"
 
 
-def _github_remote(d):
+def has_github_remote(d):
     """Some configured remote URL or pushurl of `d` parses as a github.com
     repo by `prepush_direct.github_repo`, the parser the pre-push's direct-push
     check itself uses: a URL it does not parse (an SSH host alias, `github.com`
@@ -326,11 +327,11 @@ _direct = {}
 def direct_push_applies(d):
     """True when the pre-push's direct-push check runs for pushes from `d`:
     `direct_push_on()`, `d` is in a git repo with a github.com remote
-    (`_github_remote`), and the hook is `active` there (`_hooks_path`). Public
+    (`has_github_remote`), and the hook is `active` there (`_hooks_path`). Public
     or private, bad aliases or none: that check reads neither, and neither is
     asked. Cached per directory."""
     if d not in _direct:
-        _direct[d] = bool(direct_push_on() and _repo_probe(d)[0] and _github_remote(d)
+        _direct[d] = bool(direct_push_on() and _repo_probe(d)[0] and has_github_remote(d)
                           and _hooks_path(d)["active"])
     return _direct[d]
 

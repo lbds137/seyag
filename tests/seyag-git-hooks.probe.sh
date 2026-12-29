@@ -276,4 +276,41 @@ env -u SYG_CONFIG -u SYG_PRIVATE_TERMS_FILE XDG_CONFIG_HOME="$TMP/cfg-stale-xdg"
 has "unreadable config.toml terms path warns in status" "warning: terms file $TMP/no-such-terms (from config.toml) is not readable; falling back to global seyag.privateTermsFile"
 has "unreadable config.toml terms path falls back to global git config" "terms file: $TMP/cfg-terms (from the global git config seyag.privateTermsFile)"
 
+# --- direct-push CLI contract ---------------------------------------------------------
+"$BIN" direct-push >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 2 ] && ok "direct-push with 0 args -> exit 2" || bad "direct-push 0 args rc=$rc"
+"$BIN" direct-push origin >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 2 ] && ok "direct-push with 1 arg -> exit 2" || bad "direct-push 1 arg rc=$rc"
+"$BIN" direct-push origin https://github.com/o/r.git extra >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 2 ] && ok "direct-push with 3 args -> exit 2" || bad "direct-push 3 args rc=$rc"
+"$BIN" direct-push --bogus https://github.com/o/r.git >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 2 ] && ok "direct-push with leading-dash remote -> exit 2" || bad "direct-push --bogus rc=$rc"
+"$BIN" direct-push -h >"$TMP/out" 2>&1; rc=$?
+[ "$rc" -eq 0 ] && has "direct-push -h prints usage" "direct-push <remote> <url>" || bad "direct-push -h rc=$rc"
+
+# --- status direct-push output (#792 r2 low (5)) --------------------------------------
+git config --global --unset core.hooksPath
+"$BIN" install --global >/dev/null 2>&1 || bad "re-install for status direct-push rows failed"
+"$BIN" status "$TMP/acme" >"$TMP/out" 2>&1
+has "status: active repo without github.com remote skips direct-push guard" \
+  "direct-push guard (pull-request rule check) would run here: no (no github.com remote configured)"
+git -C "$TMP/acme" remote add origin https://github.com/o/r.git
+"$BIN" status "$TMP/acme" >"$TMP/out" 2>&1
+has "status: active repo with github.com remote would run direct-push guard" \
+  "direct-push guard (pull-request rule check) would run here: yes (github.com remote present)"
+SYG_DIRECT_PUSH=0 "$BIN" status "$TMP/acme" >"$TMP/out" 2>&1
+has "status: SYG_DIRECT_PUSH=0 in env reports environment source" \
+  "direct-push guard (pull-request rule check) IN FORCE here: no (SYG_DIRECT_PUSH=0 in this environment)"
+mkdir -p "$TMP/cfg-dp-xdg/seyag"
+printf 'syg_direct_push = "0"\n' >"$TMP/cfg-dp-xdg/seyag/config.toml"
+env -u SYG_CONFIG -u SYG_DIRECT_PUSH XDG_CONFIG_HOME="$TMP/cfg-dp-xdg" CLAUDE_PROJECT_DIR="$TMP/cfg-proj" \
+  "$BIN" status "$TMP/acme" >"$TMP/out" 2>&1
+has "status: syg_direct_push=0 in config.toml reports config source" \
+  "direct-push guard (pull-request rule check) IN FORCE here: no (SYG_DIRECT_PUSH=0 in config.toml)"
+"$BIN" status "$TMP/husky" >"$TMP/out" 2>&1
+has "status: husky repo reports direct-push guard inactive" \
+  "direct-push guard (pull-request rule check) would run here: no (seyag pre-push not active)"
+has "status: husky repo names seyag-git-hooks direct-push command" \
+  'seyag-git-hooks direct-push "$1" "$2"'
+
 [ "$fail" -eq 0 ]

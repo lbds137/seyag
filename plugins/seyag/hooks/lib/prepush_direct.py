@@ -17,7 +17,10 @@ Per pushed ref, in this order (cheapest first, no network until needed):
      caller passes the value it captured BEFORE any config file loaded; a hook
      cannot tell a command prefix from an export, so both count; never read
      from config.toml or .claude/seyag.toml);
-  3. exemption (no network): the range being pushed is ledger-only. The push
+  3. fresh-cache fast path (no network, no change-class): if a fresh cached
+     rules entry for `(owner, repo, branch)` contains no `pull_request` rule,
+     the push passes immediately without running `exempt()`;
+  4. exemption (no network): the range being pushed is ledger-only. The push
      must fast-forward the remote tip (a rewind or rewrite is never exempt,
      and neither is a tip missing locally). Every commit in the range must
      pass `change-class ledger` (TASK-295): the `[ledger]` table of
@@ -30,7 +33,7 @@ Per pushed ref, in this order (cheapest first, no network until needed):
      so it is never exempt (it goes to the rules lookup). A merge commit,
      a root commit or more than MAX_COMMITS commits is never exempt. An empty
      range (a fast-forward to the same commit) is exempt;
-  4. rules lookup: `gh api --hostname github.com --paginate repos/O/R/rules/branches/B?per_page=100`,
+  5. rules lookup: `gh api --hostname github.com --paginate repos/O/R/rules/branches/B?per_page=100`,
      hit = a rule of type `pull_request`; cached per (repo, branch) for
      SYG_DIRECT_PUSH_CACHE_TTL seconds; on a lookup error an expired entry is
      used; errors are never cached.
@@ -187,12 +190,31 @@ def fetch_rules(owner, repo, branch):
         raise Unreadable(f"gh api returned unreadable JSON ({e})") from e
 
 
+def _cache_ttl():
+    try:
+        return float(os.environ.get("SYG_DIRECT_PUSH_CACHE_TTL", DEFAULT_TTL))
+    except ValueError:
+        return float(DEFAULT_TTL)
+
+
+def _find_pr_rule(rules):
+    for r in rules:
+        if r.get("type") == "pull_request":
+            return r
+    return None
+
+
+def fresh_cached_rules(owner, repo, branch):
+    """The cached rules list if fresh under SYG_DIRECT_PUSH_CACHE_TTL, else None."""
+    cached = cache_read(cache_path(owner, repo, branch))
+    if cached is not None and time.time() - cached[0] < _cache_ttl():
+        return cached[1]
+    return None
+
+
 def pr_rule(owner, repo, branch):
     """The first pull_request rule that applies to the branch, or None. Raises Unreadable."""
-    try:
-        ttl = float(os.environ.get("SYG_DIRECT_PUSH_CACHE_TTL", DEFAULT_TTL))
-    except ValueError:
-        ttl = float(DEFAULT_TTL)
+    ttl = _cache_ttl()
     path = cache_path(owner, repo, branch)
     cached = cache_read(path)
     if cached is not None and time.time() - cached[0] < ttl:
@@ -207,22 +229,17 @@ def pr_rule(owner, repo, branch):
             note(f"could not refresh the rules for {branch} ({e}); using the cached answer from "
                  f"{int(time.time() - cached[0])}s ago.")
             rules = cached[1]
-    for r in rules:
-        if r.get("type") == "pull_request":
-            return r
-    return None
+    return _find_pr_rule(rules)
 
 
 # --- ledger-only exemption ---------------------------------------------------
 
-def range_commits(remote, local_sha, remote_sha):
+def range_commits(local_sha, remote_sha):
     """[(sha, n_parents)] oldest first, or None when the range cannot be built.
 
-    Only against the tip the server advertised: a range cut from local remote-tracking refs
-    could be shrunk by moving one, so a push that creates a branch has no exemptible range.
+    Caller (`exempt`) verifies `remote_sha` is non-zero and present locally so the
+    range is only cut from the tip the server advertised.
     """
-    if ZERO.match(remote_sha) or git("cat-file", "-e", f"{remote_sha}^{{commit}}").returncode != 0:
-        return None
     out = git_out("rev-list", "--reverse", "--parents", local_sha, "--not", remote_sha)
     if out is None:
         return None
@@ -264,7 +281,7 @@ def ledger_verdict(cc_bin, commit, policy_args):
     return r.returncode, data
 
 
-def exempt(remote, branch, local_sha, remote_sha, cc_bin):
+def exempt(local_sha, remote_sha, cc_bin):
     """(True|False, reason): is every commit being pushed ledger-only under the trusted policy?"""
     # A push that drops commits from the remote tip (a rewind, or a rewrite whose new tip
     # is ledger-only) shows an empty or ledger-only range of ADDED commits, so the range
@@ -275,8 +292,7 @@ def exempt(remote, branch, local_sha, remote_sha, cc_bin):
         return False, "the remote tip is not present locally"
     if git("merge-base", "--is-ancestor", remote_sha, local_sha).returncode != 0:
         return False, "the push is not a fast-forward of the remote tip"
-    tip = remote_sha
-    commits = range_commits(remote, local_sha, remote_sha)
+    commits = range_commits(local_sha, remote_sha)
     if commits is None:
         return False, "the pushed range cannot be built"
     if not commits:
@@ -291,19 +307,18 @@ def exempt(remote, branch, local_sha, remote_sha, cc_bin):
     # Policy trust anchor: only the tip the server advertised (remote_sha, checked present
     # above). A local remote-tracking ref is never trusted: a session can move it, and one
     # left behind by a deleted branch is stale.
-    anchor = tip
     policy_args = None
     first = None
     tmp = None
     try:
-        rc, data = ledger_verdict(cc_bin, commits[0][0], ["--policy-ref", anchor])
+        rc, data = ledger_verdict(cc_bin, commits[0][0], ["--policy-ref", remote_sha])
         if rc in (0, 1):
             if "pull_request" not in (data.get("bypass_rules") or []):
-                return False, f"the ledger policy at {anchor} does not list pull_request in bypass_rules"
-            policy_args = ["--policy-ref", anchor]
+                return False, f"the ledger policy at {remote_sha} does not list pull_request in bypass_rules"
+            policy_args = ["--policy-ref", remote_sha]
             first = (rc, data)
         elif rc not in (3, 4):
-            return False, f"the ledger policy at {anchor} is unusable ({data.get('ledger_reason', 'error')})"
+            return False, f"the ledger policy at {remote_sha} is unusable ({data.get('ledger_reason', 'error')})"
         if policy_args is None:
             tmp = synthetic_policy()
             policy_args = ["--policy", tmp]
@@ -355,23 +370,29 @@ def judge(entries, remote, url, cc_bin):
             continue
         if os.environ.get("SYG_ALLOW_DIRECT_PUSH") == "1":
             continue
-        ok, _why = exempt(remote, branch, local_sha, remote_sha, cc_bin)
+        fresh = fresh_cached_rules(owner, repo, branch)
+        if fresh is not None and _find_pr_rule(fresh) is None:
+            continue
+        ok, _why = exempt(local_sha, remote_sha, cc_bin)
         if ok:
             continue
-        try:
-            rule = pr_rule(owner, repo, branch)
-        except Unreadable as e:
-            if defaults is None:
-                defaults = default_branches(remote)
-            if branch in defaults:
-                blocks.append(
-                    f"blocked: could not read the branch rules for {branch} of {owner}/{repo} ({e}), and "
-                    f"{branch} is the default branch, where a missing pull-request rule is the one thing "
-                    f"this check cannot assume. {BYPASS_HELP}"
-                )
-            else:
-                note(f"could not read the branch rules for {branch} of {owner}/{repo} ({e}); the push is not checked.")
-            continue
+        if fresh is not None:
+            rule = _find_pr_rule(fresh)
+        else:
+            try:
+                rule = pr_rule(owner, repo, branch)
+            except Unreadable as e:
+                if defaults is None:
+                    defaults = default_branches(remote)
+                if branch in defaults:
+                    blocks.append(
+                        f"blocked: could not read the branch rules for {branch} of {owner}/{repo} ({e}), and "
+                        f"{branch} is the default branch, where a missing pull-request rule is the one thing "
+                        f"this check cannot assume. {BYPASS_HELP}"
+                    )
+                else:
+                    note(f"could not read the branch rules for {branch} of {owner}/{repo} ({e}); the push is not checked.")
+                continue
         if rule is not None:
             blocks.append(
                 f"blocked: a direct push to {branch} of {owner}/{repo}: its rules require a pull request "
