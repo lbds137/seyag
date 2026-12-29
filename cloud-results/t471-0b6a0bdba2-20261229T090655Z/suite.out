@@ -1,0 +1,278 @@
+run-probes: probe timeout: 600s per probe (default)
+PASS  api-credit-ledger
+PASS  ask-command-echo-check
+PASS  ask-pretext-guard
+PASS  ask-pretext-reminder
+PASS  ask-quiet-hours
+PASS  backlog-priority-guard
+PASS  bare-token-binding-reminder
+PASS  blocking-question-channel-check
+PASS  broad-walk-guard
+PASS  cache-rm-redirect
+PASS  claim-shape-guard
+PASS  classifier-ledger
+PASS  clock-stamp-bash-guard
+PASS  clock-stamp-guard
+PASS  command-rules-guard
+PASS  compact-trigger
+PASS  context-block-gate
+PASS  context-size-reminder
+PASS  cwd-drift-guard
+PASS  discard-guard
+PASS  dispatch-posture-gate
+PASS  dispatch-spec-ledger-gate
+PASS  env-print-guard
+PASS  force-push-guard
+PASS  grep-escaped-dollar-guard
+PASS  handback-live-task-gate
+PASS  handoff-pick-check
+PASS  launch-record
+PASS  lesson-claim-check
+PASS  live-checkout-guard
+PASS  local-suite-guard
+PASS  long-job-chain-guard
+PASS  lossy-pipe-guard
+PASS  memory-route-gate
+PASS  pipe-status-guard
+PASS  pr-body-ref-gate-written
+PASS  pr-body-ref-gate
+PASS  pr-merge-review-check-review
+PASS  pr-merge-review-check
+PASS  pr-monitor-reminder
+PASS  pr-parity-gate
+PASS  private-term-guard
+PASS  promise-ledger-check
+PASS  publish-gate
+PASS  push-bypass-guard
+PASS  push-tree-guard
+PASS  python-heredoc-edit-guard
+PASS  queued-message-receipt
+PASS  quoted-cmdsub-guard
+PASS  recursive-rm-guard
+PASS  repo-declaration-guard
+PASS  role-start
+PASS  route-check
+PASS  run
+PASS  section-write-guard
+PASS  self-matching-pattern-guard
+PASS  session-start
+PASS  session-url-gate
+PASS  status-claim-cite
+PASS  subagent-alias-notice
+PASS  temporal-marker-guard
+PASS  turn-end-shape-gate
+PASS  unchecked-admission-gate
+PASS  upstream-submission-guard
+PASS  worktree-branch-guard
+PASS  advisor-skill
+PASS  agy-adapter
+PASS  agy-extract
+PASS  agy-plugin-build
+PASS  agy-transcript
+PASS  api-credit
+PASS  backlog-lint
+PASS  backlog-md
+PASS  branch-sweep
+PASS  branch-switch
+PASS  brief-fields
+PASS  card-fate
+PASS  change-class
+PASS  changelog-format
+PASS  checkout-hold
+PASS  chrome-loss-scan
+PASS  classifier-denials
+PASS  claude-role-archive
+PASS  claude-role-escapes
+PASS  claude-role-json
+PASS  claude-role
+PASS  claude-usage
+PASS  cloud-gate
+PASS  cloud-guard
+PASS  cloud-setup
+PASS  commit-location
+PASS  config-env
+PASS  config-hermeticity
+PASS  config-reference
+PASS  context-audit
+PASS  context-block
+PASS  coupling-lint
+PASS  cpu-time
+PASS  delegation-hang-canary
+PASS  delegation-step0
+PASS  doc-lint
+PASS  docs-coverage
+PASS  driver-busy-hours
+PASS  driver-clone
+PASS  driver-retire-remote
+PASS  driver-retire-resume
+PASS  driver-retire-review
+PASS  driver-retire
+PASS  event-bundle
+PASS  fixup-push-shapes
+PASS  fixup-push
+PASS  gate-lock
+PASS  gate-run
+PASS  gate-sandbox
+PASS  git-hooks
+PASS  harness-coverage
+PASS  homes-check
+PASS  hook-wiring
+PASS  json-line-readers
+PASS  keep-tail
+PASS  keys
+PASS  lines-check
+PASS  lint-checks-doc
+PASS  load-gate
+PASS  long-job-chain-check
+PASS  long-job
+PASS  mem-gate
+PASS  mem-pressure-log
+PASS  mem-watch
+PASS  mining-coverage
+PASS  mutation-canary
+PASS  parity-matrix-lint
+PASS  pin-actions
+PASS  pipe-early-exit
+PASS  plugin-release-check
+PASS  pr-body-check
+PASS  pr-ci-wait
+PASS  pr-closeout
+PASS  pr-fast-forward
+PASS  pr-open
+PASS  pr-state
+FAIL  prepush-direct (exit 1)
+      ok:   canary: SYG_DIRECT_PUSH=0 lets a code push to a protected main through
+      ok:   protected main: names branch, ruleset, bypass
+      ok:   HEAD:main
+      ok:   HEAD:refs/heads/main
+      ok:   wrapper script that pushes
+      ok:   variable refspec
+      ok:   mixed backlog + code range
+      ok:   revert-hiding: code added then removed in a later commit
+      ok:   a graft that hides the code commits of a backlog tip
+      ok:   a merge commit in an otherwise backlog-only range
+      ok:   a policy edit inside the same push does not exempt it
+      ok:   gh error on the default branch fails closed
+      ok:   gh error message names the cause
+      ok:   no gh binary on the default branch fails closed
+      ok:   force-push rewind (empty range of added commits) is not exempt
+      ok:   force-push rewrite with a backlog-only commit on top is not exempt
+      ok:   a moved remote-tracking ref does not supply the policy (the advertised tip does)
+      ok:   mixed-case github host is still judged
+      ok:   push to an explicit URL instead of a named remote is judged
+      ok:   explicit URL, backlog-only range exempt (policy read at the advertised tip)
+      ok:   no python3: a push to main is refused by the bash fallback
+      ok:   no python3: a push to another branch passes
+      ok:   a pull-request rule past the first page blocks
+      ok:   GH_HOST does not move the rules lookup off github.com
+      ok:   bypass env (owner's word)
+      ok:   backlog-only range exempt, no network
+      ok:   empty range (nothing new) exempt
+      ok:   unprotected branch
+      ok:   cloud-test/* scratch branch, no lookup
+      ok:   custom skip glob
+      ok:   branch delete
+      ok:   tag push
+      ok:   non-github remote url
+      ok:   gh error on a feature branch passes with a note
+      ok:   cache: second push makes no gh call
+      ok:   cache: an error is not cached
+      ok:   cache: expired entry refetches
+      ok:   cache: lookup error falls back to the expired entry
+      ok:   policy table: a declared ledger path is exempt
+      ok:   policy table governs: backlog/** is not declared
+      ok:   policy table without bypass_rules pull_request: not exempt
+      ok:   new branch: a moved tracking ref does not supply a permissive policy
+      ok:   new branch: a moved tracking ref cannot hide earlier commits from the range
+      ok:   ssh host alias: the push is not checked
+      ok:   ssh host alias: a note says so
+      ok:   user config.toml cannot set SYG_ALLOW_DIRECT_PUSH
+      ok:   control: user config.toml syg_direct_push = 0 is read and turns the guard off
+      ok:   project seyag.toml cannot switch the guard off (host setting)
+      ok:   exempt backlog push with a lint failure is still refused
+      ok:   new branch: unprotected push makes 1 gh call and repeat hits cache
+      ok:   cache: fresh none cache skips change-class (0 invocations, 0 gh calls)
+      ok:   husky: protected main code push is refused and stops the repo hook
+      ok:   husky: ledger-only fast-forward passes (0 gh calls) and runs the repo hook
+      ok:   husky: SYG_ALLOW_DIRECT_PUSH=1 in env passes (0 gh calls)
+      ok:   husky: user config.toml cannot set SYG_ALLOW_DIRECT_PUSH
+      ok:   husky: SYG_DIRECT_PUSH=0 in env passes (0 gh calls)
+      ok:   husky: user config.toml syg_direct_push = 0 passes (0 gh calls)
+      ok:   husky: project seyag.toml cannot switch the guard off
+      ok:   husky: foreign --git-dir push ignores foreign .claude/seyag.toml
+      ok:   husky: non-github remote skips config load
+      /home/cloudtest/cloud/repo/tests/prepush-direct.probe.sh: line 412: rm: command not found
+      ok:   husky: no python3 blocks main
+      /home/cloudtest/cloud/repo/tests/prepush-direct.probe.sh: line 412: rm: command not found
+      FAIL: husky: no python3 passes feat/np with note (rc=1 err=seyag pre-push: note: python3 not found; the direct-push check did not run.
+      .husky/_/pre-push: 3: touch: not found
+      error: failed to push some refs to '/tmp/tmp.6CHxoq9fWz/r59.git')
+      
+      prepush-direct probe: FAILURES
+PASS  prepush-pr-state
+PASS  prepush-secrets
+PASS  price-table
+PASS  probe-red-check
+PASS  probe-timeout
+PASS  proc-scan
+PASS  process-baseline
+PASS  python-isolation
+PASS  railway-ops
+PASS  relay-ruling
+PASS  release-notes-check
+PASS  removed-identifier-sweep
+PASS  replay-hook
+PASS  replay-stop-hook
+PASS  repo-preset
+PASS  resource-profile
+PASS  review-workflow-diff-fetch
+PASS  review-workflow-draft
+PASS  review-workflow-guard
+PASS  review-workflow-postmerge
+PASS  review-workflow-reviewer-guard
+PASS  review-workflow-route
+PASS  review-workflow-zai-gate
+PASS  reviewer-agent
+PASS  run-probes-runner
+PASS  safe-clean
+PASS  safe-worktree-clean-apply-hold
+PASS  safe-worktree-clean-blast-radius
+PASS  safe-worktree-clean-eligible
+PASS  safe-worktree-clean-hold-refs
+PASS  safe-worktree-clean-keep
+PASS  safe-worktree-clean-roots
+PASS  safe-worktree-clean
+PASS  scanner-parity
+PASS  scope-drift
+PASS  scratch-dir
+PASS  security-sweep
+PASS  session-context
+PASS  session-events
+PASS  session-extract
+PASS  session-log
+PASS  session-stalled
+PASS  seyag-git-hooks
+PASS  shell-state
+PASS  shell-syntax
+PASS  shell_quotes
+PASS  shellcheck-gate
+PASS  skill-body-cap
+PASS  skill-name-lint
+PASS  split-scout
+PASS  statusline-reuse
+PASS  statusline
+PASS  store-lint
+PASS  suite-time
+PASS  test-tiers
+PASS  tr-locale
+PASS  usage-sweep
+PASS  week-burn-window
+PASS  whitespace-only-diff
+PASS  worker-sandbox
+PASS  worker-tree-check
+PASS  worktree-backup-prune
+PASS  worktree-gitfile-check
+PASS  worktree-transfer
+PASS  zai-usage
+---
+206 passed, 1 failed (of 207)
