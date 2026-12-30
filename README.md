@@ -41,7 +41,7 @@ Hooks belong to components. You can switch almost all of them off one at a time,
 | `advisor` | One stronger-model opinion on a stuck problem |
 | `backlog-md` | Tracking tasks in a backlog.md store |
 | `bug-remediation` | Root cause, class sweep and regression test for a bug |
-| `change-lanes` | Deciding how docs-only and bookkeeping changes land |
+| `change-lanes` | Deciding how docs-only and bookkeeping changes land, and the `[ledger]` lane-2 declaration |
 | `council` | Second opinions from other model families |
 | `delegation` | Specs, worktree-isolated workers and diff review |
 | `design-boulder` | Architecture design sessions with council review |
@@ -74,7 +74,7 @@ Every environment setting seyag's plugin code mentions, with its default and the
 
 ## AI-assisted development
 
-Development of seyag is AI-assisted, using several AI models from multiple providers, openly labeled as such. Every code change lands by pull request after an independent AI review, the automated probe suite and CI — task-store bookkeeping commits are the lint-checked direct-push exception; the maintainer decides product and design questions.
+Development of seyag is AI-assisted, using several AI models from multiple providers, openly labeled as such. Every code change lands by pull request after an independent AI review, the automated probe suite and CI — commits that only touch the task backlog (`backlog/`) are the direct-push exception, lint-checked by procedure; the maintainer decides product and design questions.
 
 ## License
 

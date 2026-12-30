@@ -4,6 +4,7 @@ title: 'change-class: PR #387 review lows'
 status: To Do
 assignee: []
 created_date: '2026-11-24T00:55:44Z'
+updated_date: '2026-12-30T00:30:17Z'
 labels:
   - ci
   - tests
@@ -24,3 +25,9 @@ claude-review on #387 (0.3.217) passed with six lows. Each fails safe, toward `f
 5. Optional: a delete in a class without `allow_delete` reports `mode: <path>`. A `delete:` prefix would read better in replay summaries; the probe would need to change with it.
 6. TASK-130's tracked text: check it against the no-private-naming rule. The 2026-11-23 replay notes already anonymize the surveyed repos.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Item 1 (`change-lanes` §4 base/head pair in CI) shipped with `TASK-298` (`plugins/seyag/skills/change-lanes/SKILL.md`). Items 2–6 remain open.
+<!-- SECTION:NOTES:END -->
