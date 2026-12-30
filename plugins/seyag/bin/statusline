@@ -4,7 +4,7 @@
 #
 # Ships with the seyag plugin; the owner wires it via settings.json statusLine
 # (plugins cannot contribute a main statusline). The z.ai, OpenRouter credits
-# and OAuth usage segments are owner-tuned and verified on that machine only —
+# and OAuth usage segments are tuned and verified on one machine only —
 # elsewhere they degrade to the plain render. Every lane
 # with a host renders its vendor label; the plan lane's is followed by the plan windows, the
 # API-key lane's by (opt-in, SYG_CREDIT_LEDGER) prepaid credit (the bare figure when provider-exact,
@@ -802,7 +802,7 @@ if [ -n "$effort" ]; then
     # Code writes that map from the /model picker, so the CONFIG is the source
     # of truth for "intended effort", not a hardcoded family table. The old
     # table rotted within a day of the z.ai switch: it had opinions only for
-    # opus/fable and was already silent for glm-5.3, the model this machine
+    # opus/fable and was already silent for glm-5.3, the model this coordinator
     # actually routes to. Color the LEVEL for a glance; red + hint only for
     # real drift vs the stored per-model intent (a model switch that left the
     # old session's effort behind). Deliberate boosts are never drift.

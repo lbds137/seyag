@@ -16,7 +16,7 @@ Usage:
                                    YYYY-MM-DD[THH[:MM[:SS[.fff]]]] with Z or a numeric
                                    offset, UTC when none is given, normalized to UTC;
                                    compact forms such as 20260924T0115Z are refused)
-  usage-sweep --slug -home-user-Projects-example   (repeatable; default: all)
+  usage-sweep --slug -home-<user>-Projects-<name>   (repeatable; default: all)
   usage-sweep --session ID         only sessions whose id starts with ID (repeatable; default: all)
   usage-sweep --points             also convert each folder's share into meter points,
                                    priced by claude-usage's readings log

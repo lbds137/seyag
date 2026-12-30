@@ -113,7 +113,7 @@
 #   SYG_ALLOW_GREP_DOLLAR=1 <command>
 #
 # The older legacy name TZUROT_ALLOW_GREP_DOLLAR=1 is still accepted
-# (the source project compatibility).
+# (source-project compatibility).
 #
 # Fixture check: run hooks/grep-escaped-dollar-guard.probe.sh after
 # ANY edit to this hook.

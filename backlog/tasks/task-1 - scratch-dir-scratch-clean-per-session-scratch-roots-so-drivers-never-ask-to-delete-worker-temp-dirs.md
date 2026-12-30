@@ -37,7 +37,7 @@ Fix shape (measured + agreed with owner 2026-11-17):
   absolute path.
 
 Owner decisions still needed: the exemption widening in the rm guard, and an exception line in
-The owner's file-deletion protocol ("scratch dirs made by scratch-dir and removed with
+the owner's file-deletion protocol ("scratch dirs made by scratch-dir and removed with
 scratch-clean need no approval").
 
 Related: same-command variable indirection (`T=$(mktemp -d); rm -rf "$T"`) is a separate

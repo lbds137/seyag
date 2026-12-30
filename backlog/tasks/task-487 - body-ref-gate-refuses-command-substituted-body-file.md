@@ -16,7 +16,7 @@ ordinal: 487000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Weekly mining row w1213-06, relayed by the the coordinator mining sweep on 2026-12-20. Counts and probes are the sweep's, not re-checked here. 9/9. Mechanism inferred from two trips: verify, then resolve it or name the compliant form in the block text.
+Weekly mining row w1213-06, relayed by the coordinator mining sweep on 2026-12-20. Counts and probes are the sweep's, not re-checked here. 9/9. Mechanism inferred from two trips: verify, then resolve it or name the compliant form in the block text.
 
 Reply to the coordinator with "w1213-06 SHIPPED <sha>", "RULED-OUT <reason>" or "JUDGMENT <question + recommendation>".
 <!-- SECTION:DESCRIPTION:END -->

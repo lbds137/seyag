@@ -24,7 +24,7 @@ Implementation follows § Phasing; this PR carries the artifact only.
 ## Grounding provenance
 
 Four read-only lenses completed 2026-10-29, all claims line-cited in-session
-against: the source project `develop-code-commit-guard.sh` (1201L) + its probe (1696L) +
+against: The source project's `develop-code-commit-guard.sh` (1201L) + its probe (1696L) +
 `board-commit-branch-gate.sh` (696L) + probe (1460L) + `lib/branch_switch.py`
 (867L) + `branch_switch_test.py` (959L, 205-row rule table) +
 `lib/commit_location.sh` (141L, literal-free) + `lib/shell_quotes.py` (851L) +
@@ -33,7 +33,7 @@ against: the source project `develop-code-commit-guard.sh` (1201L) + its probe (
 guards-commit/hooks/git-hooks layers + the delegation skill. Full reports are
 session working material; this artifact carries what the design needs.
 
-- **The two the source project hooks are a complementary 2-axis matrix, not two copies**:
+- **The two source-project hooks are a complementary 2-axis matrix, not two copies**:
   hook A blocks gated content ON long-lived branches; hook B blocks doc-ONLY
   commits everywhere OUTSIDE an allowed set — each covers the other's
   early-exit blind spot. Shared machinery ~80% (parse skeleton, quote scanner,
@@ -190,7 +190,7 @@ in both delimiter forms, `$()`/backtick runtime construction, here-strings,
 eval-join — the layer the wrapper bypass actually lives at, one above branch_switch.
 The three-line script contract, the 32-location cap (over-cap → ambiguous),
 and the single canonical trusted-config statement are preserved. Genericized
-on arrival: no the source project tracker IDs in the test table.
+on arrival: no source-project tracker IDs in the test table.
 
 *Rejected — re-implementing the walk in bash*: the two-set semantics and the
 test table are the assets. *Rejected — vendoring the source project's shell_quotes*: two
@@ -265,7 +265,7 @@ sibling reached via `-C` must block). The >1 MiB untracked cap falls back WIDE
 never a pass for block rows.
 
 *Rejected — `gate_classify` as code*: a hardcoded extension blocklist is
-The source project's stack frozen into seyag; rows are data.
+the source project's stack frozen into seyag; rows are data.
 
 ### D6 — Bypass and toggle: friction with an audit trail, not enforcement
 
@@ -285,7 +285,7 @@ invocation by the argv walk.
 *Rejected — the source project's per-hook token family*: one token per policy row mints
 tokens; the house has one bypass family.
 
-### D7 — the source project header half: dropped with disposition
+### D7 — The source-project header half: dropped with disposition
 
 Commitlint limits, TASK-N ids, subject case, the /tmp ack file — the source project's
 pipeline front-run; seyag has no commitlint. Dropped (three-model council
@@ -441,9 +441,9 @@ gate.
 **Declined** (with reasons, no tombstones):
 
 - Re-run of the silent qwen slot before folding — three convergent panels +
-  The owner gate made a fourth position redundant; recorded here rather than
+  the owner gate made a fourth position redundant; recorded here rather than
   re-briefed.
-- GIT_COMMIT_RE port, the source project shell_quotes vendoring, naive connector spread,
+- GIT_COMMIT_RE port, source-project shell_quotes vendoring, naive connector spread,
   inline>5-line policy rows — per-decision rejections above.
 
 **Splits resolved without tiebreaker**: none — the responding panel was

@@ -31,7 +31,7 @@
 # BYPASS:
 #   `SYG_ALLOW_UNDECLARED_REPO=1` as an assignment prefix on the git command (or
 #   exported earlier in the command), or in the hook's environment, for an action
-#   The owner approved.
+#   the owner approved.
 #
 # KNOWN BOUNDS:
 #   - A child script that runs git internally without naming it on the command

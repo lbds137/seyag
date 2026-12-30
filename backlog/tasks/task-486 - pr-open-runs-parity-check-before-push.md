@@ -16,7 +16,7 @@ ordinal: 486000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Weekly mining row w1213-05, relayed by the the coordinator mining sweep on 2026-12-20. Counts and probes are the sweep's, not re-checked here. 13/11. Suggested: pr-open (and the pr-monitoring pre-push step) runs the parity check on the draft body and prints missing row ids, non-blocking.
+Weekly mining row w1213-05, relayed by the coordinator mining sweep on 2026-12-20. Counts and probes are the sweep's, not re-checked here. 13/11. Suggested: pr-open (and the pr-monitoring pre-push step) runs the parity check on the draft body and prints missing row ids, non-blocking.
 
 Reply to the coordinator with "w1213-05 SHIPPED <sha>", "RULED-OUT <reason>" or "JUDGMENT <question + recommendation>".
 <!-- SECTION:DESCRIPTION:END -->

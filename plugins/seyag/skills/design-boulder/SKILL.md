@@ -71,7 +71,7 @@ default — not code.
   verdict per call; top 3 misses." Send every panel call in ONE message
   (parallel).
 - **Fold verdicts honestly**: unanimous-accept → confirm; split → the split IS
-  The owner question (present all positions); council catches a real flaw →
+  the owner question (present all positions); council catches a real flaw →
   rebuild that section and SAY SO in the doc ("council-rebuilt", "the draft
   was self-contradictory — the panel caught it unanimously"). Add a
   **§ Council record**: what was adopted, what was declined and why, per-model
@@ -115,7 +115,7 @@ All in one commit (docs-only landings may go direct where the project sanctions 
 - **Owner-input mid-flight**: owners drop links/notes/voice-dictated scoping
   models during grounding — treat as grounding input, cite as "owner
   directive" in the artifact, and ask the owner to paste bot-walled content
-  The owner has personally vetted.
+  the owner has personally vetted.
 - **Prod bugs surfaced by grounding**: file on the board immediately (the
   production-issues section of the project's tracking surface) and let the
   owner sequence them vs. the design work — grounding agents reading real code

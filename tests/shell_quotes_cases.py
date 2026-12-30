@@ -921,7 +921,7 @@ check_equal(
 )
 
 # ---------------------------------------------------------------------------
-# simple_commands — seyag port only (no the source project counterpart): the shared command
+# simple_commands — seyag port only (no source-project counterpart): the shared command
 # splitter behind cache-rm-redirect, broad-walk-guard and recursive-rm-guard.
 # [label, input, expected argv lists]
 # ---------------------------------------------------------------------------

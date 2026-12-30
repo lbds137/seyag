@@ -20,7 +20,7 @@ ordinal: 181000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Reported by the the coordinator session on 11-25: the gate fired twice that day after `session-pick keep` had run and succeeded as the last segment of the same Bash call that edited the role file. The shape was `sed '…' roles/<role>.md; grep -c …; session-pick keep`.
+Reported by the coordinator session on 11-25: the gate fired twice that day after `session-pick keep` had run and succeeded as the last segment of the same Bash call that edited the role file. The shape was `sed '…' roles/<role>.md; grep -c …; session-pick keep`.
 
 The cause is confirmed at runtime. `turn_scan.command_argvs` returns no argv for a command it reads as ambiguous (a backslash, `$'`, a quoted `#`). With no argv, `emitter_calls` never sees the chained pick, and the gate blocks once. The hook header documents this as an accepted residual ("run the pick as its own call"). It is not rare, though. The coordinator's transcripts from 11-25 hold 20 Bash calls that edit a role file and end in `session-pick keep`. `command_argvs` returned 0 argvs for 5 of them: 4 carried a backslash (sed `s/…/` bodies) and 1 a quoted `#`. Every one of those 5 would block.
 

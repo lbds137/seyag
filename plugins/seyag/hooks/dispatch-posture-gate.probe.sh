@@ -26,7 +26,7 @@ mkdir -p "$FIXTURE/services/x" "$FIXTURE/packages/y" "$FIXTURE/docs" "$FIXTURE/.
 git -C "$FIXTURE" init -q -b probe
 git -C "$FIXTURE" -c user.email=probe@probe -c user.name=probe commit -q --allow-empty -m seed
 
-# The opt-in regex the probe's project "sets": the source project's original scope.
+# The opt-in regex the probe's project "sets": The source project's original scope.
 PROBE_RE='^(services|packages)/.+\.(ts|tsx|js|jsx|mjs|cjs|mts|cts|py)$'
 
 FAILURES=0

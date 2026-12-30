@@ -43,7 +43,7 @@
 #     relative to an earlier `cd` in the same command) and carries a write
 #     shape (`sed -i`, `perl -i`, `>`/`>>`, `tee`, a python/node file write).
 #     A read-only mention (`grep … roles/x.md`) does not credit. Unlike the
-#     The source project original, which credits only the CLI shape: sessions here keep
+#     source-project original, which credits only the CLI shape: sessions here keep
 #     their to-do lists in role files and often edit them through Bash.
 #
 # Ported from the source project's project hook of the same name (a same-named project hook

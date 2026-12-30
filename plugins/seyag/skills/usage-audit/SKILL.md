@@ -11,7 +11,7 @@ Turns the local session logs plus the live plan meter into four numbers: weighte
 
 The ledger is machine-local: `~/.claude/usage-ledger.md`. Never commit it, reference it from a tracked doc, or paste it into a PR, issue or commit message. Session logs carry session ids, and session ids are secrets. Aggregates ("~400M weighted this week") are fine in chat and, bare, in tracked docs.
 
-The source project's older, source-project-only ledger is `~/.claude/projects/-home-user-Projects-example/usage-ledger.md`. Its weighted totals were computed before the dedupe fix below, so they are roughly 2x high and can't be compared with this ledger's rows. Its meter readings and dated facts (promotion end, cloud billing) still hold.
+A project's older ledger lives in its own slug folder under `~/.claude/projects/`. Its weighted totals were computed before the dedupe fix below, so they are roughly 2x high and can't be compared with this ledger's rows. Its meter readings and dated facts (promotion end, cloud billing) still hold.
 
 ## Step 1: the window and the meter
 

@@ -16,7 +16,7 @@ ordinal: 482000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Weekly mining row w1220-07, relayed by the the coordinator mining sweep on 2026-12-20. Counts and probes are the sweep's, not re-checked here. Suggested: an optional audit input with the ranges the miner was actually shown.
+Weekly mining row w1220-07, relayed by the coordinator mining sweep on 2026-12-20. Counts and probes are the sweep's, not re-checked here. Suggested: an optional audit input with the ranges the miner was actually shown.
 
 Reply to the coordinator with "w1220-07 SHIPPED <sha>", "RULED-OUT <reason>" or "JUDGMENT <question + recommendation>".
 <!-- SECTION:DESCRIPTION:END -->
