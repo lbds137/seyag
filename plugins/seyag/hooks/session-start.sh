@@ -30,7 +30,8 @@
 #   (SYG_CROSS_REVIEW_CMD), model/usage posture (SYG_POSTURE_CMD),
 #   new-task command (SYG_TASK_NEW_CMD), task-claim command (SYG_TASK_CLAIM_CMD),
 #   carried-lows file
-#   (SYG_CARRIED_LOWS_FILE) and boundary-pick command (SYG_PICK_CMD) lines
+#   (SYG_CARRIED_LOWS_FILE), council MCP server (SYG_COUNCIL_MCP_SERVER) and
+#   boundary-pick command (SYG_PICK_CMD) lines
 #   when set (single-line values only; not gated by `rules`). The
 #   `driver-lines` component gates the memory-gate, long-job, cross-family review
 #   and pick lines (driver-only lines a headless worker cannot act on; a worker
@@ -315,6 +316,8 @@ $TEXT"
     ;;
 esac
 
+_syg_c_match() { local LC_ALL=C; [[ $1 =~ $2 ]]; }
+
 case "$SOURCE" in
   startup | clear | compact)
     # Driver-only lines (memory gate, long jobs, cross-family review, pick command)
@@ -405,6 +408,17 @@ case "$SOURCE" in
       else
         TEXT="${TEXT:+$TEXT
 }SYG_CARRIED_LOWS_FILE ignored (must be a single-line repo-relative path with no .. segments, control chars, leading/trailing spaces, or backticks); using default \`docs/local/next-pr-lows.md\` relative to the main checkout."
+      fi
+    fi
+    if [ -n "${SYG_COUNCIL_MCP_SERVER:-}" ]; then
+      _syg_council_re='^[A-Za-z0-9][A-Za-z0-9._-]*$'
+      if [[ "$SYG_COUNCIL_MCP_SERVER" != *$'\n'* ]] && [[ "$SYG_COUNCIL_MCP_SERVER" != *__* ]] \
+        && _syg_c_match "$SYG_COUNCIL_MCP_SERVER" "$_syg_council_re"; then
+        TEXT="${TEXT:+$TEXT
+}Council MCP server: use server key \`$SYG_COUNCIL_MCP_SERVER\` (tools \`mcp__${SYG_COUNCIL_MCP_SERVER}__*\`) with the council skill."
+      else
+        TEXT="${TEXT:+$TEXT
+}SYG_COUNCIL_MCP_SERVER ignored (must start with an ASCII letter or digit and hold only letters, digits, '.', '_' and '-', with no '__'); using default \`etzah\` (\`mcp__etzah__*\`)."
       fi
     fi
     # Matches handoff-pick-check's ASCII whitespace set (strip(" \t\n\r\v\f")).

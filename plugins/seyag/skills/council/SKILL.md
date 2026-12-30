@@ -1,11 +1,11 @@
 ---
 name: council
-description: 'How to use the council MCP server (mcp__council__* tools) for a second opinion from other model families: multi-model review, design debates, structured debugging after failed attempts, major refactors (>500 lines), or before removing code that "seems unnecessary". Use whenever consulting council, asking another model, or running a multi-model panel/debate.'
+description: 'How to use the council MCP server (mcp__etzah__* tools by default; SYG_COUNCIL_MCP_SERVER overrides the server key) for a second opinion from other model families: multi-model review, design debates, structured debugging after failed attempts, major refactors (>500 lines), or before removing code that "seems unnecessary". Use whenever consulting council, asking another model, or running a multi-model panel/debate.'
 ---
 
 # Council MCP Procedures
 
-Use this skill whenever you call the council MCP tools (either direct `mcp__council__*` tool names or via a generic MCP call tool passing the server name and bare tool name). The council server is installed machine-wide; see below for when to reach for it.
+Use this skill whenever you call the council MCP tools — either direct `mcp__<server>__<tool>` names or via a generic MCP call tool passing the server key and bare tool name. The default server key is `etzah` (tools `mcp__etzah__*`); set `SYG_COUNCIL_MCP_SERVER` (env or `config.toml`) to override it for another registration key (announced at SessionStart when set). Examples below use the default `etzah` prefix; substitute your configured server key if overridden.
 
 ## When to Consult Council
 
@@ -25,7 +25,7 @@ Use this skill whenever you call the council MCP tools (either direct `mcp__coun
 ## Debugging Procedure
 
 ```typescript
-mcp__council__debug({
+mcp__etzah__debug({
   error_message: 'Worker process memory grows until OOM',
   code_context: 'Workers OOM after 2 hours',
   previous_attempts: ['Checked event listeners', 'Reviewed connection pooling'],
@@ -37,7 +37,7 @@ mcp__council__debug({
 `code` takes the diff text itself, pasted into the call. The server cannot open a path or run a command, so a placeholder ("see the diff above", a file name) gets a review of nothing. Before trusting the reply, check that it names symbols from your change.
 
 ```typescript
-mcp__council__code_review({
+mcp__etzah__code_review({
   code: '<the full diff text>',
   focus: 'behavior preservation, edge cases',
   language: 'typescript',
@@ -48,7 +48,7 @@ mcp__council__code_review({
 ## Refactoring Plan Procedure
 
 ```typescript
-mcp__council__refactor({
+mcp__etzah__refactor({
   code: '<the full source text>',
   goal: 'reduce_complexity', // extract_method, simplify_logic, improve_naming, etc.
   language: 'typescript',
@@ -58,7 +58,7 @@ mcp__council__refactor({
 ## Brainstorming Procedure
 
 ```typescript
-mcp__council__brainstorm({
+mcp__etzah__brainstorm({
   topic: 'Risks in splitting the sync module into reader and writer',
   constraints: 'Must maintain exact functionality',
 });
@@ -69,7 +69,7 @@ mcp__council__brainstorm({
 **Use for** a contested design decision with two or more viable options — where you would otherwise ask one model and trust it, or hand-run a parallel panel plus a tiebreaker. **Not for** single-answer questions, code review, or debugging; `ask`, `code_review` and `debug` serve those.
 
 ```typescript
-mcp__council__debate({
+mcp__etzah__debate({
   topic: 'Batch job state: SQLite table or JSON files on disk?',
   positions: ['Use a SQLite table', 'Use JSON files'], // 2–4; omit for each model's own view
   // models: 1–4 (default ~openai/gpt-sol-latest, ~z-ai/glm-latest, ~moonshotai/kimi-latest)
@@ -90,16 +90,16 @@ With `positions` set, debater _i_ uses `models[i % models.length]` (the schema's
 
 **Council model IDs drift faster than most other tool parameters.** Providers rename and remove preview models as they ship new versions — IDs cached from a prior session, skill, or doc are often wrong by the time you use them.
 
-**Either omit `model` (to use the server default) or take the ID verbatim from `mcp__council__list_models` in this session — never pass an ID from memory, docs, or comments** (including examples in this skill).
+**Either omit `model` (to use the server default) or take the ID verbatim from `mcp__etzah__list_models` in this session — never pass an ID from memory, docs, or comments** (including examples in this skill).
 
 ```typescript
 // Run BEFORE picking a model:
-mcp__council__list_models({ provider: 'z-ai' });
-mcp__council__list_models({ provider: 'moonshotai' });
-mcp__council__list_models({ search: 'latest' }); // every floating alias
+mcp__etzah__list_models({ provider: 'z-ai' });
+mcp__etzah__list_models({ provider: 'moonshotai' });
+mcp__etzah__list_models({ search: 'latest' }); // every floating alias
 
 // Or get a task-based recommendation:
-mcp__council__recommend_model({ task: 'reasoning' });
+mcp__etzah__recommend_model({ task: 'reasoning' });
 ```
 
 (Cached IDs from prior sessions are landmines — a preview model has 404'd mid-session after being superseded.)
@@ -135,7 +135,7 @@ End the failed session, call `list_models` to find a replacement with similar ca
 Omit `model` to use the server default; when overriding it, call `list_models` in this session first and pass the returned ID verbatim:
 
 ```typescript
-mcp__council__code_review({
+mcp__etzah__code_review({
   code: '<the full diff text>',
   model: '~deepseek/deepseek-pro-latest', // omit for server default, or take verbatim from list_models first
 });
@@ -145,24 +145,24 @@ mcp__council__code_review({
 
 ```typescript
 // Verify the model ID first (drift!)
-const models = await mcp__council__list_models({ search: 'latest' });
+const models = await mcp__etzah__list_models({ search: 'latest' });
 // pick a current reasoning alias from the response
 
 // Start session
-const { session_id } = await mcp__council__start_conversation({
+const { session_id } = await mcp__etzah__start_conversation({
   model: '~google/gemini-pro-latest', // ⚠️ verify with list_models
   system_prompt: 'You are a software architecture expert',
   initial_message: 'Review this service design...',
 });
 
 // Continue
-await mcp__council__continue_conversation({
+await mcp__etzah__continue_conversation({
   session_id,
   message: 'What about the error handling?',
 });
 
 // End and summarize
-await mcp__council__end_conversation({
+await mcp__etzah__end_conversation({
   session_id,
   summarize: true,
 });
@@ -205,7 +205,7 @@ case is weak or the rule encodes a hard safety constraint.
 
 ## Available Tools
 
-Tools are invoked as `mcp__council__<name>` (or via a generic MCP call tool passing the server name and the bare tool name below); `server_info` lists the live set.
+Tools are invoked as `mcp__<server>__<name>` (default `mcp__etzah__<name>`; `SYG_COUNCIL_MCP_SERVER` overrides the server key, or pass the server key and bare tool name below to a generic MCP call tool); `server_info` lists the live set.
 
 | Tool                       | Purpose                                       |
 | -------------------------- | --------------------------------------------- |

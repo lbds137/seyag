@@ -28,7 +28,7 @@ print(json.dumps({"type":"attachment","timestamp":ts,"attachment":{"type":"defer
 }
 { delta T1 "Read,$C1,$C2" ""; } > "$P/-a/s-on.jsonl"
 { delta T1 "$C1,$C2" ""; delta T2 "" "$C1,$C2"; } > "$P/-a/s-lost.jsonl"
-{ delta T1 "Read,mcp__council__ask" ""; } > "$P/-a/s-off.jsonl"
+{ delta T1 "Read,mcp__etzah__ask" ""; } > "$P/-a/s-off.jsonl"
 { delta T1 "$C1,$C2" ""; delta T2 "" "$C1,$C2"; delta T3 "$C1" ""; } > "$P/-a/s-back.jsonl"
 { delta T1 "$C1,$C2" ""; delta T2 "" "$C1"; } > "$P/-a/s-partial.jsonl"
 # Same id in two folders: the newer file (lost) must win over the older (on).

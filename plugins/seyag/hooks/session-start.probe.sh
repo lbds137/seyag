@@ -15,7 +15,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 # Hermetic: the fixtures below set the SYG_ knobs explicitly, so an ambient
 # SYG_ variable must not override them.
-unset SYG_STATE_DIR SYG_STATE_MAX_DAYS SYG_USER_RULES_DIR SYG_INSTALLED_PLUGINS SYG_PROFILE SYG_ENABLE SYG_DISABLE SYG_MEM_GATE_CMD SYG_LONG_JOB_CMD SYG_CROSS_REVIEW_CMD SYG_POSTURE_CMD SYG_TASK_CLAIM_CMD SYG_TASK_NEW_CMD SYG_CARRIED_LOWS_FILE SYG_PICK_CMD SYG_BROAD_WALK_MOUNT_DIR SYG_SECURITY_SWEEP SYG_SECURITY_SWEEP_REPOS SYG_STABLE_PROMPT SECURITY_SWEEP_GH CLAUDE_CODE_ENTRYPOINT SYG_ROLE_HEADLESS
+unset SYG_STATE_DIR SYG_STATE_MAX_DAYS SYG_USER_RULES_DIR SYG_INSTALLED_PLUGINS SYG_PROFILE SYG_ENABLE SYG_DISABLE SYG_MEM_GATE_CMD SYG_LONG_JOB_CMD SYG_CROSS_REVIEW_CMD SYG_POSTURE_CMD SYG_TASK_CLAIM_CMD SYG_TASK_NEW_CMD SYG_CARRIED_LOWS_FILE SYG_COUNCIL_MCP_SERVER SYG_PICK_CMD SYG_BROAD_WALK_MOUNT_DIR SYG_SECURITY_SWEEP SYG_SECURITY_SWEEP_REPOS SYG_STABLE_PROMPT SECURITY_SWEEP_GH CLAUDE_CODE_ENTRYPOINT SYG_ROLE_HEADLESS
 # The git-hooks relink acts on ${XDG_DATA_HOME}/seyag/git-hooks: a scratch one,
 # so a run with the real plugin root never re-points a real install.
 export XDG_DATA_HOME="$TMP/xdg"
@@ -38,7 +38,7 @@ bad() { echo "FAIL: $1"; [ -n "${2:-}" ] && printf '      got: %s\n' "$2"; fail=
 
 run() { # $1 source, $2 user rules dir, $3 plugin root (default $TMP/root) → sets OUT, RC
   OUT=$(jq -nc --arg s "$1" '{session_id: "probe", source: $s}' \
-    | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_TASK_CLAIM_CMD -u SYG_TASK_NEW_CMD -u SYG_CARRIED_LOWS_FILE -u SYG_PICK_CMD -u SYG_BROAD_WALK_MOUNT_DIR \
+    | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_TASK_CLAIM_CMD -u SYG_TASK_NEW_CMD -u SYG_CARRIED_LOWS_FILE -u SYG_COUNCIL_MCP_SERVER -u SYG_PICK_CMD -u SYG_BROAD_WALK_MOUNT_DIR \
       CLAUDE_PLUGIN_ROOT="${3:-$TMP/root}" SYG_USER_RULES_DIR="$2" SYG_STATE_DIR="$TMP/state" bash "$HOOK" 2>/dev/null)
   RC=$?
 }
@@ -131,7 +131,7 @@ runenv() { # $1 source, $2 user rules dir, rest = NAME=value env → sets OUT, R
   local src=$1 dir=$2
   shift 2
   OUT=$(jq -nc --arg s "$src" '{session_id: "probe", source: $s}' \
-    | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_TASK_CLAIM_CMD -u SYG_TASK_NEW_CMD -u SYG_CARRIED_LOWS_FILE -u SYG_PICK_CMD -u SYG_BROAD_WALK_MOUNT_DIR \
+    | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_TASK_CLAIM_CMD -u SYG_TASK_NEW_CMD -u SYG_CARRIED_LOWS_FILE -u SYG_COUNCIL_MCP_SERVER -u SYG_PICK_CMD -u SYG_BROAD_WALK_MOUNT_DIR \
       CLAUDE_PLUGIN_ROOT="$TMP/root" SYG_USER_RULES_DIR="$dir" SYG_STATE_DIR="$TMP/state" "$@" bash "$HOOK" 2>/dev/null)
   RC=$?
 }
@@ -650,7 +650,7 @@ else
   bad "SYG_CARRIED_LOWS_FILE in linked worktree (CLAUDE_PROJECT_DIR): expected main checkout path" "$OUT"
 fi
 OUT=$(jq -nc --arg cwd "$TMP/lows-wt" '{session_id: "probe", source: "startup", cwd: $cwd}' \
-  | env -u CLAUDE_PROJECT_DIR -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_TASK_CLAIM_CMD -u SYG_TASK_NEW_CMD -u SYG_PICK_CMD \
+  | env -u CLAUDE_PROJECT_DIR -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_TASK_CLAIM_CMD -u SYG_TASK_NEW_CMD -u SYG_COUNCIL_MCP_SERVER -u SYG_PICK_CMD \
     CLAUDE_PLUGIN_ROOT="$TMP/root" SYG_USER_RULES_DIR="$TMP/rules-linked" SYG_STATE_DIR="$TMP/state" \
     SYG_CARRIED_LOWS_FILE="docs/local/custom-lows.md" bash "$HOOK" 2>/dev/null)
 RC=$?
@@ -666,6 +666,89 @@ if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(printf 'seyag plugin unknown\n%s' "
 else
   bad "SYG_CARRIED_LOWS_FILE in bare repo named .git: expected relative fallback" "$OUT"
 fi
+
+# SYG_COUNCIL_MCP_SERVER (the council skill's MCP server key) appends after
+# SYG_CARRIED_LOWS_FILE and before SYG_PICK_CMD, on startup, clear and compact.
+COUNCIL_LINE='Council MCP server: use server key `my-council` (tools `mcp__my-council__*`) with the council skill.'
+COUNCIL_DOT_LINE='Council MCP server: use server key `council.v2` (tools `mcp__council.v2__*`) with the council skill.'
+COUNCIL_US_LINE='Council MCP server: use server key `my_council` (tools `mcp__my_council__*`) with the council skill.'
+COUNCIL_WARN="SYG_COUNCIL_MCP_SERVER ignored (must start with an ASCII letter or digit and hold only letters, digits, '.', '_' and '-', with no '__'); using default \`etzah\` (\`mcp__etzah__*\`)."
+runenv startup "$TMP/rules-linked" SYG_COUNCIL_MCP_SERVER="my-council"
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(printf 'seyag plugin unknown\n%s' "$COUNCIL_LINE")" ]; then
+  ok "startup with SYG_COUNCIL_MCP_SERVER set: version line, then council line"
+else
+  bad "startup with SYG_COUNCIL_MCP_SERVER set: expected version line + council line" "$OUT"
+fi
+runenv clear "$TMP/rules-linked" SYG_COUNCIL_MCP_SERVER="council.v2"
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(printf 'seyag plugin unknown\n%s' "$COUNCIL_DOT_LINE")" ]; then
+  ok "clear with SYG_COUNCIL_MCP_SERVER set (with dot): version line, then council line"
+else
+  bad "clear with SYG_COUNCIL_MCP_SERVER set: expected version line + council line" "$OUT"
+fi
+runenv compact "$TMP/rules-linked" SYG_COUNCIL_MCP_SERVER="my_council"
+if [ "$RC" = 0 ] && valid && grep -q '^POST-COMPACTION RECOVERY' <<<"$(ctx)" \
+  && [ "$(ctx | tail -1)" = "$COUNCIL_US_LINE" ]; then
+  ok "compact with SYG_COUNCIL_MCP_SERVER set (with underscore): checklist then council line last"
+else
+  bad "compact with SYG_COUNCIL_MCP_SERVER set: expected checklist + council line last" "$OUT"
+fi
+runenv compact "$TMP/rules-linked" SYG_DISABLE=rules SYG_COUNCIL_MCP_SERVER="my-council"
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$COUNCIL_LINE" ]; then
+  ok "compact with SYG_DISABLE=rules and SYG_COUNCIL_MCP_SERVER set: only council line"
+else
+  bad "compact with SYG_DISABLE=rules and SYG_COUNCIL_MCP_SERVER: expected only council line" "$OUT"
+fi
+runenv startup "$TMP/rules-linked" SYG_DISABLE=driver-lines SYG_COUNCIL_MCP_SERVER="my-council"
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(printf 'seyag plugin unknown\n%s' "$COUNCIL_LINE")" ]; then
+  ok "startup with SYG_DISABLE=driver-lines and SYG_COUNCIL_MCP_SERVER set: still emits council line"
+else
+  bad "startup with SYG_DISABLE=driver-lines and SYG_COUNCIL_MCP_SERVER: expected council line" "$OUT"
+fi
+runenv startup "$TMP/rules-linked" CLAUDE_PROJECT_DIR="$TMP" SYG_CARRIED_LOWS_FILE="docs/local/custom-lows.md" SYG_COUNCIL_MCP_SERVER="my-council" SYG_PICK_CMD="pick-note"
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(printf 'seyag plugin unknown\n%s\n%s\n%s' "$LOWS_LINE" "$COUNCIL_LINE" "$PICK_LINE")" ] \
+  && [ "$(ctx | tail -1)" = "$PICK_LINE" ]; then
+  ok "startup with LOWS, COUNCIL and PICK set: emitted in exact order, pick line last"
+else
+  bad "startup with LOWS, COUNCIL and PICK set: expected exact ordering" "$OUT"
+fi
+runenv startup "$TMP/rules-linked" SYG_COUNCIL_MCP_SERVER=""
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
+  ok "SYG_COUNCIL_MCP_SERVER set to empty: no council line"
+else
+  bad "SYG_COUNCIL_MCP_SERVER empty: expected version line only" "$OUT"
+fi
+runenv resume "$TMP/rules-empty" SYG_COUNCIL_MCP_SERVER="my-council"
+if [ "$RC" = 0 ] && [ -z "$OUT" ]; then
+  ok "resume with SYG_COUNCIL_MCP_SERVER set: no output"
+else
+  bad "resume with SYG_COUNCIL_MCP_SERVER set: expected empty output" "$OUT"
+fi
+for _cmcp_case in \
+  "leading dash|-bad" \
+  "leading dot|.bad" \
+  "leading underscore|_bad" \
+  "double underscore|foo__bar" \
+  "interior space|foo bar" \
+  "whitespace-only|   " \
+  "leading space| etzah" \
+  "trailing space|etzah " \
+  "embedded newline|foo${NL}evil" \
+  "trailing newline|foo${NL}" \
+  "carriage return|foo"$'\r' \
+  'backticks|foo`bar`' \
+  "slash|a/b" \
+  'cmdsub|$(id)' \
+  "non-ascii|étzah"; do
+  _cmcp_label=${_cmcp_case%%|*}
+  _cmcp_val=${_cmcp_case#*|}
+  runenv startup "$TMP/rules-linked" SYG_COUNCIL_MCP_SERVER="$_cmcp_val"
+  if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(printf 'seyag plugin unknown\n%s' "$COUNCIL_WARN")" ] \
+    && [[ "$(ctx)" != *"$_cmcp_val"* ]]; then
+    ok "SYG_COUNCIL_MCP_SERVER rejected ($_cmcp_label): emits warning without echoing value"
+  else
+    bad "SYG_COUNCIL_MCP_SERVER rejected ($_cmcp_label): expected warning without echoing value" "$OUT"
+  fi
+done
 
 # Output must stay far below Claude Code's ~10 KB hook-output preview cliff.
 run compact "$TMP/rules-linked"
@@ -763,7 +846,7 @@ runsec() { # $1 source, rest = env assignments
   shift
   rm -rf "$TMP/sec-state"
   OUT=$(cd "$TMP/sec-repo" && jq -nc --arg s "$src" '{session_id: "probe", source: $s}' \
-    | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_CARRIED_LOWS_FILE \
+    | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_CARRIED_LOWS_FILE -u SYG_COUNCIL_MCP_SERVER \
       -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_SECURITY_SWEEP -u SYG_SECURITY_SWEEP_REPOS \
       CLAUDE_PLUGIN_ROOT="$TMP/root" SYG_USER_RULES_DIR="$TMP/rules-linked" SYG_STATE_DIR="$TMP/state" \
       XDG_STATE_HOME="$TMP/sec-state" SECURITY_SWEEP_GH="$TMP/sec-bin/gh" "$@" bash "$HOOK" 2>/dev/null)
@@ -914,7 +997,7 @@ else
 fi
 
 OUT=$(cd "$TMP/sec-repo" && jq -nc '{session_id: "probe", source: "startup"}' \
-  | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD \
+  | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_COUNCIL_MCP_SERVER \
     -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_SECURITY_SWEEP -u SYG_SECURITY_SWEEP_REPOS \
     CLAUDE_PLUGIN_ROOT="$TMP/root" SYG_USER_RULES_DIR="$TMP/rules-linked" SYG_STATE_DIR="$TMP/state" \
     XDG_STATE_HOME="$TMP/sec-state" SECURITY_SWEEP_GH="$TMP/sec-bin/gh" \
@@ -946,7 +1029,7 @@ runproj() {
   PJ_FILE="$TMP/pj-proj/.claude/seyag.toml"
   rm -rf "$TMP/sec-state"
   OUT=$(cd "$TMP/sec-repo" && jq -nc '{session_id: "probe", source: "startup"}' \
-    | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_CARRIED_LOWS_FILE \
+    | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_CARRIED_LOWS_FILE -u SYG_COUNCIL_MCP_SERVER \
       -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_SECURITY_SWEEP -u SYG_SECURITY_SWEEP_REPOS \
       CLAUDE_PLUGIN_ROOT="$TMP/root" SYG_USER_RULES_DIR="$TMP/rules-linked" SYG_STATE_DIR="$TMP/state" \
       XDG_STATE_HOME="$TMP/sec-state" SECURITY_SWEEP_GH="$TMP/sec-bin/gh" \
@@ -1060,6 +1143,34 @@ else
   bad "security-off notice narrowed to the value deltas" "$OUT"
 fi
 
+# SYG_COUNCIL_MCP_SERVER via config.toml loader (user, project, env precedence).
+runproj 'syg_council_mcp_server = "my-council"' ''
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(printf 'seyag plugin unknown\n%s' "$COUNCIL_LINE")" ]; then
+  ok "config loader: user syg_council_mcp_server announces council line"
+else
+  bad "config loader: user syg_council_mcp_server" "$OUT"
+fi
+runproj 'syg_council_mcp_server = "my-council"' 'syg_council_mcp_server = "proj-council"'
+want_proj_council='Council MCP server: use server key `proj-council` (tools `mcp__proj-council__*`) with the council skill.'
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(printf 'seyag plugin unknown\n%s' "$want_proj_council")" ]; then
+  ok "config loader: project syg_council_mcp_server overrides user"
+else
+  bad "config loader: project syg_council_mcp_server override" "$OUT"
+fi
+runproj 'syg_council_mcp_server = "my-council"' 'syg_council_mcp_server = "proj-council"' SYG_COUNCIL_MCP_SERVER=env-council
+want_env_council='Council MCP server: use server key `env-council` (tools `mcp__env-council__*`) with the council skill.'
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "$(printf 'seyag plugin unknown\n%s' "$want_env_council")" ]; then
+  ok "config loader: env SYG_COUNCIL_MCP_SERVER overrides project"
+else
+  bad "config loader: env SYG_COUNCIL_MCP_SERVER override" "$OUT"
+fi
+runproj 'syg_council_mcp_server = "my-council"' 'syg_council_mcp_server = "proj-council"' SYG_COUNCIL_MCP_SERVER=""
+if [ "$RC" = 0 ] && valid && [ "$(ctx)" = "seyag plugin unknown" ]; then
+  ok "config loader: empty env SYG_COUNCIL_MCP_SERVER overrides user/project (no line)"
+else
+  bad "config loader: empty env SYG_COUNCIL_MCP_SERVER override" "$OUT"
+fi
+
 # Canaries 10-12 run mutated copies from $TMP/ch, beside a copy of the resolver lib and
 # registry, so each copy resolves components the way the real hook does (a copy with no
 # lib falls back to the stub, which keeps opt-in security off and made canary 11 vacuous).
@@ -1094,7 +1205,7 @@ else
   : > "$TMP/gh-release-c11"
   sleep 3.5
   OUT=$(cd "$TMP/sec-repo" && jq -nc '{session_id: "probe", source: "startup"}' \
-    | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD \
+    | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_COUNCIL_MCP_SERVER \
       -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_SECURITY_SWEEP -u SYG_SECURITY_SWEEP_REPOS \
       CLAUDE_PLUGIN_ROOT="$TMP/root" SYG_USER_RULES_DIR="$TMP/rules-linked" SYG_STATE_DIR="$TMP/state" \
       XDG_STATE_HOME="$TMP/sec-state" SECURITY_SWEEP_GH="$TMP/sec-bin/gh" \
@@ -1140,7 +1251,7 @@ runstub() { # $1 source, rest = env assignments → sets OUT, RC
   local src=$1
   shift
   OUT=$(jq -nc --arg s "$src" '{session_id: "probe", source: $s}' \
-    | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_CARRIED_LOWS_FILE \
+    | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_CARRIED_LOWS_FILE -u SYG_COUNCIL_MCP_SERVER \
       -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_SECURITY_SWEEP -u SYG_SECURITY_SWEEP_REPOS \
       CLAUDE_PLUGIN_ROOT="$TMP/root-stub" SYG_USER_RULES_DIR="$TMP/rules-linked" SYG_STATE_DIR="$TMP/state" "$@" bash "$HOOK" 2>/dev/null)
   RC=$?
@@ -1400,7 +1511,7 @@ runlog() { # SESSION LOG [NAME=value env…] → sets OUT, RC; a compact start w
   local sid=$1 log=$2
   shift 2
   OUT=$(jq -nc --arg s "$sid" --arg t "$log" '{session_id: $s, source: "compact", transcript_path: $t}' \
-    | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_TASK_CLAIM_CMD -u SYG_TASK_NEW_CMD -u SYG_CARRIED_LOWS_FILE -u SYG_PICK_CMD -u SYG_BROAD_WALK_MOUNT_DIR \
+    | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_TASK_CLAIM_CMD -u SYG_TASK_NEW_CMD -u SYG_CARRIED_LOWS_FILE -u SYG_COUNCIL_MCP_SERVER -u SYG_PICK_CMD -u SYG_BROAD_WALK_MOUNT_DIR \
       CLAUDE_PLUGIN_ROOT="$TMP/root" SYG_USER_RULES_DIR="$TMP/rules-linked" SYG_STATE_DIR="$TMP/state" SYG_DISABLE=rules "$@" bash "$HOOK" 2>/dev/null)
   RC=$?
 }
@@ -1505,7 +1616,7 @@ printf '%s' '{"type":"assistant","timestamp":"2026-09-24T09:00:00Z","requestId":
 runlog streak-n "$SLT"
 [ "$RC" = 0 ] && [ "$(ctx)" = "$EXP_STREAK" ] && ok "compact-streak: a log whose last line is cut in half still gives the line" || bad "compact-streak cut last line: expected the line" "$OUT"
 OUT=$(jq -nc --arg t "$SL" '{session_id: "streak-p", source: "startup", transcript_path: $t}' \
-  | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_TASK_CLAIM_CMD -u SYG_TASK_NEW_CMD -u SYG_CARRIED_LOWS_FILE -u SYG_PICK_CMD -u SYG_BROAD_WALK_MOUNT_DIR \
+  | env -u SYG_MEM_GATE_CMD -u SYG_LONG_JOB_CMD -u SYG_CROSS_REVIEW_CMD -u SYG_POSTURE_CMD -u SYG_TASK_CLAIM_CMD -u SYG_TASK_NEW_CMD -u SYG_CARRIED_LOWS_FILE -u SYG_COUNCIL_MCP_SERVER -u SYG_PICK_CMD -u SYG_BROAD_WALK_MOUNT_DIR \
     CLAUDE_PLUGIN_ROOT="$TMP/root" SYG_USER_RULES_DIR="$TMP/rules-linked" SYG_STATE_DIR="$TMP/state" SYG_DISABLE=rules bash "$HOOK" 2>/dev/null)
 [ "$?" = 0 ] && ! grep -q 'Compaction streak:' <<<"$OUT" && ok "compact-streak: a startup source gets no streak line" || bad "compact-streak on startup: expected no streak line" "$OUT"
 
