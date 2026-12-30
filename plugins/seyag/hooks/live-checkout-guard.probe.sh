@@ -773,6 +773,30 @@ check_bash 2 "TASK-561: a .. component after the scratch var is not trusted" \
   "R=\$(mktemp -d); git -C \$R/../x commit -q --allow-empty -m x" "$LIVE"
 check_bash 0 "TASK-561: commit message words that look like control flow do not turn the binding off" \
   "R=\$(mktemp -d); git init -q \$R; git -C \$R commit -q --allow-empty -m \"update for read of x\"" "$LIVE"
+# Review of #1028, round 2: forms where the assignment runs in a subshell or mktemp fails
+# leave the name empty, and git -C "" means the cwd.
+check_bash 2 "TASK-561: a lone & after the assignment (background subshell) blocks" \
+  "R=\$(mktemp -d) & git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: a lone | after the assignment (pipeline stage subshell) blocks" \
+  "R=\$(mktemp -d) | cat; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: a template with too few X's (mktemp fails) blocks" \
+  "R=\$(mktemp -d $TMP/noX); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: -pd (d is the value of -p) blocks" \
+  "R=\$(mktemp -pd $TMP); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: a directory template under --tmpdir (mktemp fails) blocks" \
+  "R=\$(mktemp -d --tmpdir $TMP/x.XXXXXX); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: two templates (mktemp fails) blocks" \
+  "R=\$(mktemp -d $TMP/a.XXXXXX $TMP/b.XXXXXX); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: git init --separate-git-dir <live .git> then -C the new path blocks" \
+  "git init -q --separate-git-dir $LIVE/.git $TMP/sep && git -C $TMP/sep commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: git init --separate-git-dir=<live .git> then -C the new path blocks" \
+  "git init -q --separate-git-dir=$LIVE/.git $TMP/sep2 && git -C $TMP/sep2 commit -q --allow-empty -m x" "$LIVE"
+check_bash 0 "TASK-561: a brace-form var in git init and -C allows" \
+  "R=\$(mktemp -d $TMP/gr.XXXXXX); git init -q \${R}; git -C \${R} commit -q --allow-empty -m x" "$LIVE"
+check_bash 0 "TASK-561: git init <path> && cd <path> && git commit allows" \
+  "git init -q $TMP/lit2 && cd $TMP/lit2 && git commit -q --allow-empty -m x" "$LIVE"
+check_bash 0 "TASK-561: assignment chained with && to init and commit allows" \
+  "R=\$(mktemp -d $TMP/gr.XXXXXX) && git init -q \$R && git -C \$R commit -q --allow-empty -m x" "$LIVE"
 
 echo "---"
 echo "$count cases"
