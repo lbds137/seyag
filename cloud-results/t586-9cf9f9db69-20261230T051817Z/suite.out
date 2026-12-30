@@ -1,0 +1,274 @@
+run-probes: probe timeout: 600s per probe (default)
+PASS  api-credit-ledger
+PASS  ask-command-echo-check
+PASS  ask-pretext-guard
+PASS  ask-pretext-reminder
+PASS  ask-quiet-hours
+PASS  backlog-priority-guard
+PASS  bare-token-binding-reminder
+PASS  blocking-question-channel-check
+PASS  broad-walk-guard
+PASS  cache-rm-redirect
+PASS  claim-shape-guard
+PASS  classifier-ledger
+PASS  clock-stamp-bash-guard
+PASS  clock-stamp-guard
+PASS  command-rules-guard
+PASS  compact-trigger
+PASS  context-block-gate
+PASS  context-size-reminder
+PASS  cwd-drift-guard
+PASS  discard-guard
+PASS  dispatch-posture-gate
+PASS  dispatch-spec-ledger-gate
+PASS  env-print-guard
+PASS  force-push-guard
+PASS  grep-escaped-dollar-guard
+PASS  handback-live-task-gate
+PASS  handoff-pick-check
+PASS  launch-record
+PASS  lesson-claim-check
+PASS  live-checkout-guard
+PASS  local-suite-guard
+PASS  long-job-chain-guard
+PASS  lossy-pipe-guard
+PASS  memory-route-gate
+PASS  owner-command-shape-check
+PASS  pipe-status-guard
+PASS  pr-body-ref-gate-written
+PASS  pr-body-ref-gate
+PASS  pr-merge-review-check-review
+PASS  pr-merge-review-check
+PASS  pr-monitor-reminder
+PASS  pr-parity-gate
+PASS  private-term-guard
+PASS  promise-ledger-check
+PASS  publish-gate
+PASS  push-bypass-guard
+PASS  push-tree-guard
+PASS  python-heredoc-edit-guard
+PASS  queued-message-receipt
+PASS  quoted-cmdsub-guard
+PASS  recursive-rm-guard
+PASS  repo-declaration-guard
+PASS  role-file-size-guard
+PASS  role-start
+PASS  route-check
+PASS  run
+PASS  section-write-guard
+PASS  self-matching-pattern-guard
+PASS  session-start
+PASS  session-url-gate
+PASS  status-claim-cite
+PASS  subagent-alias-notice
+PASS  temporal-marker-guard
+PASS  turn-end-shape-gate
+PASS  unchecked-admission-gate
+PASS  upstream-submission-guard
+PASS  worktree-branch-guard
+PASS  advisor-skill
+PASS  agy-adapter
+PASS  agy-extract
+PASS  agy-plugin-build
+PASS  agy-transcript
+PASS  api-credit
+PASS  backlog-lint
+PASS  backlog-md
+PASS  branch-sweep
+PASS  branch-switch
+PASS  brief-fields
+PASS  card-fate
+PASS  change-class
+PASS  changelog-format
+PASS  checkout-hold
+PASS  chrome-loss-scan
+PASS  classifier-denials
+PASS  claude-role-archive
+PASS  claude-role-escapes
+PASS  claude-role-json
+PASS  claude-role
+PASS  claude-usage
+PASS  cloud-gate
+PASS  cloud-guard
+PASS  cloud-setup
+PASS  commit-location
+PASS  config-env
+PASS  config-hermeticity
+PASS  config-reference
+PASS  context-audit
+PASS  context-block
+PASS  control-chars
+PASS  council-skill
+PASS  coupling-lint
+PASS  cpu-time
+PASS  delegation-hang-canary
+PASS  delegation-step0
+PASS  doc-lint
+PASS  docs-coverage
+PASS  driver-busy-hours
+PASS  driver-clone
+PASS  driver-retire-remote
+PASS  driver-retire-resume
+PASS  driver-retire-review
+PASS  driver-retire
+PASS  event-bundle
+PASS  fixup-push-shapes
+PASS  fixup-push
+PASS  gate-lock
+PASS  gate-run
+PASS  gate-sandbox
+PASS  git-hooks
+PASS  harness-coverage
+PASS  homes-check
+PASS  hook-wiring
+PASS  json-line-readers
+PASS  keep-tail
+PASS  keys
+PASS  lines-check
+PASS  lint-checks-doc
+PASS  load-gate
+PASS  long-job-chain-check
+PASS  long-job
+PASS  mem-gate
+PASS  mem-pressure-log
+PASS  mem-watch
+PASS  mining-coverage
+PASS  mutation-canary
+PASS  parity-matrix-lint
+PASS  pin-actions
+PASS  pipe-early-exit
+PASS  plugin-release-check
+PASS  pr-body-check
+PASS  pr-ci-wait
+PASS  pr-closeout
+PASS  pr-fast-forward
+PASS  pr-open
+PASS  pr-state
+PASS  prepush-direct
+PASS  prepush-pr-state
+PASS  prepush-secrets
+PASS  price-table
+PASS  probe-red-check
+PASS  probe-timeout
+PASS  proc-scan
+PASS  process-baseline
+PASS  python-isolation
+PASS  railway-ops
+PASS  relay-ruling
+PASS  release-notes-check
+PASS  removed-identifier-sweep
+PASS  replay-hook
+PASS  replay-stop-hook
+PASS  repo-preset
+PASS  resource-profile
+PASS  review-workflow-diff-fetch
+PASS  review-workflow-draft
+FAIL  review-workflow-guard (exit 1)
+      ok:   G1a: step env declares FILES for PR-files API and omits BASE
+      ok:   G1b: step script does not reference git fetch or FETCH_HEAD
+      ok:   G2: normal/stale-base PR routes to normal, never calls git, queries only the files
+      ok:   G3: near-miss workflow filenames do not false-positive
+      ok:   G4: empty PR file list passes
+      ok:   G5: workflow edit on page 1 routes to skip with a reason
+      ok:   G6: workflow edit on page 2 routes to skip with a reason
+      ok:   G7: rename away from workflow file routes to skip with a reason
+      ok:   G8a: 3000-file truncated PR list (30 pages) fails closed, no route written
+      ok:   G8b: 2999-file PR list (30 pages) passes below truncation threshold
+      ok:   G8c: workflow match at 3000th entry reports changed (takes precedence over truncated)
+      ok:   G9a: gh api failure aborts, no route written
+      ok:   G9b: empty gh api stdout fails closed, no route written
+      ok:   G9c: non-array shapes and malformed file records fail closed, no route written
+      ok:   G9d: zero pages ([]) fails closed, no route written
+      ok:   G9e: malformed JSON aborts, no route written
+      ok:   G9f: gh non-zero exit with valid JSON aborts, no route written
+      ok:   V1: a fresh PASS naming the head passes
+      ok:   V2: a fresh BLOCK is red
+      ok:   V3: an older BLOCK naming the head is red
+      FAIL: V4: no comment is red and says to re-run all jobs (rc=1, out='workflow_edit=true;', calls='api repos/octo/widget/issues/7/comments?per_page=100 --paginate --slurp;', log='::notice::This PR edits the review workflow. The verdict of the default branch's copy is checked here, but the PR waits for a hand merge (vars.CLAUDE_REVIEW_MAIN_COPY is not 'merge').
+      ::error::claude-review completed without posting a comment (no claude[bot] comment since 2026-01-01T00:00:00Z). Re-run all jobs of this run (re-running only the failed one starts no new review when the default branch's copy did the review).')
+      FAIL: V5: a PASS from before the start does not count (rc=1, out='workflow_edit=true;', calls='api repos/octo/widget/issues/7/comments?per_page=100 --paginate --slurp;', log='::notice::This PR edits the review workflow. The verdict of the default branch's copy is checked here, but the PR waits for a hand merge (vars.CLAUDE_REVIEW_MAIN_COPY is not 'merge').
+      ::error::claude-review completed without posting a comment (no claude[bot] comment since 2026-01-01T00:00:00Z). Re-run all jobs of this run (re-running only the failed one starts no new review when the default branch's copy did the review).')
+      ok:   V6: a comment without a verdict line is red and says to re-run all jobs
+      ok:   V7: a PASS naming another commit is red
+      ok:   V8: without a start time no PASS counts
+      ok:   V9a: route skip is green, holds the PR and prints a notice with the reason
+      ok:   V9b: the same text is the step summary
+      ok:   V9c: a skip calls no API
+      ok:   V9d: route skip holds the PR with the switch on merge too
+      ok:   V10a: main-copy with merge: a PASS counts, the flag is false
+      ok:   V10b: and nothing says it waits
+      ok:   V11a: main-copy with the switch at 'review': a PASS is green, the flag is true
+      ok:   V11b: 'review': a notice says the PR waits for a hand merge
+      ok:   V11a: main-copy with the switch at '': a PASS is green, the flag is true
+      ok:   V11b: '': a notice says the PR waits for a hand merge
+      ok:   V11a: main-copy with the switch at 'off': a PASS is green, the flag is true
+      ok:   V11b: 'off': a notice says the PR waits for a hand merge
+      ok:   V11a: main-copy with the switch at 'Merge': a PASS is green, the flag is true
+      ok:   V11b: 'Merge': a notice says the PR waits for a hand merge
+      ok:   V11a: main-copy with the switch at 'merge ': a PASS is green, the flag is true
+      ok:   V11b: 'merge ': a notice says the PR waits for a hand merge
+      ok:   V12a: main-copy with review: a BLOCK is red
+      ok:   V12b: main-copy with review: no comment is red
+      ok:   V12c: main-copy with review: no verdict line is red
+      ok:   V12a: main-copy with merge: a BLOCK is red
+      ok:   V12b: main-copy with merge: no comment is red
+      ok:   V12c: main-copy with merge: no verdict line is red
+      ok:   V13: the unknown route '' is red and sets no flag, even beside a PASS
+      ok:   V13: the unknown route 'other' is red and sets no flag, even beside a PASS
+      ok:   V13: the unknown route 'Normal' is red and sets no flag, even beside a PASS
+      ok:   V13: the unknown route 'normal ' is red and sets no flag, even beside a PASS
+      ok:   V14a: normal route with GitHub PASS but no posted.md is red
+      ok:   V14b: normal route with GitHub PASS but posted.md BLOCK is red
+      ok:   V14c: normal route with symlink posted.md is red
+      ok:   V14d: normal route with matching posted-id 101 passes
+      ok:   V14e: normal route with edited posted-id 101 fails despite PASS on 102
+      ok:   V15: dispatched verdict step exists
+      /home/cloudtest/cloud/repo/tests/review-workflow-guard.probe.sh: line 370: $5: unbound variable
+PASS  review-workflow-postmerge
+PASS  review-workflow-reviewer-guard
+PASS  review-workflow-route
+PASS  review-workflow-zai-gate
+PASS  reviewer-agent
+PASS  run-probes-runner
+PASS  safe-clean
+PASS  safe-worktree-clean-apply-hold
+PASS  safe-worktree-clean-blast-radius
+PASS  safe-worktree-clean-eligible
+PASS  safe-worktree-clean-hold-refs
+PASS  safe-worktree-clean-keep
+PASS  safe-worktree-clean-roots
+PASS  safe-worktree-clean
+PASS  scanner-parity
+PASS  scope-drift
+PASS  scratch-dir
+PASS  security-sweep
+PASS  session-context
+PASS  session-events
+PASS  session-extract
+PASS  session-log
+PASS  session-stalled
+PASS  seyag-git-hooks
+PASS  shell-state
+PASS  shell-syntax
+PASS  shell_quotes
+PASS  shellcheck-gate
+PASS  skill-body-cap
+PASS  skill-name-lint
+PASS  split-scout
+PASS  statusline-reuse
+PASS  statusline
+PASS  store-lint
+PASS  suite-time
+PASS  test-tiers
+PASS  tr-locale
+PASS  usage-sweep
+PASS  week-burn-window
+PASS  whitespace-only-diff
+PASS  worker-sandbox
+PASS  worker-tree-check
+PASS  worktree-backup-prune
+PASS  worktree-gitfile-check
+PASS  worktree-transfer
+PASS  zai-usage
+---
+210 passed, 1 failed (of 211)
