@@ -51,11 +51,12 @@ _WAIT_LIST_CTRL = re.compile(
     r"(?:break(?![-\w])|continue(?![-\w])"
     r"|(?:(?:local|declare|typeset|export|readonly)\s+(?:-\w+\s+)*)?[A-Za-z_]\w*\+?=)"
 )
-_LEAD_OPEN_PUNCT = re.compile(r"[\s{(]*(?:!\s*)?")
-_LEAD_BODY_KW = re.compile(r"(?i)(do|then|else)(?![-\w])(?=\s|$)")
-_LEAD_FOR_KW = re.compile(r"(?i)(for)(?![-\w])(?=\s|$|\(\()")
-_LEAD_COMP_KW = re.compile(r"(?i)(while|until|select|if|elif)(?![-\w])(?=\s|$)")
-_LEAD_CLOSE_KW = re.compile(r"(?i)(done|fi)(?![-\w])(?=\s|$|[<>|})#])")
+_LEAD_OPEN_PUNCT = re.compile(r"(?:\s+|\{(?=\s|$)|\(|!(?=\s))*")
+_LEAD_BODY_KW = re.compile(r"(?i)(do|then|else)(?![-\w=])(?=\s|$|\()")
+_LEAD_IF_KW = re.compile(r"(?i)(if|elif)(?![-\w=])(?=\s|$|\()")
+_LEAD_FOR_KW = re.compile(r"(?i)(for)(?![-\w=])(?=\s|$|\(\()")
+_LEAD_COMP_KW = re.compile(r"(?i)(while|until|select)(?![-\w=])(?=\s|$)")
+_LEAD_CLOSE_KW = re.compile(r"(?i)(done|fi)(?![-\w=])(?=\s|$|[<>|})#])")
 _EXIT_STRIP_LEAD = re.compile(r"(?i)^(?:(?:then|do|else)(?![-\w])\s*|\{(?=\s|$)\s*)*")
 
 
@@ -64,25 +65,32 @@ def _block_body(segment):
     return segment[_BLOCK_LEAD.match(segment).end() :]
 
 
-def _leading_keywords(segment):
+def leading_keywords(segment, *, stop_on_if=True):
     """Return (keywords, remainder) for bash keywords leading segment.
 
     Continues past body introducers (do/then/else) so `do if mem-gate` and
     `else if mem-gate` yield both keywords; stops after compound openers
-    (for/while/until/select/if/elif) so a leading `!` stays in remainder,
-    and stops after closers (done/fi).
+    (for/while/until/select, and if/elif when stop_on_if=True) so a leading
+    `!` stays in remainder, and stops after closers (done/fi).
     """
     kws = []
     pos = 0
+    stop_pats = (
+        (_LEAD_IF_KW, _LEAD_FOR_KW, _LEAD_COMP_KW, _LEAD_CLOSE_KW)
+        if stop_on_if
+        else (_LEAD_FOR_KW, _LEAD_COMP_KW, _LEAD_CLOSE_KW)
+    )
     while pos < len(segment):
         m = _LEAD_OPEN_PUNCT.match(segment, pos)
         after_punct = m.end() if m else pos
-        mk = _LEAD_BODY_KW.match(segment, after_punct)
+        mk = _LEAD_BODY_KW.match(segment, after_punct) or (
+            None if stop_on_if else _LEAD_IF_KW.match(segment, after_punct)
+        )
         if mk:
             kws.append(mk.group(1).lower())
             pos = mk.end()
             continue
-        for pat in (_LEAD_FOR_KW, _LEAD_COMP_KW, _LEAD_CLOSE_KW):
+        for pat in stop_pats:
             mk = pat.match(segment, after_punct)
             if mk:
                 kws.append(mk.group(1).lower())
@@ -110,7 +118,7 @@ def _parse_structure(segs):
     depth = 0
     for idx, (seg_text, _term) in enumerate(segs):
         paren_before.append(depth)
-        kws, rem = _leading_keywords(seg_text)
+        kws, rem = leading_keywords(seg_text)
         for kw in kws:
             if kw in ("for", "while", "until", "select"):
                 loop_stack.append(
@@ -509,7 +517,7 @@ def gate_discard_block(
         other_gate_skip_until = -1
         for j in range(loop["done"] + 1, len(segs)):
             seg_text, term = segs[j]
-            kws, rem = _leading_keywords(seg_text)
+            kws, rem = leading_keywords(seg_text)
             for kw in kws:
                 if kw == "if":
                     post_if_stack.append([_TEST_CMD.match(rem) is not None, False])
