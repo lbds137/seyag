@@ -843,6 +843,16 @@ check_bash 2 "TASK-561: an LD_PRELOAD prefix before the assignment blocks" \
 check_bash 0 "TASK-561: a commit message with a quote after a separator still allows" \
   "R=\$(mktemp -d $TMP/gr.XXXXXX); git init -q \$R; git -C \$R commit -q --allow-empty -m \"fix; 'quoted' part\"" "$LIVE"
 
+# Review of #1028, round 6: shell-managed names and the safe-command set.
+check_bash 2 "TASK-561: PWD as the bound name then cd . blocks" \
+  "PWD=\$(mktemp -d); cd .; git -C \"\$PWD\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: OLDPWD as the bound name then cd blocks" \
+  "OLDPWD=\$(mktemp -d); cd /tmp; git -C \"\$OLDPWD\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: RANDOM as the bound name blocks" \
+  "RANDOM=\$(mktemp -d); git -C \"\$RANDOM\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: an ordinary helper command after the binding drops it" \
+  "R=\$(mktemp -d); cat /dev/null; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+
 echo "---"
 echo "$count cases"
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

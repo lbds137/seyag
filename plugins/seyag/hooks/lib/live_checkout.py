@@ -306,7 +306,14 @@ GIT_INIT_VALUE_OPTS = {"-b", "--initial-branch", "--template", "--separate-git-d
 # name, change scope or run text this walk cannot read. Any such word, anywhere
 # outside a plain quoted string, turns the binding off and the target stays
 # unknown (a commit through it falls back to the cwd and blocks).
-SCRATCH_PREFIX_RE = re.compile(r"^\s*(?:(?!(?:PATH|LD_[A-Z_]*|BASH_ENV|ENV|IFS|TMPDIR)=)[A-Za-z_][A-Za-z0-9_]*=[^\s;&|()`$\"'\\]*[ \t]*(?:;|&&|\n)[ \t\n]*)*$")
+SCRATCH_MANAGED_NAME_RE = re.compile(
+    r"(?:PWD|OLDPWD|RANDOM|SRANDOM|SECONDS|LINENO|BASHPID|EPOCHSECONDS|EPOCHREALTIME|UID|EUID|PPID"
+    r"|GROUPS|HOME|IFS|PATH|TMPDIR|SHELLOPTS|BASH.*|LD_.*|ENV)$"
+)
+SCRATCH_PREFIX_RE = re.compile(
+    r"^\s*(?:(?!(?:PATH|LD_[A-Z_]*|BASH_ENV|ENV|IFS|TMPDIR)=)[A-Za-z_][A-Za-z0-9_]*="
+    r"[^\s;&|()`$\"'\\]*[ \t]*(?:;|&&|\n)[ \t\n]*)*$"
+)
 SCRATCH_UNSAFE_RE = re.compile(
     r"(?:^|[\s;&|(){}])(?:if|then|else|elif|fi|while|until|for|do|done|case|esac|select|function|"
     r"eval|source|exec|trap|wait|read|readonly|declare|typeset|local|export|unset|mapfile|readarray|"
@@ -450,6 +457,8 @@ def note_scratch_assignment(argv, state, ctx):
     # (`NAME=$`), so the substitution is read from the command text; NAME
     # written exactly once there keeps that read unambiguous.
     name = m.group(1)
+    if SCRATCH_MANAGED_NAME_RE.match(name):
+        return  # the shell rewrites or computes it (cd sets PWD, RANDOM changes)
     sm = re.search(MKTEMP_ASSIGN_FMT % re.escape(name), cmd)
     if not sm:
         return
