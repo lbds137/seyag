@@ -469,8 +469,11 @@ MARKS: ${{ runner.temp }}/review-guard
 COMMENTS: repos/${{ github.repository }}/issues/${{ steps.pr.outputs.number }}/comments?per_page=100
 EOF
 env_is RT12J2 claude-review "$DISPATCHED_VERIFY" <<'EOF'
+GH_TOKEN: ${{ github.token }}
 MARKS: ${{ runner.temp }}/review-guard
+SINCE: ${{ steps.review-start.outputs.ts }}
 SHA: ${{ steps.pr.outputs.head_sha }}
+COMMENTS: repos/${{ github.repository }}/issues/${{ steps.pr.outputs.number }}/comments?per_page=100
 EOF
 is "RT12K: the dispatch step's since is exactly 2 minutes back" "since=\$(date -u -d '-2 minutes' +%Y-%m-%dT%H:%M:%SZ)" \
   "$(step_run review-route "$DISPATCH" | grep '^ *since=')"
