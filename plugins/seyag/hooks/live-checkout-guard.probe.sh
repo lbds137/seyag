@@ -811,6 +811,20 @@ check_bash 2 "TASK-561: a brace-expanded template (two templates) blocks" \
 check_bash 2 "TASK-561: a quoted ~ template blocks" \
   "R=\$(mktemp -d \"~/x.XXXXXX\"); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
 
+# Review of #1028, round 4: a quoted or escaped command word, `;.`, a quoted ~ base, a PATH prefix.
+check_bash 2 "TASK-561: a quoted command word unset blocks" \
+  "R=\$(mktemp -d); \"unset\" R; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: a quoted command word source blocks" \
+  "R=\$(mktemp -d); 'source' ./env.sh; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: a backslash command word blocks" \
+  "R=\$(mktemp -d); \\unset R; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: a dot directly after a semicolon blocks" \
+  "R=\$(mktemp -d);. ./env.sh; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: a quoted ~ -p base blocks" \
+  "R=\$(mktemp -d -p \"~/scratch\"); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: a PATH prefix before the assignment blocks" \
+  "PATH=$TMP; R=\$(mktemp -d); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+
 echo "---"
 echo "$count cases"
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

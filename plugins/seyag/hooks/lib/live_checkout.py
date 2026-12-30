@@ -306,12 +306,17 @@ GIT_INIT_VALUE_OPTS = {"-b", "--initial-branch", "--template", "--separate-git-d
 # name, change scope or run text this walk cannot read. Any such word, anywhere
 # outside a plain quoted string, turns the binding off and the target stays
 # unknown (a commit through it falls back to the cwd and blocks).
-SCRATCH_PREFIX_RE = re.compile(r"^\s*(?:[A-Za-z_][A-Za-z0-9_]*=[^\s;&|()`$\"'\\]*[ \t]*(?:;|&&|\n)[ \t\n]*)*$")
+SCRATCH_PREFIX_RE = re.compile(r"^\s*(?:(?!PATH=)[A-Za-z_][A-Za-z0-9_]*=[^\s;&|()`$\"'\\]*[ \t]*(?:;|&&|\n)[ \t\n]*)*$")
+# A command word that starts with a quote, a backslash or a `$` hides its name from
+# the word list below (`"unset" R`, `\\unset R`): reject it in command position.
+SCRATCH_CMDWORD_RE = re.compile(
+    r"(?:^|[;&|\n])[ \t]*(?:[A-Za-z_][A-Za-z0-9_]*=\S*[ \t]+)*[\"'\\$]"
+)
 SCRATCH_UNSAFE_RE = re.compile(
     r"(?:^|[\s;&|(){}])(?:if|then|else|elif|fi|while|until|for|do|done|case|esac|select|function|"
     r"eval|source|exec|trap|wait|read|readonly|declare|typeset|local|export|unset|mapfile|readarray|"
     r"getopts|coproc|alias|bash|sh|zsh|dash|ksh|env|xargs|nohup|time|command|builtin|printf)"
-    r"(?=$|[\s;&|(){}])|\|\||[(){}]|(?:^|\s)\.\s"
+    r"(?=$|[\s;&|(){}])|\|\||[(){}]|(?:^|[\s;&|])\.(?=\s)"
 )
 
 
@@ -423,6 +428,8 @@ def _mktemp_makes_scratch_dir(words, state):
             return False  # lands in the cwd
         bases = [templates[0].rsplit("/", 1)[0] or "/"]
     for raw in bases:
+        if "~" in raw:
+            return False  # a quoted tilde is not expanded by bash
         val = expand_home(expand_vars(raw, state))
         if not val.startswith("/") or unresolvable_cd_target(val) or _under_live_root(val):
             return False
@@ -470,6 +477,8 @@ def note_scratch_assignment(argv, state, ctx):
     if re.search(r"(?<![A-Za-z0-9_$])" + name_re + r"\[", cmd):
         return
     # The repo's lexer fills quotes, comments and heredoc bodies, offsets kept.
+    if SCRATCH_CMDWORD_RE.search(cmd[: sm.start()] + " " + cmd[sm.end() :]):
+        return
     masked = masked_view(cmd)
     rest_text = masked[: sm.start()] + " " + masked[sm.end() :]
     rest_text = rest_text.replace("${" + name + "}", "$" + name)
