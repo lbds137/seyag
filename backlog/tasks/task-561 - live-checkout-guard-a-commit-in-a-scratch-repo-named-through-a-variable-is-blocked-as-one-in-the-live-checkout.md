@@ -44,4 +44,6 @@ Update (round 3): the quote, comment and heredoc masking now uses the shared lex
 Round 5 (review of the PR): the unsafe-word text gate is no longer the only guard. After a mktemp binding, every later command is judged on the argv the walk produces (quotes and escapes already removed): only git, mktemp, echo, cd, pwd, true, false, test and ls keep the binding, anything else drops it. The literal prefix before the assignment may not set PATH, LD_*, BASH_ENV, ENV, IFS or TMPDIR.
 
 Round 6 (review of the PR): shell-managed names (PWD, OLDPWD, RANDOM, UID, HOME, BASH*, and the like) are never bound, since cd or the shell itself rewrites them. Not covered, so still blocked: an ordinary helper command (mkdir, cat, touch) between the binding and the commit drops it; a follow-up could keep external programs safe and deny only builtins.
+
+Round 7 (review of the PR, per the engineering call to stop extending name lists): a name is bound only if it has a lowercase letter, so every special name the shell sets or computes itself (all upper case, or `_`) is refused; the deny-lists for the bound name and for prefix assignments are gone. Any other upper-case name stays blocked, which is a deliberate cost.
 <!-- SECTION:NOTES:END -->
