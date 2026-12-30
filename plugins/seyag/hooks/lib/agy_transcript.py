@@ -75,6 +75,9 @@ _ID_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 AGY_STEP_TYPES = ("USER_INPUT", "PLANNER_RESPONSE", "GENERIC", "ERROR_MESSAGE", "CHECKPOINT")
 _A1_RE = re.compile(r"^A1:\s*")
 _ANS_LINE_RE = re.compile(r"^A(\d+):\s*(.*)")
+# Background-task launch and completion wording captured on agy 1.6.5.
+# _TASK_DONE_RE expects `[Message]` and `content=Task id "..."` on the same
+# physical line; re-check both patterns on agy upgrade (cf. handback_tasks.STOP_PHRASES).
 _BG_TASK_RE = re.compile(r"^Tool is running as a background task with task id:[ \t]*(\S+)", re.MULTILINE)
 _TASK_DONE_RE = re.compile(r'\[Message\][^\n]*content=Task id "([^"<>]+)" (?:finished|was canceled) with result:')
 

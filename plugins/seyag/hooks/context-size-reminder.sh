@@ -26,11 +26,12 @@
 # Antigravity (agy) transcripts: raw `PLANNER_RESPONSE` steps (input_tokens +
 # cache_read_tokens, with output_tokens and model) and `CHECKPOINT` compaction
 # boundaries are read directly without converting the transcript on every
-# PreInvocation call, and converted agy records (carrying `agyStep`) are
-# recognized too. Unknown/agy models use SYG_CONTEXT_THRESHOLD (default
-# 300000). The hard tier (SYG_CONTEXT_BLOCK) never arms on agy transcripts
-# because context-block-gate is ruled out on agy (toolCall.id is absent from
-# agy transcripts, so it cannot verify whether a handoff write landed).
+# PreInvocation call, and converted agy records (carrying `agyStep` or an
+# `agy-` `message.id`) are recognized too. Unknown/agy models use
+# SYG_CONTEXT_THRESHOLD (default 300000). The hard tier (SYG_CONTEXT_BLOCK)
+# never arms on raw or converted agy transcripts because context-block-gate is
+# ruled out on agy (toolCall.id is absent from agy transcripts, so it cannot
+# verify whether a handoff write landed).
 #
 # Hard tier: when SYG_CONTEXT_BLOCK is set to a token
 # count and the last turn is at or above it, this hook arms the hard tier
@@ -275,7 +276,7 @@ LAST_EVENT=$(tail -c 4000000 "$TRANSCRIPT" 2>/dev/null \
     | jq -R -r 'fromjson?
              | if (.type? == "system" and .subtype? == "compact_boundary") or .type? == "CHECKPOINT" then "C"
                elif (.type? == "assistant" and (.message.usage? != null))
-                 then "\(if has("agyStep") then "G" else "A" end) \((.message.usage.input_tokens // 0) + (.message.usage.cache_read_input_tokens // 0) + (.message.usage.cache_creation_input_tokens // 0)) \(.message.usage.output_tokens // 0) \(.message.model // "" | tostring)"
+                 then "\(if (has("agyStep") or ((.message.id? // "") | tostring | startswith("agy-"))) then "G" else "A" end) \((.message.usage.input_tokens // 0) + (.message.usage.cache_read_input_tokens // 0) + (.message.usage.cache_creation_input_tokens // 0)) \(.message.usage.output_tokens // 0) \(.message.model // "" | tostring)"
                elif (.type? == "PLANNER_RESPONSE" and ((.input_tokens? | type == "number") or (.cache_read_tokens? | type == "number")))
                  then "G \((if (.input_tokens? | type == "number") then .input_tokens else 0 end) + (if (.cache_read_tokens? | type == "number") then .cache_read_tokens else 0 end)) \(if (.output_tokens? | type == "number") then .output_tokens else 0 end) \(.model // "" | tostring)"
                else empty end' 2>/dev/null \
