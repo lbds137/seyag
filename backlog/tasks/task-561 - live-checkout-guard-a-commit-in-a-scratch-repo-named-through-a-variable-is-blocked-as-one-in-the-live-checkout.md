@@ -6,7 +6,7 @@ title: >-
 status: Done
 assignee: []
 created_date: '2026-12-23T13:18:00Z'
-updated_date: '2026-12-27T22:25:00Z'
+updated_date: '2026-12-29T22:00:00Z'
 labels:
   - guard
 dependencies: []
@@ -38,5 +38,6 @@ Inferred, not checked in the code: the guard cannot resolve the folder and falls
 After review of the PR (round 1): the mktemp binding is now trusted only in a flat command (leading position, no scope or text-running word, no rebinding, base directory exists, TMPDIR not written in the command, only exact mktemp options); git init counts only for a path that does not exist yet (and not in declared-repos mode).
 
 Round 2 (review of the PR): a lone `&` or `|` after the assignment, mktemp forms that fail at run time (too few X, a directory template under -t/-p/--tmpdir, two templates, `-pd`, an unwritable base) and `git init --separate-git-dir` no longer count as scratch. Residual, not covered: a mktemp that fails for a reason the hook cannot see (disk full) leaves the name empty and a later `git -C "$R"` runs in the cwd.
+
+Update (round 3): the quote, comment and heredoc masking now uses the shared lexer view, so an apostrophe cannot hide a word; brace-expanded and quoted-tilde templates stay blocked. Not covered: the hook reads TMPDIR from its own environment, which can differ from the one the command runs in; and a link made earlier in the same command (ln -s or mv) onto a path that is then initialised is recorded as a new repo. Round 4: a quoted, escaped or `$`-started command word after the assignment turns the binding off; `;.` and a quoted tilde base are handled; a literal PATH prefix is not accepted.
 <!-- SECTION:NOTES:END -->
-Update (round 3): the quote, comment and heredoc masking now uses the shared lexer view, so an apostrophe cannot hide a word; brace-expanded and quoted-tilde templates stay blocked. Not covered: the hook reads TMPDIR from its own environment, which can differ from the one the command runs in; and a link made earlier in the same command (ln -s or mv) onto a path that is then initialised is recorded as a new repo.
