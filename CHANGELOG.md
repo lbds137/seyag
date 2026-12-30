@@ -2,6 +2,38 @@
 
 All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY-MM-DD>` section per released version; under it, `###` categories in fixed order — Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests — empty ones omitted; items are `- **scope:** description (#PR)`, written from the version's merged commit subjects.
 
+## 0.15.0 - 2026-12-29
+
+### Breaking Changes
+- **hooks:** the new `role-file-size-guard` (on by default, `SYG_DISABLE=role-file-size` turns it off) blocks `Edit`, `Write`, `MultiEdit`, and `Bash` writes that would leave a role file past `SYG_ROLE_SIZE_LIMIT` (default 10000 UTF-16 units) unless the write strictly shrinks an already-oversized file (#1018)
+- **hooks:** `env-print-guard` widens secret-file read coverage to `rg`, `sed`, `awk`, `bat`/`batcat`, and the `Grep` tool (except `files_with_matches`/`count`), adds `.netrc` and private key files (`.pem`, `.key`, `.p12`, `.pfx`, `.p8`, `.jks`, `.keystore`, `.ppk`, and SSH `id_*`/`identity`), tracks per-command variable paths, and keeps downstream printers judged instead of excusing them as consumers (#1022)
+- **hooks:** `SYG_ALLOW_BROAD_WALK=1` and `SYG_ALLOW_NO_PRIORITY=1` now approve only the pipeline they stand in front of, not every command in a compound line (#1024)
+
+### Features
+- **hooks:** `worktree-branch-guard` rewrites safe denied `git worktree add` branch names (preferring `worktree-agent-<rest>`) instead of refusing them (`SYG_WORKTREE_BRANCH_REWRITE=0` restores plain blocks) (#1007)
+- **backlog-lint:** fails when an uncommitted change to a `backlog/tasks/` card drops lines from its notes section relative to `HEAD` (`SYG_BACKLOG_NOTES_CHECK=0` disables for a deliberate rewrite); shares `lib/backlog_notes.py` with `prepush_backlog.py` (#1008)
+- **git-hooks:** `seyag-git-hooks` adds a `direct-push` entry point so repos with a custom `core.hooksPath` can delegate direct-push checks from their own `pre-push` hook, failing closed when the helper is missing (#1012)
+- **hooks:** opt-in `owner-command-shape-check` Stop hook (`SYG_ENABLE=owner-command-shape`) checks owner-directed command blocks in closing replies (#1014)
+- **hooks:** `context-block-gate` allows task-list tools (`TaskCreate`, `TaskUpdate`, `TaskList`, `TaskGet`) and `;`/`&&`-chained read-only Bash commands while armed or stopped, and supports a short-handoff `SYG_CONTEXT_BLOCK_SIZE_HINT` line (#1019)
+
+### Bug Fixes
+- **relay-ruling:** contains `--transcript` paths to configured transcript roots, prefers harness session ids, and excludes relayed/`isMeta` answers (#1004)
+- **claude-role:** locks the parent role directory across read, modify, and replace (`lib/role_lock.py`) so concurrent writes do not clobber each other (#1005)
+- **hooks:** `lossy-pipe-guard` catches wait-loop exhaustion, negated-gate failure-arm launches, exit-on-failure shapes, and `launch --help` (#1006)
+- **hooks:** `outbound.py` recognizes path-qualified `env` wrappers on pushes in `push-bypass-guard`, `session-url-gate`, and `private-term-guard` (#1009)
+- **hooks:** `shell_state.py` disables variable expansion after `declare`/`typeset`/`local -n` namerefs and voids tracked env vars after `eval`, `source`, and function calls (#1013, #1017)
+- **hooks:** shared shell scanning now judges command substitutions inside shell-read heredoc bodies (#1020)
+- **hooks:** removes fail-open catch-alls across the remaining fail-closed hooks (`publish-gate`, `env-print-guard`, `pr-merge-review-check`, `pr-body-ref-gate`, `session-url-gate`, `push-bypass-guard`, `private-term-guard`, `upstream-submission-guard`) while keeping top-level lib load errors fail-open (#1021)
+- **statusline:** Fable and extra-usage labels now respect `SYG_STATUSLINE_LABEL_COLOR` (#1023)
+- **tests:** `release-notes-check.sh` includes commits reachable from `--base` on non-skipping runs so diverged base branches match CI's merge-ref (#1027)
+
+### Improvements
+- **skills:** moves general working notes into `pr-monitoring`, `delegation`, and `eval` skills and adds `skills/delegation/harness-facts.md` (#1010, #1011)
+- **hooks:** shares the once-per-session marker helper in `hooks/lib/once_marker.py`; with `HOME` unset, `command-rules-guard` and `ask-quiet-hours` now show the notice on every call instead of falling back to the passwd home (#1015)
+- **lib:** shares the parameterized control and bidirectional-character regex in `lib/control_chars.py` (#1016)
+- **docs:** drops private project and machine names from `docs/install.md`, `docs/hooks.md`, `docs/tools.md`, and `docs/skills.md` (#1025)
+- **docs:** splits `role-start` into its own `SessionStart` command in the `docs/install.md` plugin-disabled recipe (matching `hooks.json`) (#1029)
+
 ## 0.14.0 - 2026-12-28
 
 ### Breaking Changes
@@ -262,7 +294,7 @@ All notable changes to the seyag plugin. Newest first. One `## <version> - <YYYY
 
 ### Tests
 - **change-class, claude-usage, process-baseline:** rows pin a run past `--timeout`, uppercase vendor hosts under a Turkish locale, and each `--json` outcome (TASK-459, #915)
-- **six more scripts** are pinned under a Turkish locale (TASK-459, #917)
+- **probes:** six more scripts are pinned under a Turkish locale (TASK-459, #917)
 
 ## 0.11.0 - 2026-12-23
 
