@@ -236,9 +236,13 @@ def translate_in(data, explicit_event=""):
         "hook_event_name": event,
     }
     # When agy supplies a rootConversationId distinct from conversationId, mark
-    # the call as a subagent (exempting it in dispatch-posture-gate and scoping
-    # once_marker). Note: agy 1.6.5 docs/hooks.md omits rootConversationId from
-    # Common Input Fields; worktree path exemption remains the fallback.
+    # the call as a subagent. Hooks reading agent_id: dispatch-posture-gate
+    # (exempts edits), context-block-gate (drops tool_use_id), cwd-drift-guard,
+    # command-rules-guard, handback-live-task-gate, push-tree-guard,
+    # ask-quiet-hours and subagent-alias-notice (scoping state/markers). On agy
+    # agent_id equals session_id (both come from conversationId).
+    # Note: agy 1.6.5 docs/hooks.md omits rootConversationId from Common Input
+    # Fields; worktree path exemption remains the fallback.
     conv = data.get("conversationId")
     root = data.get("rootConversationId")
     if (

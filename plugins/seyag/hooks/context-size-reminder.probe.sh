@@ -361,5 +361,14 @@ assert_fires "agy converted (agyStep) over SYG_CONTEXT_BLOCK emits soft banner (
     echo "FAIL: agy converted armed context-block marker"
     fail=1
 }
+T_CONV_ID="$TMPDIR_PROBE/agy-hard-conv-id.jsonl"
+jq -nc '{type: "assistant", message: {id: "agy-na", model: "gemini-4-neon-high", usage: {input_tokens: 50000, cache_read_input_tokens: 300000, output_tokens: 500}}}' >"$T_CONV_ID"
+SYG_STATE_DIR="$AGY_STATE" SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS='*/handoff/*' \
+    run_hook agy-hard-conv-id "$T_CONV_ID"
+assert_fires "agy converted (agy-na id, no agyStep) over SYG_CONTEXT_BLOCK emits soft banner (never hard tier)" "~350k tokens"
+[ ! -e "$AGY_STATE/context-block-$SESSION_PREFIX-agy-hard-conv-id" ] && echo "ok: agy converted (agy-na id) did not arm context-block marker" || {
+    echo "FAIL: agy converted (agy-na id) armed context-block marker"
+    fail=1
+}
 
 exit $fail
