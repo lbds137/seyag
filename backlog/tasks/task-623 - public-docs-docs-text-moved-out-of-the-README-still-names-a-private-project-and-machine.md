@@ -17,5 +17,5 @@ ordinal: 623000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-install, hooks, tools and skills docs carry about 14 lines of origin notes and machine names moved verbatim from the old README (find them with: git grep -nE 'the source project|the coordinator' docs/). Public docs are written for a general audience (going-public writing standard): reword or drop.
+install, hooks, tools and skills docs carry about 14 lines of origin notes and machine names moved verbatim from the old README (find them by searching the tracked docs for the private project and machine names). Public docs are written for a general audience (going-public writing standard): reword or drop.
 <!-- SECTION:DESCRIPTION:END -->

@@ -16,7 +16,7 @@ ordinal: 488000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Weekly mining row w1213-07, relayed by the the coordinator mining sweep on 2026-12-20. Counts and probes are the sweep's, not re-checked here. 11/8. Advisory, non-blocking Stop-hook note when the final text names a future re-check and the turn armed nothing. A blocking version would be a new guard: the owner's call.
+Weekly mining row w1213-07, relayed by the coordinator mining sweep on 2026-12-20. Counts and probes are the sweep's, not re-checked here. 11/8. Advisory, non-blocking Stop-hook note when the final text names a future re-check and the turn armed nothing. A blocking version would be a new guard: the owner's call.
 
 Reply to the coordinator with "w1213-07 SHIPPED <sha>", "RULED-OUT <reason>" or "JUDGMENT <question + recommendation>".
 <!-- SECTION:DESCRIPTION:END -->

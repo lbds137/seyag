@@ -103,7 +103,7 @@
 #   export SYG_ALLOW_HEREDOC_EDIT=1; <command>
 #
 # (each in the older legacy TZUROT_ALLOW_HEREDOC_EDIT=1 spelling too, still
-# accepted for the source project compatibility — kept literal: the config-reference
+# accepted for source-project compatibility — kept literal: the config-reference
 # scanner greps this file for each knobs.tsv name). It is checked before
 # everything, so it covers the inline shape and both written-then-run halves.
 #

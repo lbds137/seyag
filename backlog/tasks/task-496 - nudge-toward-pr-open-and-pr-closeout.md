@@ -16,7 +16,7 @@ ordinal: 496000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Weekly mining row w1201-05, approved by the owner on 2026-12-20 (relayed by the the coordinator session). Counts and probes are the sweep's, not re-checked here. No hook or skill step points at them. Warn-only nudge.
+Weekly mining row w1201-05, approved by the owner on 2026-12-20 (relayed by the coordinator session). Counts and probes are the sweep's, not re-checked here. No hook or skill step points at them. Warn-only nudge.
 
 Reply to the coordinator with "w1201-05 SHIPPED <sha>", "RULED-OUT <reason>" or "JUDGMENT <question + recommendation>".
 

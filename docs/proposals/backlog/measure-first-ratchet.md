@@ -8,13 +8,13 @@ independently through the owner's management session) — sign-off on both rulin
 Scope of that sign-off: the design as presented through the pre-qwen fold; the
 post-pass qwen refinements below (including one declined dissent, recorded in
 § Council record) are engineering-level folds that did not go back to the owner.
-Extends the measure-first item of the source project port queue (owner-approved audit,
+Extends the measure-first item of the source-project port queue (owner-approved audit,
 2026-10-18); dispositions for two sibling items (hook-probes parity, skill-eval)
 land here. Implementation follows § Phasing; this PR carries the artifact only.
 
 ## Owner directives (verbatim)
 
-- Port picks (owner, 2026-10-18): "the source project port picks … after audit-2: merge-review,
+- Port picks (owner, 2026-10-18): "source-project port picks … after audit-2: merge-review,
   branch-commit, design-boulder, PR-monitoring prose, bin worktree-transfer" —
   measure-first named in the same audit's queue (item 5: "Seyag equivalents need
   design (suite probes, not tooling package)").
@@ -29,7 +29,7 @@ land here. Implementation follows § Phasing; this PR carries the artifact only.
 All facts [V] verified this session (2026-10-28, checkout 4f41a76 / 0.3.108) unless
 noted; this artifact carries everything the design needs.
 
-- The source project sources read whole: `lines-check.WHY.md` (126L), `lines-surfaces.ts` (235L),
+- source-project sources read whole: `lines-check.WHY.md` (126L), `lines-surfaces.ts` (235L),
   `lines-check.ts` (593L), `lines-ceiling.ts` (108L), `check-hook-probes-registry.ts`
   (236L), `check-hook-probes.ts` (327L), and the source project's `skill-eval.sh` hook (259L).
 - Seyag side verified: `tests/hook-wiring.probe.sh` already ships bidirectional

@@ -190,7 +190,7 @@ gates_note_suffix() {
     case $gates_keys_applied in *" $1 "*) printf ' (from the gates file)' ;; esac
 }
 parse_week_statics
-# z.ai's 5h window, capped below the source project's free-tier cutoff: the source project moves guests off GLM once the
+# z.ai's 5h window, capped below the source project's free-tier cutoff: The source project moves guests off GLM once the
 # HIGHER of z.ai's 5h and weekly meters reaches its zaiHeadroomPercent (90), so dev work stops
 # starting at 80% in either window and leaves guests a 10-15 point band.
 # CLAUDE_USAGE_ZAI_FIVE_CAP overrides it; a non-integer value keeps the default.

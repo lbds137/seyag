@@ -16,7 +16,7 @@ ordinal: 393000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Filed from a the coordinator session (11-28) and re-filed 12-09 by the Seyag session.
+Filed from a coordinator session (11-28) and re-filed 12-09 by the Seyag session.
 
 Code-reading suggests (not runtime-confirmed): `plugins/seyag/bin/statusline` writes cache files through a temp name `"$cache.tmp.$$"` (line 422, and the same pattern for the OpenRouter cache near line 519 and the usage cache near line 617). Cleanup `rm -f "$tmp"` runs only on the failure branch of each write. If the process is killed between creating the temp file and the `mv`, nothing removes it, so `*.tmp.PID` files can accumulate in the cache directory.
 

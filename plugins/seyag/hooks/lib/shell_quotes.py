@@ -3,7 +3,7 @@
 SEYAG PLUGIN COPY: vendored from the source repo's .claude/hooks/lib. In this
 plugin its consumers are the files that import it, each pinned by its own
 .probe.sh; this module is also pinned directly by tests/shell_quotes.probe.sh
-(all run via tests/run-probes.sh). Mentions of the source project hooks and of the TS test
+(all run via tests/run-probes.sh). Mentions of source-project hooks and of the TS test
 are kept for provenance and say so.
 
 WHY THIS IS A MODULE AND NOT THREE COPIES
@@ -78,7 +78,7 @@ a change to strip_quoted because the distinction is not about quoting at all
 In this plugin, behaviour is pinned by tests/shell_quotes.probe.sh (cases in
 tests/shell_quotes_cases.py, ported from the source project's
 packages/tooling/src/dev/shellQuotes.test.ts), plus each consumer's own
-.probe.sh. Mentions of shellQuotes.test.ts below name that the source project suite, the
+.probe.sh. Mentions of shellQuotes.test.ts below name that source-project suite, the
 source of the ported cases.
 
 A hook that cannot import this module fails OPEN (its python exits non-zero and
@@ -2152,7 +2152,7 @@ def wrapped_command_strings(text):
     `printf` piped straight into it (`echo "…" | bash`).
     `wrapper_shapes` adds `$SHELL`/globbed `-c`, `source`/`.` and `flock -c`.
 
-    PUBLIC because a second caller needs it directly: the source project's board-commit-branch-gate.sh
+    PUBLIC because a second caller needs it directly: The source project's board-commit-branch-gate.sh
     wants the RAW, unquoted inner string rather than `executed_segments`' already
     quote-stripped segments — it builds its own resolvable `strip_quoted_indexed`
     view per level so a quoted pathspec inside a wrapper still resolves back to

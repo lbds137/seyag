@@ -117,7 +117,7 @@ run_state() {
 BIGDOC=$'git commit -F - <<\'EOF\'\n'"$(printf '%*s' 214000 '' | tr ' ' x)"$'\nEOF\n'
 run 2 "a piped push past 128 KiB still blocks" "${BIGDOC}git push | tail"
 
-# The read-wrapper list the source project original hard-coded, used by the opt-in cases.
+# The read-wrapper list the source-project original hard-coded, used by the opt-in cases.
 OPS_READS='gh:pr-all gh:pr-comments gh:pr-conversation gh:pr-info gh:pr-reviews gh:ci-gate'
 
 # --- blocking shapes: a filter downstream of a commit/push -----------------

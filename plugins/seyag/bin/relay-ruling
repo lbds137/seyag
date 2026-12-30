@@ -47,7 +47,7 @@ message) is in an owner turn or answer. Exit 0 if so, 3 if not, both silent (not
 stderr); exit 2 and 4 keep their messages. It takes no --to, --peer, --supersedes, --run, --in,
 --cwd or --any-cwd. Exit 0 proves only that the words appear, as a run of whole words (a picked
 label matches whole), in an owner turn or answer of the transcript searched. It does not prove that
-The owner asked for anything (a quote inside "do not ..." matches too).
+the owner asked for anything (a quote inside "do not ..." matches too).
 
 The owner's turns in Claude Code transcripts are entries with origin.kind "human"; a queued turn is
 stamped with the time they sent it (its enqueue entry), not when it was dequeued. An owner message

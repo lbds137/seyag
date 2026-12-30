@@ -229,7 +229,7 @@ def gh(args, timeout_s):
 def git_has_commit(sha):
     """Whether `sha` names a commit in this repo. A timeout means "could not
     tell", answered True — never confused with "does not exist" (see
-    The source project's ci-gate.ts gitHasCommit for the reasoning this is ported from).
+    the source project's ci-gate.ts gitHasCommit for the reasoning this is ported from).
     """
     try:
         result = subprocess.run(
