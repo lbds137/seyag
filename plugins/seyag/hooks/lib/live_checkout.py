@@ -306,9 +306,11 @@ GIT_INIT_VALUE_OPTS = {"-b", "--initial-branch", "--template", "--separate-git-d
 # name, change scope or run text this walk cannot read. Any such word, anywhere
 # outside a plain quoted string, turns the binding off and the target stays
 # unknown (a commit through it falls back to the cwd and blocks).
+# Names the shell sets or computes itself: never bound (cd, `$_`, RANDOM and the like).
 SCRATCH_MANAGED_NAME_RE = re.compile(
     r"(?:PWD|OLDPWD|RANDOM|SRANDOM|SECONDS|LINENO|BASHPID|EPOCHSECONDS|EPOCHREALTIME|UID|EUID|PPID"
-    r"|GROUPS|HOME|IFS|PATH|TMPDIR|SHELLOPTS|BASH.*|LD_.*|ENV)$"
+    r"|GROUPS|HOME|IFS|PATH|TMPDIR|SHELLOPTS|BASH.*|LD_.*|ENV|_|FUNCNAME|DIRSTACK|PIPESTATUS|HISTCMD"
+    r"|OPTIND|OPTARG|COLUMNS|LINES|COMP_.*|READLINE_.*)$"
 )
 SCRATCH_PREFIX_RE = re.compile(
     r"^\s*(?:(?!(?:PATH|LD_[A-Z_]*|BASH_ENV|ENV|IFS|TMPDIR)=)[A-Za-z_][A-Za-z0-9_]*="

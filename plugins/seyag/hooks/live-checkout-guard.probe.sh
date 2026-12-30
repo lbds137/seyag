@@ -853,6 +853,14 @@ check_bash 2 "TASK-561: RANDOM as the bound name blocks" \
 check_bash 2 "TASK-561: an ordinary helper command after the binding drops it" \
   "R=\$(mktemp -d); cat /dev/null; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
 
+# Review of #1028, round 7: more shell-managed names.
+check_bash 2 "TASK-561: _ as the bound name (last argument of the previous command) blocks" \
+  "_=\$(mktemp -d); echo .; git -C \"\$_\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: FUNCNAME as the bound name blocks" \
+  "FUNCNAME=\$(mktemp -d); git -C \"\$FUNCNAME\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: DIRSTACK as the bound name blocks" \
+  "DIRSTACK=\$(mktemp -d); git -C \"\$DIRSTACK\" commit -q --allow-empty -m x" "$LIVE"
+
 echo "---"
 echo "$count cases"
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }
