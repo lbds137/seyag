@@ -299,7 +299,20 @@ MKTEMP_ASSIGN_FMT = (
     r"(?<![A-Za-z0-9_])%s=([\"']?)"
     r"(?:\$\(\s*mktemp(?:\s+([^()`;|&<>\n]*?))?\s*\)|`\s*mktemp(?:\s+([^()`;|&<>\n]*?))?\s*`)\1"
 )
-VAR_WRITERS_RE = r"\b(?:read|unset|for|mapfile|readarray|getopts|local|declare|typeset|nameref|printf\s+-v|select)\b[^;&|\n]*"
+GIT_INIT_VALUE_OPTS = {"-b", "--initial-branch", "--template", "--separate-git-dir", "--object-format", "--ref-format"}
+# A mktemp binding is trusted only in a flat command: the assignment is the first
+# statement (or follows only literal assignments), nothing later can rebind the
+# name, change scope or run text this walk cannot read. Any such word, anywhere
+# outside a plain quoted string, turns the binding off and the target stays
+# unknown (a commit through it falls back to the cwd and blocks).
+SCRATCH_PREFIX_RE = re.compile(r"^\s*(?:[A-Za-z_][A-Za-z0-9_]*=[^\s;&|()`$\"'\\]*\s*(?:;|&&|\n)\s*)*$")
+SCRATCH_UNSAFE_RE = re.compile(
+    r"(?:^|[\s;&|(){}])(?:if|then|else|elif|fi|while|until|for|do|done|case|esac|select|function|"
+    r"eval|source|exec|trap|wait|read|readonly|declare|typeset|local|export|unset|mapfile|readarray|"
+    r"getopts|coproc|alias|bash|sh|zsh|dash|ksh|env|xargs|nohup|time|command|builtin|printf)"
+    r"(?=$|[\s;&|(){}])|\|\||[(){}]|(?:^|\s)\.\s"
+)
+PLAIN_QUOTED_RE = re.compile(r"\"[^\"\\$`]*\"|'[^']*'")
 
 
 def _under_live_root(path):
@@ -318,6 +331,8 @@ def scratch_var_path(step, ctx):
         return None
     name = m.group(1) or m.group(2)
     if name not in ctx.scratch_vars:
+        return None
+    if ".." in (m.group(3) or "").split("/"):
         return None
     synth = posixpath.normpath("/__scratch__/" + name + (m.group(3) or ""))
     ctx.new_worktrees.add("/__scratch__/" + name)
@@ -345,9 +360,13 @@ def _mktemp_makes_scratch_dir(words, state):
         elif w.startswith("--tmpdir="):
             tmpdir_mode = True
             p_dirs.append(w[len("--tmpdir=") :])
-        elif w.startswith("--"):
+        elif w == "--quiet":
             pass
+        elif w.startswith("--"):
+            return False  # an abbreviation (--tmp=) or an option this reader does not know
         elif w.startswith("-") and len(w) > 1:
+            if any(c not in "dtpq" for c in w[1:]):
+                return False
             if "d" in w[1:]:
                 is_dir = True
             if "t" in w[1:]:
@@ -362,9 +381,17 @@ def _mktemp_makes_scratch_dir(words, state):
         i += 1
     if not is_dir:
         return False
-    if p_dirs:
-        bases = p_dirs
-    elif tmpdir_mode or not templates:
+    # TMPDIR is read from the hook's environment; a command that writes it anywhere
+    # makes every TMPDIR-based form unknown. With -t, TMPDIR beats -p.
+    uses_tmpdir = tmpdir_mode or not (p_dirs or templates)
+    if uses_tmpdir and re.search(r"TMPDIR", cmd):
+        return False
+    explicit_tmpdir = any(w.startswith("--tmpdir=") for w in words)
+    if p_dirs or tmpdir_mode:
+        bases = list(p_dirs)
+        if tmpdir_mode and not explicit_tmpdir:
+            bases.append(os.environ.get("TMPDIR") or "/tmp")
+    elif not templates:
         bases = [os.environ.get("TMPDIR") or "/tmp"]
     else:
         bases = []
@@ -376,6 +403,8 @@ def _mktemp_makes_scratch_dir(words, state):
         val = expand_home(expand_vars(raw, state))
         if not val.startswith("/") or unresolvable_cd_target(val) or _under_live_root(val):
             return False
+        if not posixpath.isdir(val):
+            return False  # mktemp would fail and leave the name unset
     return True
 
 
@@ -400,9 +429,21 @@ def note_scratch_assignment(argv, state, ctx):
     if not sm:
         return
     inner_text = sm.group(2) if sm.group(2) is not None else (sm.group(3) or "")
-    if len(re.findall(r"(?<![A-Za-z0-9_])" + re.escape(name) + r"\+?=", cmd)) != 1:
+    # Flat command only: the assignment leads (after literal assignments), no
+    # reference to NAME comes before it, NAME is written once and never as an
+    # array element, and no scope-changing or text-running word appears outside
+    # the assignment and plain quoted strings.
+    if not SCRATCH_PREFIX_RE.match(cmd[: sm.start()]):
         return
-    if re.search(VAR_WRITERS_RE + r"\b" + re.escape(name) + r"\b", cmd):
+    name_re = re.escape(name)
+    if re.search(r"\$\{?" + name_re + r"(?![A-Za-z0-9_])", cmd[: sm.start()]):
+        return
+    if len(re.findall(r"(?<![A-Za-z0-9_])" + name_re + r"(?:\[[^\]]*\])?\+?=", cmd)) != 1:
+        return
+    if re.search(r"(?<![A-Za-z0-9_$])" + name_re + r"\[", cmd):
+        return
+    rest_text = PLAIN_QUOTED_RE.sub('""', cmd[: sm.start()] + " " + cmd[sm.end() :])
+    if SCRATCH_UNSAFE_RE.search(rest_text):
         return
     try:
         inner = shlex.split(inner_text)
@@ -434,6 +475,8 @@ def note_git_init(rest, cur_dir, uncertain, state, ctx):
         break
     if not path:
         return
+    if declared_ids is not None:
+        return  # no live roots here; a re-init of an undeclared repo must not pass
     scratch = scratch_var_path(path, ctx)
     if scratch:
         return
@@ -448,10 +491,13 @@ def note_git_init(rest, cur_dir, uncertain, state, ctx):
         return
     if _under_live_root(absp):
         return
+    if os.path.lexists(absp):
+        try:
+            if not os.path.isdir(absp) or os.listdir(absp):
+                return  # not new: judged as the repository it already is
+        except OSError:
+            return
     ctx.new_worktrees.add(absp)
-
-
-GIT_INIT_VALUE_OPTS = {"-b", "--initial-branch", "--template", "--separate-git-dir", "--object-format", "--ref-format"}
 
 
 def apply_dir_step(step, cur_dir, uncertain, state, ctx):
