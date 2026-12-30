@@ -1158,10 +1158,12 @@ jobs:
   # "ready for review" seconds apart, the ready run cancelled by the concurrency group)
   # carries a stale draft=true and would skip the merge of a green, ready PR. On a live
   # draft the job ends green without merging; marking the PR ready starts a new run.
+  # Both arms also require the PR's head to live in this repository (not a fork).
   automerge:
     needs: claude-review
     if: >-
-      !cancelled() && github.event_name == 'pull_request' && (
+      !cancelled() && github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository && (
         (github.event.pull_request.user.login == github.repository_owner &&
          needs.claude-review.result == 'success' &&
          needs.claude-review.outputs.workflow_edit == 'false') ||
@@ -1182,8 +1184,9 @@ jobs:
       SHA: ${{ github.event.pull_request.head.sha }}
       RUN_ID: ${{ github.run_id }}
       BASE: ${{ github.event.repository.default_branch }}
-    # 'false' when the job ends green without merging (held, moved head). post-merge also
-    # needs automerge's result to be success, so a red automerge never starts it.
+    # 'false' when the job ends green without merging (held, moved head, or enqueued in a
+    # merge queue). post-merge also needs automerge's result to be success, so a red automerge
+    # never starts it.
     outputs:
       merged: ${{ steps.merge.outputs.merged || 'false' }}
       post_merge: ${{ steps.list.outputs.post_merge }}
@@ -1297,14 +1300,27 @@ jobs:
         id: merge
         if: steps.head.outputs.current == 'true'
         # --match-head-commit refuses if anything was pushed after the reviewed commit. Draft is
-        # re-read here because the wait above can take 40 minutes.
+        # re-read here because the wait above can take 40 minutes. Under a merge queue `gh pr
+        # merge` exits 0 when enqueuing, before anything lands, so confirm state == MERGED
+        # before writing merged=true.
         run: |
           draft=$(gh pr view "$PR" --repo "$REPO" --json isDraft --jq .isDraft)
           if [ "$draft" != false ]; then
             echo "::error::Not merging; the PR's draft state reads '$draft'. Mark it ready to start a new run."; exit 1
           fi
           gh pr merge "$PR" --repo "$REPO" --rebase --match-head-commit "$SHA"
-          echo "merged=true" >> "$GITHUB_OUTPUT"
+          state=$(gh pr view "$PR" --repo "$REPO" --json state --jq .state)
+          case "$state" in
+            MERGED)
+              echo "merged=true" >> "$GITHUB_OUTPUT" ;;
+            OPEN|CLOSED)
+              echo "merged=false" >> "$GITHUB_OUTPUT"
+              echo "PR #$PR state is '$state' after gh pr merge (not MERGED, e.g. enqueued in a merge queue); skipping branch delete and post-merge." ;;
+            *)
+              echo "merged=false" >> "$GITHUB_OUTPUT"
+              echo "::error::Could not read the PR's state after gh pr merge (got '$state')."
+              exit 1 ;;
+          esac
       # The repo's "delete branch on merge" setting cleans up after merges made with a user
       # token, but a merge made with this workflow's token leaves the head branch behind.
       # Skipped for a fork's branch (not this repo's to delete); the step itself spares the

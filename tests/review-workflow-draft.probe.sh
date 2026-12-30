@@ -11,7 +11,9 @@
 #    current=true, another SHA -> current=false and exit 0 (the new head's run decides),
 #    an empty or failed read -> red;
 #  - the wait and merge steps run only on current=true, and the merge step re-reads isDraft
-#    right before `gh pr merge` (a PR flipped back to draft during the wait is not merged);
+#    right before `gh pr merge` (a PR flipped back to draft during the wait is not merged),
+#    then confirms state == MERGED before writing merged=true (OPEN/CLOSED -> merged=false,
+#    exit 0; unreadable/unexpected state -> red);
 #  - the wait step never counts this workflow's own checks, review-route among them;
 #  - branch delete and post-merge run only when the merge step reports merged=true, and the
 #    job output reads 'false' on every path without one.
@@ -41,18 +43,28 @@ else
 fi
 
 # Stub gh: `pr view ... --json isDraft` prints $STUB_DRAFT, `--json headRefOid` prints
-# $STUB_HEAD (either fails when STUB_FAIL=1); every call is logged.
+# $STUB_HEAD, `--json state` prints $STUB_STATE (defaults to MERGED; fails when
+# STUB_STATE_FAIL=1); isDraft/headRefOid fail when STUB_FAIL=1; `pr merge` fails when
+# STUB_MERGE_FAIL=1. Every call is logged.
 cat >"$tmp/gh" <<EOF
 #!/bin/bash
 echo "\$*" >>"$tmp/calls"
 case "\$1 \$2" in
   "pr view")
-    [ "\${STUB_FAIL:-}" = 1 ] && { echo "HTTP 502" >&2; exit 1; }
     case " \$* " in
-      *" headRefOid "*) echo "\${STUB_HEAD:-}" ;;
-      *) echo "\$STUB_DRAFT" ;;
+      *" state "*)
+        [ "\${STUB_STATE_FAIL:-}" = 1 ] && { echo "HTTP 502" >&2; exit 1; }
+        echo "\${STUB_STATE-MERGED}" ;;
+      *" headRefOid "*)
+        [ "\${STUB_FAIL:-}" = 1 ] && { echo "HTTP 502" >&2; exit 1; }
+        echo "\${STUB_HEAD:-}" ;;
+      *)
+        [ "\${STUB_FAIL:-}" = 1 ] && { echo "HTTP 502" >&2; exit 1; }
+        echo "\$STUB_DRAFT" ;;
     esac ;;
-  "pr merge") exit 0 ;;
+  "pr merge")
+    [ "\${STUB_MERGE_FAIL:-}" = 1 ] && { echo "HTTP 405" >&2; exit 1; }
+    exit 0 ;;
   *) echo "unexpected gh call: \$*" >&2; exit 1 ;;
 esac
 EOF
@@ -61,7 +73,9 @@ chmod +x "$tmp/gh"
 # run_step SCRIPT DRAFT [FAIL]: runs SCRIPT like Actions does (bash -e), stub gh first on PATH.
 run_step() {
   : >"$tmp/calls"; : >"$tmp/out"
-  PATH="$tmp:$PATH" STUB_DRAFT="$2" STUB_FAIL="${3:-}" STUB_HEAD="${STUB_HEAD:-}" GITHUB_OUTPUT="$tmp/out" \
+  PATH="$tmp:$PATH" STUB_DRAFT="$2" STUB_FAIL="${3:-}" STUB_HEAD="${STUB_HEAD:-}" \
+    STUB_STATE="${STUB_STATE-MERGED}" STUB_STATE_FAIL="${STUB_STATE_FAIL:-}" \
+    STUB_MERGE_FAIL="${STUB_MERGE_FAIL:-}" GITHUB_OUTPUT="$tmp/out" \
     PR=7 REPO=octo/widget SHA="${RUN_SHA-0123456789abcdef0123456789abcdef01234567}" \
     bash -e "$1" >"$tmp/log" 2>&1
 }
@@ -201,11 +215,48 @@ else
 fi
 run_step "$tmp/merge.sh" false; rc=$?
 order=$(grep -oE '^pr (view|merge)' "$tmp/calls" | tr '\n' ';')
-if [ "$rc" = 0 ] && [ "$order" = "pr view;pr merge;" ] && grep -qx 'merged=true' "$tmp/out" \
-  && grep -q -- '--match-head-commit 0123456789abcdef0123456789abcdef01234567' "$tmp/calls"; then
-  ok "A4b: live ready -> isDraft read, then merge --match-head-commit, merged=true"
+if [ "$rc" = 0 ] && [ "$order" = "pr view;pr merge;pr view;" ] && grep -qx 'merged=true' "$tmp/out" \
+  && grep -q -- '--match-head-commit 0123456789abcdef0123456789abcdef01234567' "$tmp/calls" \
+  && grep -q -- '--json state' "$tmp/calls"; then
+  ok "A4b: live ready -> isDraft read, merge --match-head-commit, state MERGED read -> merged=true"
 else
-  bad "A4b: live ready -> isDraft read, then merge --match-head-commit, merged=true (rc=$rc, calls: $order)"
+  bad "A4b: live ready -> isDraft read, merge --match-head-commit, state MERGED read -> merged=true (rc=$rc, calls: $order)"
+fi
+STUB_STATE=OPEN run_step "$tmp/merge.sh" false; rc=$?
+if [ "$rc" = 0 ] && grep -qx 'merged=false' "$tmp/out" && ! grep -q '^merged=true' "$tmp/out" \
+  && grep -q 'OPEN' "$tmp/log"; then
+  ok "A4c: state OPEN after merge (e.g. merge queue) -> merged=false, exit 0, log names OPEN"
+else
+  bad "A4c: state OPEN after merge -> merged=false, exit 0, log names OPEN (rc=$rc, out: $(cat "$tmp/out"), log: $(cat "$tmp/log"))"
+fi
+STUB_STATE=CLOSED run_step "$tmp/merge.sh" false; rc=$?
+if [ "$rc" = 0 ] && grep -qx 'merged=false' "$tmp/out" && ! grep -q '^merged=true' "$tmp/out" \
+  && grep -q 'CLOSED' "$tmp/log"; then
+  ok "A4d: state CLOSED after merge -> merged=false, exit 0, log names CLOSED"
+else
+  bad "A4d: state CLOSED after merge -> merged=false, exit 0, log names CLOSED (rc=$rc, out: $(cat "$tmp/out"), log: $(cat "$tmp/log"))"
+fi
+STUB_STATE_FAIL=1 run_step "$tmp/merge.sh" false; rc=$?
+if [ "$rc" != 0 ] && ! grep -q '^merged=true' "$tmp/out"; then
+  ok "A4e: failed state read after merge -> red, no merged=true"
+else
+  bad "A4e: failed state read after merge -> red, no merged=true (rc=$rc, out: $(cat "$tmp/out"))"
+fi
+for bad_state in "" "null"; do
+  STUB_STATE="$bad_state" run_step "$tmp/merge.sh" false; rc=$?
+  if [ "$rc" != 0 ] && grep -qx 'merged=false' "$tmp/out" && ! grep -q '^merged=true' "$tmp/out" \
+    && grep -q '::error::' "$tmp/log"; then
+    ok "A4f: unexpected state '$bad_state' after merge -> red, merged=false, ::error::"
+  else
+    bad "A4f: unexpected state '$bad_state' after merge -> red, merged=false, ::error:: (rc=$rc, out: $(cat "$tmp/out"), log: $(cat "$tmp/log"))"
+  fi
+done
+STUB_MERGE_FAIL=1 run_step "$tmp/merge.sh" false; rc=$?
+order=$(grep -oE '^pr (view|merge)' "$tmp/calls" | tr '\n' ';')
+if [ "$rc" != 0 ] && [ "$order" = "pr view;pr merge;" ] && ! grep -q '^merged=true' "$tmp/out"; then
+  ok "A4g: failed gh pr merge -> red, no state read, no merged=true"
+else
+  bad "A4g: failed gh pr merge -> red, no state read, no merged=true (rc=$rc, calls: $order, out: $(cat "$tmp/out"))"
 fi
 
 # --- A5. branch delete and post-merge follow a real merge only --------------
