@@ -306,12 +306,7 @@ GIT_INIT_VALUE_OPTS = {"-b", "--initial-branch", "--template", "--separate-git-d
 # name, change scope or run text this walk cannot read. Any such word, anywhere
 # outside a plain quoted string, turns the binding off and the target stays
 # unknown (a commit through it falls back to the cwd and blocks).
-SCRATCH_PREFIX_RE = re.compile(r"^\s*(?:(?!PATH=)[A-Za-z_][A-Za-z0-9_]*=[^\s;&|()`$\"'\\]*[ \t]*(?:;|&&|\n)[ \t\n]*)*$")
-# A command word that starts with a quote, a backslash or a `$` hides its name from
-# the word list below (`"unset" R`, `\\unset R`): reject it in command position.
-SCRATCH_CMDWORD_RE = re.compile(
-    r"(?:^|[;&|\n])[ \t]*(?:[A-Za-z_][A-Za-z0-9_]*=\S*[ \t]+)*[\"'\\$]"
-)
+SCRATCH_PREFIX_RE = re.compile(r"^\s*(?:(?!(?:PATH|LD_[A-Z_]*|BASH_ENV|ENV|IFS|TMPDIR)=)[A-Za-z_][A-Za-z0-9_]*=[^\s;&|()`$\"'\\]*[ \t]*(?:;|&&|\n)[ \t\n]*)*$")
 SCRATCH_UNSAFE_RE = re.compile(
     r"(?:^|[\s;&|(){}])(?:if|then|else|elif|fi|while|until|for|do|done|case|esac|select|function|"
     r"eval|source|exec|trap|wait|read|readonly|declare|typeset|local|export|unset|mapfile|readarray|"
@@ -477,8 +472,6 @@ def note_scratch_assignment(argv, state, ctx):
     if re.search(r"(?<![A-Za-z0-9_$])" + name_re + r"\[", cmd):
         return
     # The repo's lexer fills quotes, comments and heredoc bodies, offsets kept.
-    if SCRATCH_CMDWORD_RE.search(cmd[: sm.start()] + " " + cmd[sm.end() :]):
-        return
     masked = masked_view(cmd)
     rest_text = masked[: sm.start()] + " " + masked[sm.end() :]
     rest_text = rest_text.replace("${" + name + "}", "$" + name)
@@ -1300,8 +1293,19 @@ def judge_git(argv, unwrapped, info, state, ctx):
         ctx.blocking.append((live_root, def_br, reason))
 
 
+# After a mktemp binding, every later command must be one of these (judged on the
+# argv the walk produces, so quoting or escaping a word cannot hide it): anything
+# else could rebind or unset the name, and the binding is dropped.
+SCRATCH_SAFE_COMMANDS = {"git", "mktemp", "echo", "cd", "pwd", "true", "false", ":", "test", "ls"}
+
+
 def run_command(argv, state, ctx):
+    bound_before = len(ctx.scratch_vars)
     note_scratch_assignment(argv, state, ctx)
+    if ctx.scratch_vars and len(ctx.scratch_vars) == bound_before:
+        head = argv[0].rsplit("/", 1)[-1] if argv else ""
+        if head not in SCRATCH_SAFE_COMMANDS:
+            ctx.scratch_vars.clear()
     unwrapped, info = unwrap_runners(argv)
     if not unwrapped:
         return
