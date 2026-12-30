@@ -83,7 +83,7 @@
 # additionalContext pointing at safe-worktree-clean. Whoever insists simply proceeds.
 #
 # Bypass: put SYG_ALLOW_RM=1 in front of the deleting command, ONLY for a deletion
-# the owner approved in this conversation. The token approves that command alone
+# The owner approved in this conversation. The token approves that command alone
 # (lib/approval_token.py): the pipeline it prefixes a stage of (`SYG_ALLOW_RM=1 rm -r x`,
 # `env SYG_ALLOW_RM=1 rm -r x`, `SYG_ALLOW_RM=1 find ... | xargs rm`) or the wrapper it
 # prefixes (`SYG_ALLOW_RM=1 bash -c '...'`). Another delete in the same command still

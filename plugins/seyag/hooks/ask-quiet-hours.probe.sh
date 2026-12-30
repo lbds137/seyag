@@ -305,7 +305,7 @@ expect_rc 2 "word starting with urgent ('urgently ...') does not open the escape
   'QUIET HOURS \(ask-quiet-hours, window 22:00-06:00\)' \
   '!The urgent escape needs the reason'
 
-# --- 5. the owner-present bypass -----------------------------------------------
+# --- 5. The owner-present bypass -----------------------------------------------
 run_hook "$TMP/owner.jsonl" "" SYG_ASK_QUIET_NOW="23:30"
 expect_rc 0 "owner prompt 10 minutes ago passes"
 run_hook "$TMP/enqueue.jsonl" "" SYG_ASK_QUIET_NOW="23:30"

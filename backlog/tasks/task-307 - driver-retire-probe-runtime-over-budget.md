@@ -16,7 +16,7 @@ ordinal: 307000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-tests/driver-retire.probe.sh (153 cases at #502) ran 52-140 s across the implementer's runs on a loaded Deck (its own summary line), and the suite runs it on every push. Measure first per the testing-discipline skill (time per case block, CPU vs wall), then cut: share fixture clones between case blocks via a snapshot copy, batch dry runs, drop sleeps. #502 review low 3 (`ls-files -o` without `--directory` expands a large untracked tree file by file) may also help and rides the same PR.
+tests/driver-retire.probe.sh (153 cases at #502) ran 52-140 s across the implementer's runs on a loaded the coordinator (its own summary line), and the suite runs it on every push. Measure first per the testing-discipline skill (time per case block, CPU vs wall), then cut: share fixture clones between case blocks via a snapshot copy, batch dry runs, drop sleeps. #502 review low 3 (`ls-files -o` without `--directory` expands a large untracked tree file by file) may also help and rides the same PR.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

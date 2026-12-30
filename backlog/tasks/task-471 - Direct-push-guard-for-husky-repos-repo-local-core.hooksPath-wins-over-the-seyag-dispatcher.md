@@ -19,7 +19,7 @@ ordinal: 471000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-TASK-292's direct-push check lives in git-hooks/pre-push, which a repo-local core.hooksPath (husky; tzurot and machloket-server) bypasses. Add a small entry point those repos' own pre-push can call (python3 lib/prepush_direct.py with the same four args). seyag-git-hooks status already says the guard is not in force there (shipped in TASK-292); the entry point did not. Out of scope for the TASK-292 PR per Deck review 2026-12-19.
+TASK-292's direct-push check lives in git-hooks/pre-push, which a repo-local core.hooksPath (husky; the source project and machloket-server) bypasses. Add a small entry point those repos' own pre-push can call (python3 lib/prepush_direct.py with the same four args). seyag-git-hooks status already says the guard is not in force there (shipped in TASK-292); the entry point did not. Out of scope for the TASK-292 PR per the coordinator review 2026-12-19.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Final Summary

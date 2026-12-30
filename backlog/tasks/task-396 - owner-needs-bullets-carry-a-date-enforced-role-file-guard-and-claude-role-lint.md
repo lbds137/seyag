@@ -33,8 +33,8 @@ Enforce single-writer ownership on CLI-managed markdown sections (such as owner-
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-- Filed from Deck's cross-session task (2026-12-10 13:53); owner decision behind it relayed by Deck, not typed by the owner in this session.
-- Env names in Deck's ask (`SYG_ROLE_DIR`, `SYG_NEEDS_OWNER_SECTION`) are placeholders to pin at spec time against what the role tooling actually reads.
+- Filed from the coordinator's cross-session task (2026-12-10 13:53); owner decision behind it relayed by the coordinator, not typed by the owner in this session.
+- Env names in the coordinator's ask (`SYG_ROLE_DIR`, `SYG_NEEDS_OWNER_SECTION`) are placeholders to pin at spec time against what the role tooling actually reads.
 - The lint half touches the `claude-role` bin in its own repo; keep this task's AC there coordinate-shaped so either repo can close its half without stalling the other.
 
 2026-12-12: Promoted to high priority and widened from undated-bullet-only enforcement to full single-writer enforcement on protected sections (owner ruling).

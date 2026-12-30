@@ -1,6 +1,6 @@
 """Direct unit cases for plugins/seyag/hooks/lib/shell_quotes.py.
 
-Ported from Tzurot's packages/tooling/src/dev/shellQuotes.test.ts (same inputs,
+Ported from the source project's packages/tooling/src/dev/shellQuotes.test.ts (same inputs,
 same expected values, same labels, so the two suites can be compared line by
 line). A case added there should be added here too.
 
@@ -921,7 +921,7 @@ check_equal(
 )
 
 # ---------------------------------------------------------------------------
-# simple_commands — seyag port only (no Tzurot counterpart): the shared command
+# simple_commands — seyag port only (no the source project counterpart): the shared command
 # splitter behind cache-rm-redirect, broad-walk-guard and recursive-rm-guard.
 # [label, input, expected argv lists]
 # ---------------------------------------------------------------------------

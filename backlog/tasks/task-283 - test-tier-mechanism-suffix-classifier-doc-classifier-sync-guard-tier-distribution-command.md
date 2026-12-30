@@ -38,7 +38,7 @@ Promote when: lane B picks it up after TASK-281's doc half merges; tell the TASK
 
 ## Implementation Notes
 <!-- SECTION:NOTES:BEGIN -->
-2026-11-29 (Seyag B): shipped as `bin/test-tiers` (classify / report / check) with tests/test-tiers.probe.sh; knobs SYG_TEST_TIERS_MAP (opt-in), SYG_TEST_TIERS_LIST, SYG_TEST_TIERS_PACKAGE_DIRS. The probe's last case is seyag's own sync guard over references/test-tiers.md. The doc-side repoint (test-tiers.md §1 "A later sync guard" sentence, §6 command mention) is lane A's file; sent to A as a spec on merge. AC #4: shipped in 0.3.250 (#492); Tzurot told 2026-11-29.
+2026-11-29 (Seyag B): shipped as `bin/test-tiers` (classify / report / check) with tests/test-tiers.probe.sh; knobs SYG_TEST_TIERS_MAP (opt-in), SYG_TEST_TIERS_LIST, SYG_TEST_TIERS_PACKAGE_DIRS. The probe's last case is seyag's own sync guard over references/test-tiers.md. The doc-side repoint (test-tiers.md §1 "A later sync guard" sentence, §6 command mention) is lane A's file; sent to A as a spec on merge. AC #4: shipped in 0.3.250 (#492); the source project told 2026-11-29.
 
 Deferred: the reference implementation's pointer-link check (named rule/skill files must link the canonical tier doc). Trigger: a project asks for pointer enforcement, or a second competing tier table shows up in a project's always-loaded text.
 <!-- SECTION:NOTES:END -->

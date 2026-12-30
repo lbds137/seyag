@@ -35,7 +35,7 @@ Result: the owner had to be sent the command again in plain text, after a round 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Filed 2026-12-13 from the #678 push hand-off (Deck relay: "commands handed to the owner need a copyable home beside the ask"). Hook: "ASK AFTER HIDDEN CODE" (seyag hook 3 on AskUserQuestion). Related: rules/core.md blocking-question channel.
+Filed 2026-12-13 from the #678 push hand-off (the coordinator relay: "commands handed to the owner need a copyable home beside the ask"). Hook: "ASK AFTER HIDDEN CODE" (seyag hook 3 on AskUserQuestion). Related: rules/core.md blocking-question channel.
 
 Shipped shape: keep the command fenced, carry the exact line in the ask, and the Stop check (ask-command-echo-check) now holds a plain fenced command to a closing repeat; both ask-pretext-guard messages say so. A command needed before answering: fenced turn end, no ask. Ruled out: plain text above the ask in the same message as the only copy (invisible to the guard at PreToolUse, hidden on a phone client). The link from these code paths to the 2026-12-13 incident is inference; that session's ask was not read. Replay --since 30: 1/596 turn ends tripped, same as the base hook. Folded lows: #879 (1)(2), #945 (2).
 <!-- SECTION:NOTES:END -->

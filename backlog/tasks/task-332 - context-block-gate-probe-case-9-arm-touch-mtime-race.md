@@ -29,5 +29,5 @@ Fix shape: give case 9 explicit distinct mtimes (`touch -d` a few seconds ahead 
 
 ## Final Summary
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Obsolete: already fixed on main by e9619ad4 (2026-12-03, "context-block-gate: deterministic case-9 marker ordering (cloud-red fix)"). Checked against origin/main: `plugins/seyag/hooks/context-block-gate.probe.sh:294` stamps the done marker with `touch -d 'now + 1 hour'` after `arm cleared2`, so the arm and the marker cannot share an mtime tick (AC #1); line 296 still asserts `assert_allow "done marker newer than armed: gate lifted"`, unweakened (AC #2). Closed at Deck's request after Seyag's own check, 2026-12-07.
+Obsolete: already fixed on main by e9619ad4 (2026-12-03, "context-block-gate: deterministic case-9 marker ordering (cloud-red fix)"). Checked against origin/main: `plugins/seyag/hooks/context-block-gate.probe.sh:294` stamps the done marker with `touch -d 'now + 1 hour'` after `arm cleared2`, so the arm and the marker cannot share an mtime tick (AC #1); line 296 still asserts `assert_allow "done marker newer than armed: gate lifted"`, unweakened (AC #2). Closed at the coordinator's request after Seyag's own check, 2026-12-07.
 <!-- SECTION:FINAL_SUMMARY:END -->

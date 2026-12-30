@@ -8,13 +8,13 @@ independently through the owner's management session) — sign-off on both rulin
 Scope of that sign-off: the design as presented through the pre-qwen fold; the
 post-pass qwen refinements below (including one declined dissent, recorded in
 § Council record) are engineering-level folds that did not go back to the owner.
-Extends the measure-first item of the Tzurot port queue (owner-approved audit,
+Extends the measure-first item of the source project port queue (owner-approved audit,
 2026-10-18); dispositions for two sibling items (hook-probes parity, skill-eval)
 land here. Implementation follows § Phasing; this PR carries the artifact only.
 
 ## Owner directives (verbatim)
 
-- Port picks (owner, 2026-10-18): "Tzurot port picks … after audit-2: merge-review,
+- Port picks (owner, 2026-10-18): "the source project port picks … after audit-2: merge-review,
   branch-commit, design-boulder, PR-monitoring prose, bin worktree-transfer" —
   measure-first named in the same audit's queue (item 5: "Seyag equivalents need
   design (suite probes, not tooling package)").
@@ -29,9 +29,9 @@ land here. Implementation follows § Phasing; this PR carries the artifact only.
 All facts [V] verified this session (2026-10-28, checkout 4f41a76 / 0.3.108) unless
 noted; this artifact carries everything the design needs.
 
-- Tzurot sources read whole: `lines-check.WHY.md` (126L), `lines-surfaces.ts` (235L),
+- The source project sources read whole: `lines-check.WHY.md` (126L), `lines-surfaces.ts` (235L),
   `lines-check.ts` (593L), `lines-ceiling.ts` (108L), `check-hook-probes-registry.ts`
-  (236L), `check-hook-probes.ts` (327L), and Tzurot's `skill-eval.sh` hook (259L).
+  (236L), `check-hook-probes.ts` (327L), and the source project's `skill-eval.sh` hook (259L).
 - Seyag side verified: `tests/hook-wiring.probe.sh` already ships bidirectional
   hooks↔probes↔hooks.json↔components.tsv↔bins parity with written exemptions;
   `.github/workflows/probes.yml` gates every PR event with no path filters and no
@@ -54,7 +54,7 @@ Seyag's whole gate is the probe suite (`tests/run-probes.sh -j N`): glob discove
 over `plugins/seyag/hooks/*.probe.sh` + `tests/*.probe.sh`, suite-order PASS/FAIL,
 run by CI (`probes.yml`) on every PR with no path filters — doc-only pushes cannot
 skip it. Registry parity (every hook probed and wired, every bin probed) is already
-enforced by `tests/hook-wiring.probe.sh`, which leaves Tzurot's `guard:hook-probes`
+enforced by `tests/hook-wiring.probe.sh`, which leaves the source project's `guard:hook-probes`
 with one residue: no per-probe timeout — a hung probe stalls the whole suite, and
 `probes.yml` sets no explicit `timeout-minutes` (the GitHub default job ceiling is
 the only backstop). Baseline tooling does not exist. Size measurement does: `plugins/seyag/bin/context-audit`
@@ -82,13 +82,13 @@ rules, repo CLAUDE.md, skill/agent frontmatter descriptions.
 
 - **Skill/agent BODIES** — lazy-loaded on invoke; not always-paid.
 - **Hook-injected context** (SessionStart/UserPromptSubmit `additionalContext`) —
-  a per-prompt cost class the ratchet does not see; it is also where Tzurot's
+  a per-prompt cost class the ratchet does not see; it is also where the source project's
   skill-eval banner lived. Follow-up trigger: any hook that injects a large static
   block gets its output measured or its size budgeted then (council's hollowing
   path — shrink rules, grow a hook — is closed by this trigger plus review
   visibility).
 - **Machine-local files** (`~/.claude/CLAUDE.md`, memory) — not in the repo, not
-  measurable by CI (the same allowance Tzurot's ceiling makes).
+  measurable by CI (the same allowance the source project's ceiling makes).
 - **MCP tool schemas** — seyag ships no MCP config today; if one lands, it is an
   always-paid surface and joins the set (first-use trigger, per council).
 - **README, hooks.json, components.tsv** — not context.
@@ -181,7 +181,7 @@ that cannot sanction its own refresh invites hand-edited JSON.
 *Rejected — TS tooling package*: no TS build in seyag (the worktree-transfer port
 established the interpreter-rewrite rule).
 *Declined (council, recorded): renaming the bin `size-ratchet`* — cosmetic;
-Tzurot-continuity naming wins.
+source-project-continuity naming wins.
 
 ### D2 — Surfaces (v1): `rules`, `claude-md`, `descriptions`
 
@@ -213,7 +213,7 @@ surface anyway (each new skill carries its description bytes). A rendered-listin
 cost model (names + formatting + escaping as the harness renders them) is the
 honest v2 refinement if listing overhead ever proves material.
 
-*Rejected — gating skill BODIES* (Tzurot's `skills` surface): bodies are
+*Rejected — gating skill BODIES* (the source project's `skills` surface): bodies are
 lazy-loaded in the current harness; gating them manages a cost that is not
 always-paid.
 *Rejected — deferring agent descriptions to a second agent*: implementer.md is
@@ -228,7 +228,7 @@ the migration cost D4 names.
 
 ### D3 — Two dimensions, lines and bytes, both gated
 
-Tzurot's why transfers verbatim: density varies across the corpus, so a
+The source project's why transfers verbatim: density varies across the corpus, so a
 line-only ratchet rates dense files "comfortable" while they carry the payload;
 bytes are exact, deterministic, tokenizer-free; a derived token figure is display
 only and never gates. For whole-file surfaces bytes are the on-disk byte length
@@ -241,14 +241,14 @@ move the number. README limitation line (council): *bytes is a proxy for tokens;
 divergence (e.g. CJK-heavy prose) is a known limitation, not a bug* — the two
 dimensions are chosen to diverge on each other's blind spots (line-joining
 inflates bytes, line-splitting inflates lines). Lines count newline-terminated
-lines, plus a final unterminated line — Tzurot's countLines arithmetic, chosen so
+lines, plus a final unterminated line — the source project's countLines arithmetic, chosen so
 a file missing its trailing newline does not silently drop its last line from the
 count. That is not strict `wc -l`, which counts newlines only; the design drops
 the wc-compatible label. Both dimensions gate, and if line semantics ever prove
 unstable across contributors, lines demote to display-only — bytes carries the
 gate alone.
 
-### D4 — Baseline mechanics from Tzurot, plus the panel's closes
+### D4 — Baseline mechanics from the source project, plus the panel's closes
 
 JSON baseline at `.github/baselines/lines-baseline.json`:
 `{surfaces: {<name>: {lines, grace_lines, bytes, grace_bytes}}, meta:
@@ -265,14 +265,14 @@ JSON baseline at `.github/baselines/lines-baseline.json`:
 - **Scoped refresh**: `update-baseline` unscoped rebuilds from the canonical set
   (prunes strays, self-healing); `--surface S` rewrites only S and carries all
   other entries verbatim (so a trim's tightening lands without loosening an
-  unrelated grown surface — the failure that happened in Tzurot), warning when a
+  unrelated grown surface — the failure that happened in the source project), warning when a
   scoped refresh would leave canonical surfaces untracked. Refreshing from a
   hollow measurement fails with exit 3 — it would bless a broken surface path. A
   scoped refresh validates the whole baseline, not
   just its target — strays and schema errors fail the refresh, they are not
   silently preserved.
 - **Shrink guard** (council, qwen): refreshes print old→new deltas per surface
-  (Tzurot's `formatDelta` behavior, made explicit here) and WARN when a surface's
+  (the source project's `formatDelta` behavior, made explicit here) and WARN when a surface's
   measured value drops by more than half without a corresponding impl-version
   bump — a silent shrink (extractor regression, moved file) must not be lockable
   in as the new truth without the delta being visible in review. Baseline-lowering
@@ -310,7 +310,7 @@ owner ruled OBSOLETE 2026-10-28/29 on both channels):
    observed live].
 2. The residual gap (the model sees the list and still doesn't invoke — the
    ~20% figure's actual meaning) is real, but the hook is the wrong lever for
-   it: an always-on UserPromptSubmit hook at Tzurot-measured ~97–213 ms per
+   it: an always-on UserPromptSubmit hook at source-project-measured ~97–213 ms per
    prompt (that environment's number, not seyag-measured — labeled as such)
    buys a per-prompt banner machine-wide. The cheaper levers are description
    quality and rules-text triggers, which seyag already uses.
@@ -365,7 +365,7 @@ own 143 path.
 ### D7 — Gating arrives by construction; the suite's runtime contract is the one change
 
 The probe joins the suite's glob discovery → `probes.yml` runs it on every PR
-(no path filters [V]) → doc-only pushes are gated, which is the property Tzurot
+(no path filters [V]) → doc-only pushes are gated, which is the property the source project
 had to build a special path for. A growth PR carries its own baseline diff:
 growth becomes a visible decision in review, never drift. Baseline bumps never
 ride unrelated PRs (scoped refresh exists precisely so they don't have to).
@@ -394,7 +394,7 @@ mechanism.
 
 ### D8 — Hard instructions ceiling: declined for v1 (see O1)
 
-Tzurot adds a fixed 147k-char (UTF-16) ceiling over CLAUDE.md + rules because
+The source project adds a fixed 147k-char (UTF-16) ceiling over CLAUDE.md + rules because
 per-surface baselines can each be fine while the sum blows past the harness's own
 warning total. Seyag's rules + repo CLAUDE.md measure ~26 KB — 17% of that
 mirror (the full always-paid sum the tripwire watches, descriptions included, is
@@ -414,7 +414,7 @@ code units, matching what the harness sums.
 *Promote-when*: the WARN fires in practice, or an adopter reports harness
 memory-file warnings. At promotion (council, qwen's scope correction adopted):
 the ceiling sums ALL always-paid surfaces (rules + claude-md + descriptions),
-measured in UTF-16 chars to match what the harness sums — the Tzurot
+measured in UTF-16 chars to match what the harness sums — the source project
 CLAUDE.md+rules scope is already too narrow for seyag's surface set. A third
 suggested trigger (bytes-per-token divergence) was declined as unobservable
 without a tokenizer; the README proxy line (D3) covers the concern.
@@ -424,7 +424,7 @@ without a tokenizer; the README proxy line (D3) covers the concern.
 - No token-based gating (tokenizer dependency; tokens are display-only).
 - No skills-body gating (lazy-loaded, not always-paid).
 - No README/hooks.json/components.tsv gating (not context).
-- No docs-only fast path (Tzurot's hole came FROM one; seyag has none and gets none).
+- No docs-only fast path (the source project's hole came FROM one; seyag has none and gets none).
 - No content rules — the ratchet gates SIZE only; editing discipline stays with
   the rules.
 - No hook-injected-context gating in v1 (perimeter; first-use trigger recorded).
@@ -474,7 +474,7 @@ honest).
 - Perimeter section made explicit: hook-injected context, machine-local files,
   MCP schemas, with first-use triggers (glm's "the tax bracket is unmeasured").
 - D5 rationale synthesized to both grounds + re-check triggers, and the
-  97–213 ms figure labeled Tzurot-environment (glm + deepseek on the label;
+  97–213 ms figure labeled source-project-environment (glm + deepseek on the label;
   kimi on the triggers; qwen's wording "native listing removes enough of the
   discovery value that the remaining activation benefit is not worth the
   machine-wide latency" adopted into the owner-facing rationale).
@@ -490,7 +490,7 @@ honest).
   (qwen post-pass — the D2/D3 tension was real and is now stated).
 - Shrink guard on refreshes (qwen post-pass: poisoned-baseline path).
 - Safe traversal: regular files only; atomic baseline writes; schema validation
-  with a dedicated exit code (qwen post-pass; Tzurot's parse-shape checks
+  with a dedicated exit code (qwen post-pass; the source project's parse-shape checks
   carried over and hardened).
 - Fixture isolation canary (qwen post-pass; disjoint by construction, now
   proven).

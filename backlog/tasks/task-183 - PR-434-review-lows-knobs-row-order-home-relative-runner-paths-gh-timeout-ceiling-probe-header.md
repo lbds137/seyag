@@ -26,7 +26,7 @@ The Claude review of PR #434 passed (merge 42952bb, 0.3.227) and raised four low
 
 blocked_on: owner:"Queue held (fleet wind-down, owner ruling 2026-12-04); this task sits 7th in the held queue behind the cut/sweep/550/348/70/71 items". Stale In Progress claim (empty assignee) released back to To Do 2026-12-11.
 
-Disposition 2026-12-13 (CLAIM-STALE, owner's ruling; Deck check-in): stale In Progress claim with no activity for 33h released to To Do; claim removed. Blocker unchanged: the held queue (owner ruling 2026-12-04). Promotion trigger: the owner lifts the held queue. Worktree `t183prmon` is still on disk; removing it needs the owner's yes.
+Disposition 2026-12-13 (CLAIM-STALE, owner's ruling; the coordinator check-in): stale In Progress claim with no activity for 33h released to To Do; claim removed. Blocker unchanged: the held queue (owner ruling 2026-12-04). Promotion trigger: the owner lifts the held queue. Worktree `t183prmon` is still on disk; removing it needs the owner's yes.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Implementation Notes

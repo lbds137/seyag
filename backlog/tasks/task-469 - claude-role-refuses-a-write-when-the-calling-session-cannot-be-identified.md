@@ -15,7 +15,7 @@ ordinal: 469000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Found 12-19 by the Deck session. A role handoff written by an agy-driven session landed in a different role's file twice (10:44 and 11:13 EST). Both writes were `claude-role --set --handoff <file>` run with no `--file`, from the caller's HOME directory, so no role folder matched the working directory. Writes from a role's own repo directory landed in the right file. The other role's file was restored from git; nothing was lost, but a role's handoff and Next steer its next session.
+Found 12-19 by the the coordinator session. A role handoff written by an agy-driven session landed in a different role's file twice (10:44 and 11:13 EST). Both writes were `claude-role --set --handoff <file>` run with no `--file`, from the caller's HOME directory, so no role folder matched the working directory. Writes from a role's own repo directory landed in the right file. The other role's file was restored from git; nothing was lost, but a role's handoff and Next steer its next session.
 
 The fallback that chose the file instead of failing has not been traced yet. One guess, not proven: with no folder match and no Claude session id (an agy pane has none), the resolver falls back to the most recently active role or session. Trace it first.
 
