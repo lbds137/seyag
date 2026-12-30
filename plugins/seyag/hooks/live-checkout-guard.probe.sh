@@ -798,6 +798,19 @@ check_bash 0 "TASK-561: git init <path> && cd <path> && git commit allows" \
 check_bash 0 "TASK-561: assignment chained with && to init and commit allows" \
   "R=\$(mktemp -d $TMP/gr.XXXXXX) && git init -q \$R && git -C \$R commit -q --allow-empty -m x" "$LIVE"
 
+# Review of #1028, round 3: an apostrophe must not pair quotes wrongly and hide a word.
+check_bash 2 "TASK-561: apostrophe inside a double-quoted string cannot hide unset" \
+  "R=\$(mktemp -d); echo \"it's \$HOME\"; unset R; echo 'ok'; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: apostrophe in a comment cannot hide source" \
+  "R=\$(mktemp -d)
+# don't reuse the old dir
+source ./env.sh
+echo 'ready'; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: a brace-expanded template (two templates) blocks" \
+  "R=\$(mktemp -d $TMP/{a,b}.XXXXXX); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: a quoted ~ template blocks" \
+  "R=\$(mktemp -d \"~/x.XXXXXX\"); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+
 echo "---"
 echo "$count cases"
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }
