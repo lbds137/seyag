@@ -42,6 +42,12 @@
 # Headless runs (CLAUDE_CODE_ENTRYPOINT=sdk-* or SYG_ROLE_HEADLESS=1) exit 0:
 # nobody is there to write a handoff.
 #
+# Antigravity (agy): ruled out (TASK-633). Live agy 1.6.5 drops toolCall.id
+# from both transcript.jsonl and transcript_full.jsonl, so block_settle_done /
+# await_handoff_result cannot verify whether a handoff write landed (without an
+# id, SYG_CONTEXT_BLOCK_STOP=1 deadlocks and a sibling PreToolUse refusal could
+# falsely clear the block). context-size-reminder never arms this gate on agy.
+#
 # Hot path: this runs on every tool call of every session on the machine.
 # Tier off (SYG_CONTEXT_BLOCK unset or non-numeric, or both clear lists empty)
 # exits before any fork — the whole gate is one bash process, which is also

@@ -1312,6 +1312,18 @@ agy_row pass empty "(h) turn-end-shape-gate: tool step then thinking-only final 
   ag_plan 3 "All finished."; } >"$AG/te-content.jsonl"
 agy_stop turn-end-shape-gate "$AG/te-content.jsonl" .
 agy_row pass empty "(i) turn-end-shape-gate: final planner with content after tool steps passes"
+# (j) handoff-pick-check live-task hold on agy: RUNNING run_command holds prose:owed;
+# SYSTEM_MESSAGE finished releases it and fires prose:owed on the next Stop (TASK-633).
+{ ag_user 0 "do it"
+  ag_plan 1 "" '[{"name":"run_command","args":{"CommandLine":"build"}}]'
+  jq -nc '{step_index:2,type:"GENERIC",source:"MODEL",status:"RUNNING",content:"Created At: 2026-01-01T00:00:01Z\nTool is running as a background task with task id: conv-8d/task-1\nTask Description: build"}'
+  ag_plan 3 "My pick: /compact"; } >"$AG/hp-live.jsonl"
+agy_stop handoff-pick-check "$AG/hp-live.jsonl" . SYG_PICK_CMD=session-pick
+agy_row pass empty "(j1) handoff-pick-check: live agy background task holds prose-pick"
+{ jq -nc '{step_index:4,type:"SYSTEM_MESSAGE",source:"SYSTEM",status:"DONE",content:"[Message] timestamp=2026-01-01T00:01:00Z sender=conv-8d/task-1 priority=MESSAGE_PRIORITY_HIGH content=Task id \"conv-8d/task-1\" finished with result:\nok"}'
+  ag_plan 5 "Done."; } >>"$AG/hp-live.jsonl"
+agy_stop handoff-pick-check "$AG/hp-live.jsonl" . SYG_PICK_CMD=session-pick
+agy_row block empty "(j2) handoff-pick-check: finished agy background task releases prose:owed"
 
 # --- 8d2. agy ask calls: the two ask hooks read the converted transcript (TASK-426)
 # PreToolUse on `ask_question`, through `--only <hook>`. Owner recency is judged against the
@@ -1380,6 +1392,12 @@ agy_ask_row deny "QUIET HOURS" "quiet hours: a denied ask just now is not owner 
   ag_res 2 | ag_at "$AG_OLD" | jq -c --arg c "Created At: $AG_OLD"$'\n'"Completed At: $AG_NOW"$'\nA1: yes' '.content=$c'; } >"$AG/q-answered.jsonl"
 agy_ask ask-quiet-hours "$AG/q-answered.jsonl" conv-q7
 agy_ask_row allow "" "quiet hours: an ask answered just now (old step) allows the next ask"
+# Same, with live agy 1.6.5 Duration header line between Completed At and A1 (TASK-633).
+{ ag_user 0 "do it" | ag_at "$AG_OLD"
+  ag_plan 1 "" '[{"name":"ask_question","args":{"questions":[{"question":"Proceed?","options":["yes"]}]}}]' | ag_at "$AG_OLD"
+  ag_res 2 | ag_at "$AG_OLD" | jq -c --arg c "Created At: $AG_OLD"$'\n'"Completed At: $AG_NOW"$'\nDuration: 1m56s\n\nA1: yes' '.content=$c'; } >"$AG/q-answered-dur.jsonl"
+agy_ask ask-quiet-hours "$AG/q-answered-dur.jsonl" conv-q9
+agy_ask_row allow "" "quiet hours: an ask answered with a Duration header allows the next ask"
 
 # --- 8e. the scratch folder: fallback, refusal, and the way out ----------------
 # run.sh keeps a call's files in a private folder under the temp dir. A temp dir

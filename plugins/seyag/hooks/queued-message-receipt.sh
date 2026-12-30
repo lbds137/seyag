@@ -30,6 +30,10 @@
 # Fail-open everywhere (exit 0, no output): no jq, no/unreadable transcript, no
 # session id. A missed reminder is a missed reminder; a hook that errors on a
 # UserPromptSubmit is in the way of every message.
+#
+# Antigravity (agy): ruled out (TASK-633). Live agy 1.6.5 transcripts carry no
+# queue-operation or mid-turn user-queue delivery records, so this hook fails
+# open silently on agy.
 
 set -uo pipefail
 

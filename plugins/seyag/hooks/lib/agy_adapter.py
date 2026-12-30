@@ -115,7 +115,9 @@ def _map_tool_call(tc):
 
     if name == "ask_question":
         tool_input = {"questions": _normalize_questions(args.get("questions"))}
-        # ask-quiet-hours reads metadata.source for its urgent escape.
+        # ask-quiet-hours reads metadata.source for its urgent escape. Live
+        # agy 1.6.5 ask_question declares no metadata arg; passthrough stays
+        # harmless in case a later agy adds it.
         if isinstance(args.get("metadata"), dict):
             tool_input["metadata"] = args["metadata"]
         return "AskUserQuestion", tool_input
@@ -233,6 +235,20 @@ def translate_in(data, explicit_event=""):
         "cwd": cwd,
         "hook_event_name": event,
     }
+    # When agy supplies a rootConversationId distinct from conversationId, mark
+    # the call as a subagent (exempting it in dispatch-posture-gate and scoping
+    # once_marker). Note: agy 1.6.5 docs/hooks.md omits rootConversationId from
+    # Common Input Fields; worktree path exemption remains the fallback.
+    conv = data.get("conversationId")
+    root = data.get("rootConversationId")
+    if (
+        isinstance(conv, str)
+        and conv.strip()
+        and isinstance(root, str)
+        and root.strip()
+        and root.strip() != conv.strip()
+    ):
+        payload["agent_id"] = conv.strip()
 
     tc = data.get("toolCall")
     if isinstance(tc, dict):

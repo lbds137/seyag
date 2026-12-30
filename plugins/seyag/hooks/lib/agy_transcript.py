@@ -17,7 +17,18 @@ Shape facts the conversion rests on (measured over 1411 local transcripts):
   - a step's `created_at`, when a non-empty string, becomes the record's
     `timestamp` unchanged (no key otherwise), and `step_index` becomes `agyStep`;
     the result of an ask call (mapped name AskUserQuestion) takes its
-    `Completed At` as the timestamp.
+    `Completed At` as the timestamp;
+  - PLANNER_RESPONSE carries `model` and non-negative `input_tokens`,
+    `cache_read_tokens` (`cache_read_input_tokens`) and `output_tokens` onto
+    `message.model` / `message.usage` when present;
+  - CHECKPOINT emits `{"type": "system", "subtype": "compact_boundary"}` and
+    clears `pending`;
+  - a backgrounded Bash (`run_command`) GENERIC result (`status: "RUNNING"`)
+    emits `toolUseResult.backgroundTaskId`, and a SYSTEM `SYSTEM_MESSAGE`
+    saying `Task id "<id>" finished|was canceled with result:` emits an
+    `attachment` `queued_command` (`origin.kind: "task-notification"`) so
+    `handback_tasks.live_task_ids` sees launch and completion without starting
+    a new turn.
 
 Public exports:
     AGY_STEP_TYPES                          real agy step types (excluding SYSTEM_MESSAGE)
@@ -64,6 +75,8 @@ _ID_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 AGY_STEP_TYPES = ("USER_INPUT", "PLANNER_RESPONSE", "GENERIC", "ERROR_MESSAGE", "CHECKPOINT")
 _A1_RE = re.compile(r"^A1:\s*")
 _ANS_LINE_RE = re.compile(r"^A(\d+):\s*(.*)")
+_BG_TASK_RE = re.compile(r"^Tool is running as a background task with task id:[ \t]*(\S+)", re.MULTILINE)
+_TASK_DONE_RE = re.compile(r'\[Message\][^\n]*content=Task id "([^"<>]+)" (?:finished|was canceled) with result:')
 
 
 def user_body(raw):
@@ -109,6 +122,8 @@ def parse_ask_answers(content):
             idx += 1
         elif ln.startswith("Completed At:"):
             completed_at = ln[len("Completed At:"):].strip()
+            idx += 1
+        elif ln.startswith("Duration:"):
             idx += 1
         else:
             return None
@@ -157,6 +172,10 @@ def _int(v):
     return isinstance(v, int) and not isinstance(v, bool)
 
 
+def _nonneg_int(v):
+    return _int(v) and v >= 0
+
+
 def _tag(record, step):
     idx = step.get("step_index")
     if _int(idx):
@@ -171,8 +190,9 @@ def convert_records(steps, state, mapper=None):
     """Convert parsed agy step dicts (file order) to Claude-shape records.
 
     `state` is None or a dict whose `pending` lists synthesized tool_use ids
-    still awaiting a GENERIC result, in call order, and whose `asks` lists the
-    ones that are AskUserQuestion calls. Returns (records, state).
+    still awaiting a GENERIC result, in call order, whose `asks` lists the
+    ones that are AskUserQuestion calls, and whose `bash` lists the ones that
+    are Bash calls. Returns (records, state).
     `mapper` maps one agy tool call to (name, input); default: the adapter's,
     imported lazily (the adapter passes its own so it never re-imports itself)."""
     if mapper is None:
@@ -183,6 +203,9 @@ def convert_records(steps, state, mapper=None):
     asks = set()
     if isinstance(state, dict) and isinstance(state.get("asks"), list):
         asks = {p for p in state["asks"] if isinstance(p, str)}
+    bash_calls = set()
+    if isinstance(state, dict) and isinstance(state.get("bash"), list):
+        bash_calls = {p for p in state["bash"] if isinstance(p, str)}
     records = []
     for step in steps:
         if not isinstance(step, dict):
@@ -223,13 +246,27 @@ def convert_records(steps, state, mapper=None):
                         asks.add(tid)
                     else:
                         asks.discard(tid)
+                    if name == "Bash":
+                        bash_calls.add(tid)
+                    else:
+                        bash_calls.discard(tid)
                     blocks.append(
                         {"type": "tool_use", "id": tid, "name": name, "input": tool_input}
                     )
-            rec = {
-                "type": "assistant",
-                "message": {"id": f"agy-{sid}", "role": "assistant", "content": blocks},
-            }
+            msg = {"id": f"agy-{sid}", "role": "assistant", "content": blocks}
+            model = step.get("model")
+            if isinstance(model, str) and model.strip():
+                msg["model"] = model.strip()
+            usage = {}
+            if _nonneg_int(step.get("input_tokens")):
+                usage["input_tokens"] = step["input_tokens"]
+            if _nonneg_int(step.get("cache_read_tokens")):
+                usage["cache_read_input_tokens"] = step["cache_read_tokens"]
+            if _nonneg_int(step.get("output_tokens")):
+                usage["output_tokens"] = step["output_tokens"]
+            if usage:
+                msg["usage"] = usage
+            rec = {"type": "assistant", "message": msg}
             records.append(_tag(rec, step))
             pending = ids
         elif typ == "GENERIC":
@@ -259,11 +296,41 @@ def convert_records(steps, state, mapper=None):
             answered = parse_ask_answers(content) if tid in asks else None
             if answered and _iso(answered[0]):
                 rec["timestamp"] = answered[0]
+            if tid in bash_calls and step.get("status") == "RUNNING" and isinstance(content, str):
+                m_bg = _BG_TASK_RE.search(content)
+                if m_bg:
+                    rec["toolUseResult"] = {"backgroundTaskId": m_bg.group(1)}
             records.append(rec)
         elif typ == "ERROR_MESSAGE":
             pending = []
-        # SYSTEM_MESSAGE, CHECKPOINT and unknown types: skipped.
-    return records, {"pending": pending, "asks": [p for p in pending if p in asks]}
+        elif typ == "CHECKPOINT":
+            records.append(_tag({"type": "system", "subtype": "compact_boundary"}, step))
+            pending = []
+        elif typ == "SYSTEM_MESSAGE":
+            if step.get("source") == "SYSTEM" and isinstance(content, str):
+                m_done = _TASK_DONE_RE.search(content)
+                if m_done:
+                    bg_tid = m_done.group(1).strip()
+                    if bg_tid:
+                        records.append(
+                            _tag(
+                                {
+                                    "type": "attachment",
+                                    "attachment": {
+                                        "type": "queued_command",
+                                        "origin": {"kind": "task-notification"},
+                                        "prompt": f"<task-id>{bg_tid}</task-id>",
+                                    },
+                                },
+                                step,
+                            )
+                        )
+        # Other SYSTEM_MESSAGE and unknown types: skipped.
+    return records, {
+        "pending": pending,
+        "asks": [p for p in pending if p in asks],
+        "bash": [p for p in pending if p in bash_calls],
+    }
 
 
 def converted_path(conversation_id, src_ino):
@@ -364,7 +431,11 @@ def convert_file(src, out, state_path, mapper=None):
                 reuse = False
         if reuse:
             offset = state["src_offset"]
-            pending_state = {"pending": state.get("pending"), "asks": state.get("asks")}
+            pending_state = {
+                "pending": state.get("pending"),
+                "asks": state.get("asks"),
+                "bash": state.get("bash"),
+            }
             skip_partial = False
         else:
             offset = max(0, st_src.st_size - TAIL_BYTES)
@@ -420,6 +491,7 @@ def convert_file(src, out, state_path, mapper=None):
             "out_size": os.path.getsize(out),
             "pending": new_state["pending"],
             "asks": new_state["asks"],
+            "bash": new_state["bash"],
         }
         tmp = state_path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:

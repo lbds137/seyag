@@ -879,4 +879,47 @@ else
   fail_msg "18. ask conversion with the knob off (out='$OUT18')"
 fi
 
+# --- 19. rootConversationId != conversationId sets payload.agent_id (TASK-633)
+ag_id_row() { # $1 label, $2 raw JSON, $3 jq assertion over .payload
+  local out
+  out=$(printf '%s' "$2" | python3 -I -B "$ADAPTER" in --event PreToolUse 2>&1)
+  if printf '%s' "$out" | jq -e "$3" >/dev/null 2>&1; then
+    pass_msg "19. $1"
+  else
+    fail_msg "19. $1 (out='$out')"
+  fi
+}
+ag_id_row "distinct rootConversationId sets agent_id to conversationId" \
+  '{"hookEventName":"PreToolUse","conversationId":"child-1","rootConversationId":"root-1","cwd":"'"$TMP/proj"'"}' \
+  '.payload.agent_id == "child-1"'
+ag_id_row "matching rootConversationId omits agent_id" \
+  '{"hookEventName":"PreToolUse","conversationId":"root-1","rootConversationId":"root-1","cwd":"'"$TMP/proj"'"}' \
+  '.payload | has("agent_id") | not'
+ag_id_row "absent rootConversationId omits agent_id" \
+  '{"hookEventName":"PreToolUse","conversationId":"root-1","cwd":"'"$TMP/proj"'"}' \
+  '.payload | has("agent_id") | not'
+ag_id_row "empty rootConversationId omits agent_id" \
+  '{"hookEventName":"PreToolUse","conversationId":"root-1","rootConversationId":"  ","cwd":"'"$TMP/proj"'"}' \
+  '.payload | has("agent_id") | not'
+
+# --- 19b. end-to-end dispatch-posture-gate exemption for agy subagent
+mkdir -p "$TMP/dp-proj/src"
+DP_NEW=$'line1\nline2\nline3\nline4\nline5\nline6'
+dp_run() { # $1 extra top-level JSON field (or empty)
+  local dp_extra=$1 body
+  body=$(jq -nc --arg c "$TMP/dp-proj" --arg p "$TMP/dp-proj/src/a.txt" --arg n "$DP_NEW" \
+    '{hookEventName:"PreToolUse",conversationId:"dp-child",cwd:$c,toolCall:{name:"edit_file",args:{Path:$p,Target:"old",Replacement:$n}}}')
+  if [ -n "$dp_extra" ]; then
+    body=$(jq -c "$dp_extra" <<<"$body")
+  fi
+  printf '%s' "$body" | run_real SYG_DISPATCH_SRC_RE='^src/.*\.txt$' \
+    SYG_DISPATCH_ACK_FILE="$TMP/dp-ack" --event PreToolUse --harness agy --only dispatch-posture-gate 2>"$TMP/err"
+}
+OUT_DP1=$(dp_run ''); RC_DP1=$?
+fp_check "19b. dispatch-posture-gate: no rootConversationId denies >5-line edit" deny "$RC_DP1" "$OUT_DP1"
+OUT_DP2=$(dp_run '.rootConversationId = "dp-child"'); RC_DP2=$?
+fp_check "19b. dispatch-posture-gate: matching rootConversationId denies >5-line edit" deny "$RC_DP2" "$OUT_DP2"
+OUT_DP3=$(dp_run '.rootConversationId = "dp-root"'); RC_DP3=$?
+fp_check "19b. dispatch-posture-gate: distinct rootConversationId exempts subagent edit" allow "$RC_DP3" "$OUT_DP3"
+
 [ "$fail" -eq 0 ]
