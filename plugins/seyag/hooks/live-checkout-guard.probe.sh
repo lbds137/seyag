@@ -745,6 +745,34 @@ check_bash 2 "TASK-561: an init'd scratch path does not excuse a different, unkn
   "git init -q $TMP/a && git -C $TMP/b commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: cd into a mktemp -d var still falls back to the cwd and blocks" \
   "R=\$(mktemp -d); cd \$R; git commit -q --allow-empty -m x" "$LIVE"
+# Review of #1028: the binding is trusted only in a flat command, and only for names the
+# command text alone decides.
+check_bash 2 "TASK-561: TMPDIR written in the command makes a bare mktemp -d unknown" \
+  "TMPDIR=$LIVE; R=\$(mktemp -d); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: an abbreviated long option (--tmp=<live>) is not read as scratch" \
+  "R=\$(mktemp -d --tmp=$LIVE); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: an assignment inside a subshell is not trusted outside it" \
+  "( R=\$(mktemp -d) ); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: an assignment after && false is not trusted" \
+  "false && R=\$(mktemp -d); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: an assignment inside an if is not trusted" \
+  "if test -n \"\$X\"; then R=\$(mktemp -d); fi; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: a commit through the name before the assignment (deferred span) blocks" \
+  "echo \"\$(git -C \"\$R\" commit -q --allow-empty -m x)\"; R=\$(mktemp -d)" "$LIVE"
+check_bash 2 "TASK-561: mktemp -p into a directory that does not exist (mktemp fails) is not trusted" \
+  "R=\$(mktemp -d -p $TMP/no-such-dir); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: an array-element write to the same name is not trusted" \
+  "R[0]=$LIVE; R=\$(mktemp -d); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: wait -p rebinding the name is not trusted" \
+  "R=\$(mktemp -d); wait -p R; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: source after the assignment is not trusted" \
+  "R=\$(mktemp -d); source f.sh; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: eval after the assignment is not trusted" \
+  "R=\$(mktemp -d); eval \"\$X\"; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: a .. component after the scratch var is not trusted" \
+  "R=\$(mktemp -d); git -C \$R/../x commit -q --allow-empty -m x" "$LIVE"
+check_bash 0 "TASK-561: commit message words that look like control flow do not turn the binding off" \
+  "R=\$(mktemp -d); git init -q \$R; git -C \$R commit -q --allow-empty -m \"update for read of x\"" "$LIVE"
 
 echo "---"
 echo "$count cases"

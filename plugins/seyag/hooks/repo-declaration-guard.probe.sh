@@ -130,6 +130,9 @@ check_bash 0 "empty var: commit allows (inert)" "git commit -m x" "$UNDECL" SYG_
 check_bash 0 "declared repo + git commit allows" "git commit -m x" "$DECL" "$D"
 check_bash 0 "declared repo subdirectory + git commit allows" "git commit -m x" "$DECL_SUB" "$D"
 check_bash 2 "undeclared repo + git commit blocks" "git commit -m x" "$UNDECL" "$D"
+# TASK-561: git init on a repository that already exists makes nothing new, so it
+# does not excuse a commit through that path.
+check_bash 2 "git init on an existing undeclared repo, then git -C <it> commit blocks" "git init -q $UNDECL && git -C $UNDECL commit -m x" "$DECL" "$D"
 err_has "block names the repo toplevel" "$UNDECL_REAL"
 err_has "block names the declared list" "$DECL"
 err_has "block names the fix variable" "SYG_DECLARED_REPOS"
