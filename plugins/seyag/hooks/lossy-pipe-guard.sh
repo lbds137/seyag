@@ -211,7 +211,12 @@
 # behind leading compound keywords (`do`/`then`/`else`/`if`/`elif`/`while`/
 # `until`/`{`/`(`/ `!`) are matched. `&&` chaining, heredoc -m bodies,
 # redirections, and pipes on other segments of a compound command all pass
-# through.
+# through. Remaining group-level gaps not matched at a closer: `{ ...; } |
+# <filter>`, `if ...; fi | <filter>`, multi-segment `( ...; ) | <filter>`,
+# and `time for ...; done | <filter>`. Accepted over-block: body or
+# `while`-condition stages whose output is consumed by an inner pipe
+# (`while gh pr view 1 | grep -q open; do ...; done | tail`) still count
+# toward a loop-level pipe.
 #
 # KNOWN GAP, threat-model boundary: an escaped TARGET name defeats the raw
 # bash pre-filter before python ever runs. The scanner now unescapes correctly,

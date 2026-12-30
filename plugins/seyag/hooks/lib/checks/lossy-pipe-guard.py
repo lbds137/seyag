@@ -51,41 +51,6 @@ from shell_quotes import (
 )
 
 
-# Leading compound-keyword / opener helpers for loop-level pipe detection (`done | <filter>`).
-_LOOP_LEAD_PREFIX = re.compile(r"(?:\s+|\{(?=\s)|\(|!(?=\s))+")
-_LOOP_INTRO_KW = re.compile(r"(?i)(do|then|else|if|elif)(?![-\w=])(?=\s|$|\()")
-_LOOP_FOR_KW = re.compile(r"(?i)(for)(?![-\w=])(?=\s|$|\(\()")
-_LOOP_OPEN_KW = re.compile(r"(?i)(while|until|select)(?![-\w=])(?=\s|$)")
-_LOOP_DONE_KW = re.compile(r"(?i)(done)(?![-\w=])(?=\s|$|[<>|})#])")
-
-
-def _loop_stage_keywords(stage):
-    """Leading loop-structure keywords in one pipe stage: any `do`, then at most
-    one of `for`/`while`/`until`/`select`/`done`."""
-    kws = []
-    pos = 0
-    n = len(stage)
-    while pos < n:
-        m = _LOOP_LEAD_PREFIX.match(stage, pos)
-        if m:
-            pos = m.end()
-        if pos >= n:
-            break
-        mk = _LOOP_INTRO_KW.match(stage, pos)
-        if mk:
-            if mk.group(1).lower() == "do":
-                kws.append("do")
-            pos = mk.end()
-            continue
-        for pat in (_LOOP_FOR_KW, _LOOP_OPEN_KW, _LOOP_DONE_KW):
-            mk = pat.match(stage, pos)
-            if mk:
-                kws.append(mk.group(1).lower())
-                return kws
-        break
-    return kws
-
-
 def _scan(cmd):
     """The structural scan: returns "ok" or a "block:<rule>" token (the old
     heredoc printed the token and raised SystemExit to stop at the first
@@ -443,7 +408,7 @@ def _scan(cmd):
     # matches. Disabled when SYG_LOSSY_PIPE_SUITES=0 (default on).
     # Compound-body introducers, group openers and pipeline negation that can
     # precede an invoked suite or long-job runner at the start of a stage
-    # (never `for`/`select`/`in`, whose words are loop headers / word lists).
+    # (excludes `for`/`select`/`in`, which introduce loop headers and word lists).
     _STAGE_LEAD = (
         r"(?:(?:do|then|else|if|elif|while|until)(?![-\w=])\s*"
         r"|\{(?=\s)\s*|\(\s*|!(?=\s)\s*)*"
@@ -587,6 +552,7 @@ def _scan(cmd):
         # interior scans need the same treatment or a `|&` stage escapes the lossy
         # match (stage_head strips only < / > redirects).
         text = text.replace("|&", "|")
+        text = re.sub(r"(?m)^[ \t]*#[^\n]*", "", text)
         segments = re.split(r"&&|\|\||;|\n", text)
         seg_stages = [seg.split("|") for seg in segments]
         loop_stack = []
@@ -599,29 +565,34 @@ def _scan(cmd):
             if hits is not None:
                 return hits
             stage = seg_stages[s_idx][st_idx]
-            if stage.lstrip().startswith("#"):
-                hits = set()
-            else:
-                hits = set()
-                for target, _lossy, name in RULES:
-                    if not target.search(stage):
-                        continue
-                    if name == "suite" and suite_info_read(stage):
-                        continue
-                    hits.add(name)
+            hits = set()
+            for target, _lossy, name in RULES:
+                if not target.search(stage):
+                    continue
+                if name == "suite" and suite_info_read(stage):
+                    continue
+                hits.add(name)
             stage_hits_cache[key] = hits
             return hits
 
         for seg_idx, stages in enumerate(seg_stages):
             for i, stage in enumerate(stages[:-1]):
-                for target, lossy, name in RULES:
-                    hit = target.search(stage) or (outer and SPAN_TARGET_HITS.get(name, False))
-                    if hit and name == "suite" and suite_info_read(stage):
+                later_heads = [stage_head(later) for later in stages[i + 1 :]]
+                hits = _stage_hits(seg_idx, i)
+                for _target, lossy, name in RULES:
+                    if not any(lossy.match(lh) for lh in later_heads):
                         continue
-                    if hit and any(lossy.match(stage_head(later)) for later in stages[i + 1 :]):
+                    if name in hits or (
+                        outer
+                        and SPAN_TARGET_HITS.get(name, False)
+                        and not (name == "suite" and suite_info_read(stage))
+                    ):
                         return name
+            # Track per-stage loop boundaries (`cat list | while ...`,
+            # `done | while ...`) separately from gate_discard._parse_structure,
+            # which works at segment granularity.
             for st_idx, stage in enumerate(stages):
-                for kw in _loop_stage_keywords(stage):
+                for kw in gate_discard.leading_keywords(stage, stop_on_if=False)[0]:
                     if kw in ("for", "while", "until", "select"):
                         loop_stack.append(
                             {"kind": kw, "head": seg_idx, "head_stage": st_idx, "do": None}
