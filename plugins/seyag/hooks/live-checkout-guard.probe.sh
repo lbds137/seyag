@@ -825,6 +825,24 @@ check_bash 2 "TASK-561: a quoted ~ -p base blocks" \
 check_bash 2 "TASK-561: a PATH prefix before the assignment blocks" \
   "PATH=$TMP; R=\$(mktemp -d); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
 
+# Review of #1028, round 5: judged on the walk's argv, a quote or escape inside a command word cannot hide it.
+check_bash 2 "TASK-561: un''set (quote inside the word) blocks" \
+  "R=\$(mktemp -d); un''set R; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: un\\set (escape inside the word) blocks" \
+  "R=\$(mktemp -d); un\\set R; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: so\"urce\" blocks" \
+  "R=\$(mktemp -d); so\"urce\" ./env.sh; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: ! before a quoted unset blocks" \
+  "R=\$(mktemp -d); ! \"unset\" R; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: a redirection before a quoted unset blocks" \
+  "R=\$(mktemp -d); >/dev/null \"unset\" R; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: a quoted-value prefix before a quoted unset blocks" \
+  "R=\$(mktemp -d); X=\"a b\" \"unset\" R; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 2 "TASK-561: an LD_PRELOAD prefix before the assignment blocks" \
+  "LD_PRELOAD=x; R=\$(mktemp -d); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+check_bash 0 "TASK-561: a commit message with a quote after a separator still allows" \
+  "R=\$(mktemp -d $TMP/gr.XXXXXX); git init -q \$R; git -C \$R commit -q --allow-empty -m \"fix; 'quoted' part\"" "$LIVE"
+
 echo "---"
 echo "$count cases"
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }
