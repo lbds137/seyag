@@ -712,11 +712,11 @@ check_bash 0 "issue-69 dedup pin: same argv in the same dir is still deduped" \
 # that `git init` creates earlier in the same command resolve as new repositories;
 # a target that stays unknown keeps falling back to the cwd and blocks.
 check_bash 0 "TASK-561: mktemp -d var, init and git -C commit from the live checkout allows" \
-  "R=\$(mktemp -d $TMP/gr.XXXX); git init -q \$R; git -C \$R commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d $TMP/gr.XXXX); git init -q \$r; git -C \$r commit -q --allow-empty -m x" "$LIVE"
 check_bash 0 "TASK-561: mktemp -d with no template, quoted var in init and -C allows" \
-  "R=\$(mktemp -d); git init -q \"\$R\"; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d); git init -q \"\$r\"; git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 0 "TASK-561: mktemp -d --tmpdir=<scratch> var in -C allows" \
-  "R=\$(mktemp -d --tmpdir=$TMP); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d --tmpdir=$TMP); git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 0 "TASK-561: git init on a literal scratch path then git -C <path> commit allows" \
   "git init -q $TMP/lit && git -C $TMP/lit commit -q --allow-empty -m x" "$LIVE"
 check_bash 0 "TASK-561: cd <scratch> && git init r && git -C r commit allows" \
@@ -726,122 +726,122 @@ check_bash 2 "TASK-561: a commit with no target in the live checkout still block
 check_bash 2 "TASK-561: -C through a variable nothing assigned still blocks" \
   "git -C \$UNKNOWN_DIR commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: mktemp -d var reassigned to the live checkout still blocks" \
-  "R=\$(mktemp -d); R=$LIVE; git -C \$R commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d); r=$LIVE; git -C \$r commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: mktemp -d var rebound by read still blocks" \
-  "R=\$(mktemp -d); read R; git -C \$R commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d); read r; git -C \$r commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: mktemp -d template under the cwd (live) still blocks" \
-  "R=\$(mktemp -d \$PWD/x.XXXX); git -C \$R commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d \$PWD/x.XXXX); git -C \$r commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: mktemp -d relative template (lands in the cwd) still blocks" \
-  "R=\$(mktemp -d x.XXXX); git -C \$R commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d x.XXXX); git -C \$r commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: mktemp -d -p <live checkout> still blocks" \
-  "R=\$(mktemp -d -p $LIVE); git -C \$R commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d -p $LIVE); git -C \$r commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: a var path climbing out of the scratch dir into the live checkout still blocks" \
-  "R=\$(mktemp -d); git -C \$R/../../$LIVE commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d); git -C \$r/../../$LIVE commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: a bare commit after a scratch commit still blocks in the live checkout" \
-  "R=\$(mktemp -d); git -C \$R commit -q --allow-empty -m x; git commit -q --allow-empty -m y" "$LIVE"
+  "r=\$(mktemp -d); git -C \$r commit -q --allow-empty -m x; git commit -q --allow-empty -m y" "$LIVE"
 check_bash 2 "TASK-561: git init inside the live checkout then -C into it still blocks" \
   "git init -q $LIVE/sub && git -C $LIVE/sub commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: an init'd scratch path does not excuse a different, unknown -C path" \
   "git init -q $TMP/a && git -C $TMP/b commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: cd into a mktemp -d var still falls back to the cwd and blocks" \
-  "R=\$(mktemp -d); cd \$R; git commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d); cd \$r; git commit -q --allow-empty -m x" "$LIVE"
 # Review of #1028: the binding is trusted only in a flat command, and only for names the
 # command text alone decides.
 check_bash 2 "TASK-561: TMPDIR written in the command makes a bare mktemp -d unknown" \
-  "TMPDIR=$LIVE; R=\$(mktemp -d); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "TMPDIR=$LIVE; r=\$(mktemp -d); git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: an abbreviated long option (--tmp=<live>) is not read as scratch" \
-  "R=\$(mktemp -d --tmp=$LIVE); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d --tmp=$LIVE); git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: an assignment inside a subshell is not trusted outside it" \
-  "( R=\$(mktemp -d) ); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "( r=\$(mktemp -d) ); git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: an assignment after && false is not trusted" \
-  "false && R=\$(mktemp -d); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "false && r=\$(mktemp -d); git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: an assignment inside an if is not trusted" \
-  "if test -n \"\$X\"; then R=\$(mktemp -d); fi; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "if test -n \"\$X\"; then r=\$(mktemp -d); fi; git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: a commit through the name before the assignment (deferred span) blocks" \
-  "echo \"\$(git -C \"\$R\" commit -q --allow-empty -m x)\"; R=\$(mktemp -d)" "$LIVE"
+  "echo \"\$(git -C \"\$r\" commit -q --allow-empty -m x)\"; r=\$(mktemp -d)" "$LIVE"
 check_bash 2 "TASK-561: mktemp -p into a directory that does not exist (mktemp fails) is not trusted" \
-  "R=\$(mktemp -d -p $TMP/no-such-dir); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d -p $TMP/no-such-dir); git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: an array-element write to the same name is not trusted" \
-  "R[0]=$LIVE; R=\$(mktemp -d); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "r[0]=$LIVE; r=\$(mktemp -d); git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: wait -p rebinding the name is not trusted" \
-  "R=\$(mktemp -d); wait -p R; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d); wait -p r; git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: source after the assignment is not trusted" \
-  "R=\$(mktemp -d); source f.sh; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d); source f.sh; git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: eval after the assignment is not trusted" \
-  "R=\$(mktemp -d); eval \"\$X\"; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d); eval \"\$X\"; git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: a .. component after the scratch var is not trusted" \
-  "R=\$(mktemp -d); git -C \$R/../x commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d); git -C \$r/../x commit -q --allow-empty -m x" "$LIVE"
 check_bash 0 "TASK-561: commit message words that look like control flow do not turn the binding off" \
-  "R=\$(mktemp -d); git init -q \$R; git -C \$R commit -q --allow-empty -m \"update for read of x\"" "$LIVE"
+  "r=\$(mktemp -d); git init -q \$r; git -C \$r commit -q --allow-empty -m \"update for read of x\"" "$LIVE"
 # Review of #1028, round 2: forms where the assignment runs in a subshell or mktemp fails
 # leave the name empty, and git -C "" means the cwd.
 check_bash 2 "TASK-561: a lone & after the assignment (background subshell) blocks" \
-  "R=\$(mktemp -d) & git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d) & git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: a lone | after the assignment (pipeline stage subshell) blocks" \
-  "R=\$(mktemp -d) | cat; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d) | cat; git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: a template with too few X's (mktemp fails) blocks" \
-  "R=\$(mktemp -d $TMP/noX); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d $TMP/noX); git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: -pd (d is the value of -p) blocks" \
-  "R=\$(mktemp -pd $TMP); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -pd $TMP); git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: a directory template under --tmpdir (mktemp fails) blocks" \
-  "R=\$(mktemp -d --tmpdir $TMP/x.XXXXXX); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d --tmpdir $TMP/x.XXXXXX); git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: two templates (mktemp fails) blocks" \
-  "R=\$(mktemp -d $TMP/a.XXXXXX $TMP/b.XXXXXX); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d $TMP/a.XXXXXX $TMP/b.XXXXXX); git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: git init --separate-git-dir <live .git> then -C the new path blocks" \
   "git init -q --separate-git-dir $LIVE/.git $TMP/sep && git -C $TMP/sep commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: git init --separate-git-dir=<live .git> then -C the new path blocks" \
   "git init -q --separate-git-dir=$LIVE/.git $TMP/sep2 && git -C $TMP/sep2 commit -q --allow-empty -m x" "$LIVE"
 check_bash 0 "TASK-561: a brace-form var in git init and -C allows" \
-  "R=\$(mktemp -d $TMP/gr.XXXXXX); git init -q \${R}; git -C \${R} commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d $TMP/gr.XXXXXX); git init -q \${r}; git -C \${r} commit -q --allow-empty -m x" "$LIVE"
 check_bash 0 "TASK-561: git init <path> && cd <path> && git commit allows" \
   "git init -q $TMP/lit2 && cd $TMP/lit2 && git commit -q --allow-empty -m x" "$LIVE"
 check_bash 0 "TASK-561: assignment chained with && to init and commit allows" \
-  "R=\$(mktemp -d $TMP/gr.XXXXXX) && git init -q \$R && git -C \$R commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d $TMP/gr.XXXXXX) && git init -q \$r && git -C \$r commit -q --allow-empty -m x" "$LIVE"
 
 # Review of #1028, round 3: an apostrophe must not pair quotes wrongly and hide a word.
 check_bash 2 "TASK-561: apostrophe inside a double-quoted string cannot hide unset" \
-  "R=\$(mktemp -d); echo \"it's \$HOME\"; unset R; echo 'ok'; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d); echo \"it's \$HOME\"; unset r; echo 'ok'; git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: apostrophe in a comment cannot hide source" \
-  "R=\$(mktemp -d)
+  "r=\$(mktemp -d)
 # don't reuse the old dir
 source ./env.sh
-echo 'ready'; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+echo 'ready'; git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: a brace-expanded template (two templates) blocks" \
-  "R=\$(mktemp -d $TMP/{a,b}.XXXXXX); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d $TMP/{a,b}.XXXXXX); git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: a quoted ~ template blocks" \
-  "R=\$(mktemp -d \"~/x.XXXXXX\"); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d \"~/x.XXXXXX\"); git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 
 # Review of #1028, round 4: a quoted or escaped command word, `;.`, a quoted ~ base, a PATH prefix.
 check_bash 2 "TASK-561: a quoted command word unset blocks" \
-  "R=\$(mktemp -d); \"unset\" R; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d); \"unset\" r; git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: a quoted command word source blocks" \
-  "R=\$(mktemp -d); 'source' ./env.sh; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d); 'source' ./env.sh; git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: a backslash command word blocks" \
-  "R=\$(mktemp -d); \\unset R; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d); \\unset r; git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: a dot directly after a semicolon blocks" \
-  "R=\$(mktemp -d);. ./env.sh; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d);. ./env.sh; git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: a quoted ~ -p base blocks" \
-  "R=\$(mktemp -d -p \"~/scratch\"); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d -p \"~/scratch\"); git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: a PATH prefix before the assignment blocks" \
-  "PATH=$TMP; R=\$(mktemp -d); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "PATH=$TMP; r=\$(mktemp -d); git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 
 # Review of #1028, round 5: judged on the walk's argv, a quote or escape inside a command word cannot hide it.
 check_bash 2 "TASK-561: un''set (quote inside the word) blocks" \
-  "R=\$(mktemp -d); un''set R; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d); un''set r; git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: un\\set (escape inside the word) blocks" \
-  "R=\$(mktemp -d); un\\set R; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d); un\\set r; git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: so\"urce\" blocks" \
-  "R=\$(mktemp -d); so\"urce\" ./env.sh; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d); so\"urce\" ./env.sh; git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: ! before a quoted unset blocks" \
-  "R=\$(mktemp -d); ! \"unset\" R; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d); ! \"unset\" r; git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: a redirection before a quoted unset blocks" \
-  "R=\$(mktemp -d); >/dev/null \"unset\" R; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d); >/dev/null \"unset\" r; git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: a quoted-value prefix before a quoted unset blocks" \
-  "R=\$(mktemp -d); X=\"a b\" \"unset\" R; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d); X=\"a b\" \"unset\" r; git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: an LD_PRELOAD prefix before the assignment blocks" \
-  "LD_PRELOAD=x; R=\$(mktemp -d); git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "LD_PRELOAD=x; r=\$(mktemp -d); git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 0 "TASK-561: a commit message with a quote after a separator still allows" \
-  "R=\$(mktemp -d $TMP/gr.XXXXXX); git init -q \$R; git -C \$R commit -q --allow-empty -m \"fix; 'quoted' part\"" "$LIVE"
+  "r=\$(mktemp -d $TMP/gr.XXXXXX); git init -q \$r; git -C \$r commit -q --allow-empty -m \"fix; 'quoted' part\"" "$LIVE"
 
 # Review of #1028, round 6: shell-managed names and the safe-command set.
 check_bash 2 "TASK-561: PWD as the bound name then cd . blocks" \
@@ -851,7 +851,7 @@ check_bash 2 "TASK-561: OLDPWD as the bound name then cd blocks" \
 check_bash 2 "TASK-561: RANDOM as the bound name blocks" \
   "RANDOM=\$(mktemp -d); git -C \"\$RANDOM\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: an ordinary helper command after the binding drops it" \
-  "R=\$(mktemp -d); cat /dev/null; git -C \"\$R\" commit -q --allow-empty -m x" "$LIVE"
+  "r=\$(mktemp -d); cat /dev/null; git -C \"\$r\" commit -q --allow-empty -m x" "$LIVE"
 
 # Review of #1028, round 7: more shell-managed names.
 check_bash 2 "TASK-561: _ as the bound name (last argument of the previous command) blocks" \
@@ -860,6 +860,9 @@ check_bash 2 "TASK-561: FUNCNAME as the bound name blocks" \
   "FUNCNAME=\$(mktemp -d); git -C \"\$FUNCNAME\" commit -q --allow-empty -m x" "$LIVE"
 check_bash 2 "TASK-561: DIRSTACK as the bound name blocks" \
   "DIRSTACK=\$(mktemp -d); git -C \"\$DIRSTACK\" commit -q --allow-empty -m x" "$LIVE"
+
+check_bash 2 "TASK-561: an upper-case bound name is refused (allow-list needs a lowercase letter)" \
+  "SCRATCH=\$(mktemp -d); git -C \$SCRATCH commit -q --allow-empty -m x" "$LIVE"
 
 echo "---"
 echo "$count cases"
