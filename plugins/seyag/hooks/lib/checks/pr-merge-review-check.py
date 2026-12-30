@@ -2025,10 +2025,13 @@ def check(payload_text):
         elif pr_edits_review_workflow == "true":
             header = "no review comment (most likely skipped itself)"
             detail = ("This PR changes " + review_workflow_path
-                      + ". A review action commonly skips\n"
-                      + "itself when the PR edits its own workflow file; "
-                        "confirm in the review job's\n"
-                      + "log before rerunning it.")
+                      + ". A review workflow commonly skips\n"
+                      + "itself when the PR edits its own file (a green "
+                        "'Review skipped' check holds\n"
+                      + "automerge on purpose for a hand merge); confirm "
+                        "in the review job's log and\n"
+                      + "run a fresh-context review before merging rather "
+                        "than rerunning it.")
         elif pr_author in ("app/dependabot", "dependabot[bot]"):
             header = ("no review comment (dependabot PRs are typically "
                       "skipped by the review workflow's author filter)")

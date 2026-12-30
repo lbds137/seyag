@@ -731,6 +731,9 @@ assert_stderr_has "…the header names the likely workflow self-skip" \
   'no review comment (most likely skipped itself)'
 assert_stderr_has "…the detail names the edited workflow file" \
   'This PR changes .github/workflows/claude-code-review.yml'
+assert_stderr_has "…the detail notes Review skipped" 'Review skipped'
+assert_stderr_has "…the detail notes automerge is held on purpose" 'automerge on purpose'
+assert_stderr_has "…the detail directs a fresh-context review" 'fresh-context review'
 assert_stderr_has "…and the reminder is still there" 'DEFAULT-BRANCH MERGE'
 SHIM_PR_EDITS_WORKFLOW='false'
 
