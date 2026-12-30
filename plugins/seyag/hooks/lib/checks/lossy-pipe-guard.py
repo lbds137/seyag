@@ -51,6 +51,41 @@ from shell_quotes import (
 )
 
 
+# Leading compound-keyword / opener helpers for loop-level pipe detection (`done | <filter>`).
+_LOOP_LEAD_PREFIX = re.compile(r"(?:\s+|\{(?=\s)|\(|!(?=\s))+")
+_LOOP_INTRO_KW = re.compile(r"(?i)(do|then|else|if|elif)(?![-\w=])(?=\s|$|\()")
+_LOOP_FOR_KW = re.compile(r"(?i)(for)(?![-\w=])(?=\s|$|\(\()")
+_LOOP_OPEN_KW = re.compile(r"(?i)(while|until|select)(?![-\w=])(?=\s|$)")
+_LOOP_DONE_KW = re.compile(r"(?i)(done)(?![-\w=])(?=\s|$|[<>|})#])")
+
+
+def _loop_stage_keywords(stage):
+    """Leading loop-structure keywords in one pipe stage: any `do`, then at most
+    one of `for`/`while`/`until`/`select`/`done`."""
+    kws = []
+    pos = 0
+    n = len(stage)
+    while pos < n:
+        m = _LOOP_LEAD_PREFIX.match(stage, pos)
+        if m:
+            pos = m.end()
+        if pos >= n:
+            break
+        mk = _LOOP_INTRO_KW.match(stage, pos)
+        if mk:
+            if mk.group(1).lower() == "do":
+                kws.append("do")
+            pos = mk.end()
+            continue
+        for pat in (_LOOP_FOR_KW, _LOOP_OPEN_KW, _LOOP_DONE_KW):
+            mk = pat.match(stage, pos)
+            if mk:
+                kws.append(mk.group(1).lower())
+                return kws
+        break
+    return kws
+
+
 def _scan(cmd):
     """The structural scan: returns "ok" or a "block:<rule>" token (the old
     heredoc printed the token and raised SystemExit to stop at the first
@@ -402,10 +437,17 @@ def _scan(cmd):
     STATE_TARGET = re.compile("(?i)" + "|".join(_state_parts)) if _state_parts else None
     
     # Rule 3's targets: project check/probe suites and test runners, anchored at an
-    # invocation position in the stage (stage start, after [;&|\n(] + whitespace, or
-    # after an env/runner prefix) so a token mentioned in argument position (after
-    # cat, wc, ls, grep, git log --) never matches. Disabled when
-    # SYG_LOSSY_PIPE_SUITES=0 (default on).
+    # invocation position in the stage (stage start, after [;&|\n(] + whitespace,
+    # compound-body introducers, or after an env/runner prefix) so a token
+    # mentioned in argument position (after cat, wc, ls, grep, git log --) never
+    # matches. Disabled when SYG_LOSSY_PIPE_SUITES=0 (default on).
+    # Compound-body introducers, group openers and pipeline negation that can
+    # precede an invoked suite or long-job runner at the start of a stage
+    # (never `for`/`select`/`in`, whose words are loop headers / word lists).
+    _STAGE_LEAD = (
+        r"(?:(?:do|then|else|if|elif|while|until)(?![-\w=])\s*"
+        r"|\{(?=\s)\s*|\(\s*|!(?=\s)\s*)*"
+    )
     SUITE_RUNNER = (
         r"(?:[A-Za-z_][A-Za-z0-9_]*=\S*"
         r"|env(?![-\w=])(?:\s+-+[^-\s]\S*)*"
@@ -423,7 +465,9 @@ def _scan(cmd):
         r"|cargo\s+test"
         r"|go\s+test"
     )
-    _SUITE_PREFIX = r"(?i)(?:^|[;&|\n(])\s*(?:" + SUITE_RUNNER + r"\s+)*(?<![-\w])(?:"
+    _SUITE_PREFIX = (
+        r"(?i)(?:^|[;&|\n(])\s*" + _STAGE_LEAD + r"(?:" + SUITE_RUNNER + r"\s+)*(?<![-\w])(?:"
+    )
     SUITE_TARGET = re.compile(
         _SUITE_PREFIX + _SUITE_FLAG_RUNNERS + r"|(?:(?:~|\$HOME|\$\{HOME\})/)?[A-Za-z0-9._/-]*\.probe\.sh" + r")(?![-\w])"
     )
@@ -462,7 +506,7 @@ def _scan(cmd):
         if _job_alias:
             _job_names.add(_job_alias)
     JOB_TARGET = re.compile(
-        r"(?i)(?:^|[;&|\n(])\s*(?:" + SUITE_RUNNER + r"\s+)*"
+        r"(?i)(?:^|[;&|\n(])\s*" + _STAGE_LEAD + r"(?:" + SUITE_RUNNER + r"\s+)*"
         r"(?<![-\w])(?:(?:~|\$HOME|\$\{HOME\})/)?(?:[A-Za-z0-9._/-]+/)?(?:"
         + "|".join(re.escape(n) for n in sorted(_job_names))
         + r")\s+run(?![-\w])"
@@ -543,8 +587,32 @@ def _scan(cmd):
         # interior scans need the same treatment or a `|&` stage escapes the lossy
         # match (stage_head strips only < / > redirects).
         text = text.replace("|&", "|")
-        for segment in re.split(r"&&|\|\||;|\n", text):
-            stages = segment.split("|")
+        segments = re.split(r"&&|\|\||;|\n", text)
+        seg_stages = [seg.split("|") for seg in segments]
+        loop_stack = []
+        for_header_stages = set()
+        stage_hits_cache = {}
+
+        def _stage_hits(s_idx, st_idx):
+            key = (s_idx, st_idx)
+            hits = stage_hits_cache.get(key)
+            if hits is not None:
+                return hits
+            stage = seg_stages[s_idx][st_idx]
+            if stage.lstrip().startswith("#"):
+                hits = set()
+            else:
+                hits = set()
+                for target, _lossy, name in RULES:
+                    if not target.search(stage):
+                        continue
+                    if name == "suite" and suite_info_read(stage):
+                        continue
+                    hits.add(name)
+            stage_hits_cache[key] = hits
+            return hits
+
+        for seg_idx, stages in enumerate(seg_stages):
             for i, stage in enumerate(stages[:-1]):
                 for target, lossy, name in RULES:
                     hit = target.search(stage) or (outer and SPAN_TARGET_HITS.get(name, False))
@@ -552,6 +620,51 @@ def _scan(cmd):
                         continue
                     if hit and any(lossy.match(stage_head(later)) for later in stages[i + 1 :]):
                         return name
+            for st_idx, stage in enumerate(stages):
+                for kw in _loop_stage_keywords(stage):
+                    if kw in ("for", "while", "until", "select"):
+                        loop_stack.append(
+                            {"kind": kw, "head": seg_idx, "head_stage": st_idx, "do": None}
+                        )
+                    elif kw == "do":
+                        if loop_stack and loop_stack[-1]["do"] is None:
+                            top = loop_stack[-1]
+                            top["do"] = seg_idx
+                            if top["kind"] in ("for", "select"):
+                                for h_seg in range(top["head"], seg_idx):
+                                    h_start = top["head_stage"] if h_seg == top["head"] else 0
+                                    for h_st in range(h_start, len(seg_stages[h_seg])):
+                                        for_header_stages.add((h_seg, h_st))
+                    elif kw == "done":
+                        if loop_stack:
+                            loop = loop_stack.pop()
+                            if loop["do"] is not None and st_idx < len(stages) - 1:
+                                later_heads = [stage_head(later) for later in stages[st_idx + 1 :]]
+                                lossy_rules = [
+                                    name
+                                    for _t, lossy, name in RULES
+                                    if any(lossy.match(lh) for lh in later_heads)
+                                ]
+                                if lossy_rules:
+                                    scan_start = (
+                                        loop["do"]
+                                        if loop["kind"] in ("for", "select")
+                                        else loop["head"]
+                                    )
+                                    body_hits = set()
+                                    for b_seg in range(scan_start, seg_idx):
+                                        b_start = (
+                                            loop["head_stage"]
+                                            if b_seg == scan_start and loop["kind"] not in ("for", "select")
+                                            else 0
+                                        )
+                                        for b_st in range(b_start, len(seg_stages[b_seg])):
+                                            if (b_seg, b_st) in for_header_stages:
+                                                continue
+                                            body_hits.update(_stage_hits(b_seg, b_st))
+                                    for name in lossy_rules:
+                                        if name in body_hits:
+                                            return name
         return None
     
     

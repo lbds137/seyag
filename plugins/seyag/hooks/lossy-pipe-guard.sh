@@ -206,8 +206,12 @@
 # predicate as the block message says.
 #
 # Scope is deliberately narrow: only a PIPE attached to the TARGET's own
-# pipeline segment blocks. `&&` chaining, heredoc -m bodies, redirections, and
-# pipes on other segments of a compound command all pass through.
+# pipeline segment or to a loop (`for`/`while`/`until`/`select ... done |
+# <filter>`) holding a target in its body blocks; suite and long-job runners
+# behind leading compound keywords (`do`/`then`/`else`/`if`/`elif`/`while`/
+# `until`/`{`/`(`/ `!`) are matched. `&&` chaining, heredoc -m bodies,
+# redirections, and pipes on other segments of a compound command all pass
+# through.
 #
 # KNOWN GAP, threat-model boundary: an escaped TARGET name defeats the raw
 # bash pre-filter before python ever runs. The scanner now unescapes correctly,

@@ -868,7 +868,44 @@ run 0 "job: runner words in a quoted for-list item, loop body pipes an echo" 'fo
 run 0 "job: runner words in a quoted -d argument, unrelated command piped" 'backlog task create "t" -d "the long-job run runner named in text" | head -3'
 run 0 "job: runner words in a quoted echo argument piped to head" 'echo "long-job run x -- a" | head -1'
 run 2 "job: a real runner after an unrelated command still blocks" 'echo hi; long-job run x -- a | head -1'
-# A runner piped to a filter inside a loop body passes today: filed as TASK-652, no row here.
+# TASK-652: judge runners inside loop/compound bodies and loop-level pipes (`done | <lossy>`).
+# AC #1: inside loop / compound body
+run 2 "job: a real runner in a for-loop body piped to a filter blocks" 'for c in a b; do long-job run x -- $c | tail -1; done'
+run 2 "job: runner in a while-loop body piped to grep blocks" 'while read -r c; do long-job run x -- $c | grep FAIL; done'
+run 2 "job: runner in an if-then body piped to tail blocks" 'if true; then long-job run x -- a | tail -1; fi'
+run 2 "job: runner in a brace group piped to tail blocks" '{ long-job run x -- a | tail -1; }'
+run 2 "job: negated runner piped to tail blocks" '! long-job run x -- a | tail -1'
+run_jobs "jobrun run" 2 "job: alias in a for-loop body piped to tail blocks" 'for c in a b; do jobrun run x -- $c | tail -1; done'
+run 2 "check-suite: pytest in a for-loop body piped to tail blocks" 'for t in a b; do pytest $t | tail -5; done'
+run 0 "check-suite help read: pytest --help in a for-loop body piped to head passes" 'for t in a b; do pytest --help | head -5; done'
+run 0 "job: echo mentioning runner inside a for-loop body passes" 'for c in a b; do echo long-job run | grep run; done'
+run 0 "job: do_tool mentioning runner passes (word boundary)" 'do_tool long-job run | tail -1'
+# AC #2: loop-level pipe (`done | <lossy>`)
+run 2 "job: for-loop with runner in body piped to tail blocks" 'for c in a b; do long-job run x -- $c; done | tail -1'
+run 2 "job: multi-line for-loop with runner piped to tail blocks" $'for c in a b; do\n  long-job run x -- $c\ndone | tail -1'
+run 2 "job: for-loop with runner piped via |& blocks" 'for c in a b; do long-job run x -- $c; done |& tail -1'
+run 2 "job: for-loop with runner, done 2>&1 piped to grep blocks" 'for c in a b; do long-job run x -- $c; done 2>&1 | grep FAIL'
+run 2 "job: for-loop with runner piped through pass-through to tail blocks" 'for c in a b; do long-job run x -- $c; done | cat | tail -1'
+run 2 "job: c-style for-loop with runner piped to head blocks" 'for ((i=0; i<3; i++)); do long-job run x -- $i; done | head -5'
+run 2 "job: piped-in while-read loop with runner piped to tail blocks" 'cat list | while read -r c; do long-job run x -- $c; done | tail -1'
+run 2 "job: nested loop outer piped to tail blocks" 'for a in 1; do for b in 2; do long-job run x -- $b; done; done | tail -1'
+run 2 "job: loop inside command substitution piped to tail blocks" 'x=$(for c in a b; do long-job run x -- $c; done | tail -1)'
+run_jobs "jobrun run" 2 "job: alias inside piped for-loop blocks" 'for c in a b; do jobrun run x -- $c; done | tail -1'
+run 2 "git: for-loop with git push piped to tail blocks" 'for b in a b; do git push origin $b; done | tail -1'
+run 2 "gh: for-loop with gh pr view piped to tail blocks" 'for n in 1 2; do gh pr view $n; done | tail -1'
+run 0 "gh: for-loop with gh pr view piped to grep passes (predicate)" 'for n in 1 2; do gh pr view $n; done | grep title'
+run 2 "check-suite: for-loop with pytest piped to tail blocks" 'for t in a b; do pytest $t; done | tail -5'
+run 0 "check-suite: for-loop with pytest piped to grep passes (predicate)" 'for t in a b; do pytest $t; done | grep FAIL'
+run 0 "check-suite: for-loop with pytest --help piped to head passes" 'for t in a b; do pytest --help; done | head -5'
+run 0 "job: unpiped for-loop with runner passes" 'for c in a b; do long-job run x -- $c; done'
+run 0 "job: for-loop with runner piped to pass-through cat passes" 'for c in a b; do long-job run x -- $c; done | cat'
+run 0 "job: unpiped runner before unrelated piped loop passes" 'long-job run x -- a; for c in 1 2; do echo $c; done | tail -1'
+run 0 "job: unpiped inner loop before unrelated piped loop passes" 'for a in 1; do long-job run x -- $a; done; for c in 1 2; do echo $c; done | tail -1'
+run 0 "job: quoted runner words in for-list of piped loop passes" 'for c in "long-job run x -- a && b" "y"; do echo "$c"; done | head -1'
+run 0 "job: unquoted runner words in for-list of piped loop passes" 'for c in long-job run; do echo $c; done | tail -1'
+run 0 "git: unquoted git push in nested for-list of piped loop passes" 'for a in 1; do for b in git push; do echo $b; done; done | tail -1'
+run 0 "git: commented git push in piped loop body passes" $'for c in a b; do\n  # git push origin main\n  echo "$c"\ndone | tail -1'
+run 0 "job: echo done inside piped loop with no runner passes" 'for c in a b; do echo done; done | tail -1'
 run 0 "job: alias not armed when SYG_LONG_JOB_CMD unset" 'jobrun run x -- y | tail'
 # SYG_LOSSY_PIPE_JOBS=0 disables the job family while leaving the others on.
 printf '%s' 'long-job run x -- y | tail' \
@@ -897,6 +934,15 @@ if [ $? -eq 2 ]; then
   printf 'PASS  (exit 2)  SYG_LOSSY_PIPE_JOBS=0 keeps the git rule blocking\n'
 else
   printf 'FAIL  SYG_LOSSY_PIPE_JOBS=0 must not disable the git rule\n'
+  FAILURES=$((FAILURES + 1))
+fi
+printf '%s' 'for c in a b; do long-job run x -- $c; done | tail -1' \
+  | jq -Rs '{tool_name:"Bash",tool_input:{command:.}}' \
+  | SYG_LOSSY_PIPE_JOBS=0 "$HOOK" >/dev/null 2>&1
+if [ $? -eq 0 ]; then
+  printf 'PASS  (exit 0)  SYG_LOSSY_PIPE_JOBS=0 disables loop-piped job rule\n'
+else
+  printf 'FAIL  SYG_LOSSY_PIPE_JOBS=0 should allow loop-piped long-job run truncation\n'
   FAILURES=$((FAILURES + 1))
 fi
 
