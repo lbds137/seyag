@@ -312,4 +312,54 @@ assert_silent "SYG_ROLE_HEADLESS=1 stays silent above threshold"
 SYG_ROLE_HEADLESS=0 run_hook headless-zero "$T"
 assert_fires "SYG_ROLE_HEADLESS=0 fires normally (control)" "~600k tokens"
 
+# ---- Case 19: raw and converted agy transcripts (soft tier only, TASK-633) --
+agy_planner_line() { # $1 input, $2 cache_read, $3 output, $4 model
+    jq -nc --argjson i "$1" --argjson r "$2" --argjson o "$3" --arg m "$4" \
+        '{step_index: 1, type: "PLANNER_RESPONSE", source: "MODEL", model: $m, input_tokens: $i, cache_read_tokens: $r, output_tokens: $o}'
+}
+T="$TMPDIR_PROBE/agy-below.jsonl"
+{ agy_planner_line 50000 249999 500 gemini-4-neon-high; } >"$T"
+run_hook agy-below "$T"
+assert_silent "agy raw PLANNER_RESPONSE at 299,999 stays silent (boundary, below)"
+
+T="$TMPDIR_PROBE/agy-above.jsonl"
+{ agy_planner_line 50001 250000 500 gemini-4-neon-high; } >"$T"
+run_hook agy-above "$T"
+assert_fires "agy raw PLANNER_RESPONSE at 300,001 fires with model" "~300k tokens"
+[[ "$OUT" == *"threshold 300k, gemini-4-neon-high"* ]] && echo "ok: agy raw banner names threshold and model" || {
+    echo "FAIL: agy raw banner missing 'threshold 300k, gemini-4-neon-high'"
+    fail=1
+}
+
+T="$TMPDIR_PROBE/agy-cp-tail.jsonl"
+{ agy_planner_line 50000 350000 500 gemini-4-neon-high; jq -nc '{step_index: 2, type: "CHECKPOINT", source: "SYSTEM"}'; } >"$T"
+run_hook agy-cp-tail "$T"
+assert_silent "agy trailing CHECKPOINT stays silent"
+
+T="$TMPDIR_PROBE/agy-cp-after.jsonl"
+{ jq -nc '{step_index: 1, type: "CHECKPOINT", source: "SYSTEM"}'; agy_planner_line 50000 300000 500 gemini-4-neon-high; } >"$T"
+run_hook agy-cp-after "$T"
+assert_fires "agy PLANNER_RESPONSE after CHECKPOINT fires" "~350k tokens"
+
+AGY_STATE="$TMPDIR_PROBE/agy-state"
+mkdir -m 700 "$AGY_STATE"
+T_RAW="$TMPDIR_PROBE/agy-hard-raw.jsonl"
+{ agy_planner_line 50000 300000 500 gemini-4-neon-high; } >"$T_RAW"
+SYG_STATE_DIR="$AGY_STATE" SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS='*/handoff/*' \
+    run_hook agy-hard-raw "$T_RAW"
+assert_fires "agy raw over SYG_CONTEXT_BLOCK emits soft CONTEXT SIZE banner (never hard tier)" "~350k tokens"
+[ ! -e "$AGY_STATE/context-block-$SESSION_PREFIX-agy-hard-raw" ] && echo "ok: agy raw did not arm context-block marker" || {
+    echo "FAIL: agy raw armed context-block marker"
+    fail=1
+}
+T_CONV="$TMPDIR_PROBE/agy-hard-conv.jsonl"
+jq -nc '{type: "assistant", agyStep: 5, message: {model: "gemini-4-neon-high", usage: {input_tokens: 50000, cache_read_input_tokens: 300000, output_tokens: 500}}}' >"$T_CONV"
+SYG_STATE_DIR="$AGY_STATE" SYG_CONTEXT_BLOCK=250000 SYG_CONTEXT_BLOCK_PATHS='*/handoff/*' \
+    run_hook agy-hard-conv "$T_CONV"
+assert_fires "agy converted (agyStep) over SYG_CONTEXT_BLOCK emits soft banner (never hard tier)" "~350k tokens"
+[ ! -e "$AGY_STATE/context-block-$SESSION_PREFIX-agy-hard-conv" ] && echo "ok: agy converted did not arm context-block marker" || {
+    echo "FAIL: agy converted armed context-block marker"
+    fail=1
+}
+
 exit $fail

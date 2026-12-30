@@ -22,7 +22,9 @@
 #   With `compact-notice` (inside `rules`) it first says the session just compacted,
 #   from the trigger file compact-trigger wrote at PreCompact; auto adds a systemMessage.
 #   Then `compact-streak` adds one line, once per session, to name /clear when the last
-#   three compactions were each followed by fewer than 10 calls.
+#   three compactions were each followed by fewer than 10 calls. (Ruled out on
+#   agy, TASK-633: SessionStart fires only at startup, never on CHECKPOINT
+#   compaction, so the `compact` branch never runs there.)
 # - startup / clear / compact: appends the memory-gate (SYG_MEM_GATE_CMD),
 #   long-job runner (SYG_LONG_JOB_CMD), cross-family reviewer route
 #   (SYG_CROSS_REVIEW_CMD), model/usage posture (SYG_POSTURE_CMD),

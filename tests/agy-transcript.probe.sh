@@ -26,6 +26,7 @@ lib = os.environ["LIB"]
 tmp = os.environ["TMP"]
 sys.path.insert(0, lib)
 import agy_transcript as at  # noqa: E402
+import handback_tasks  # noqa: E402
 import turn_scan  # noqa: E402
 
 failed = 0
@@ -66,7 +67,7 @@ def generic(i, content="result", **extra):
 def results(recs):
     out = []
     for r in recs:
-        c = r["message"]["content"]
+        c = r.get("message", {}).get("content")
         if r["type"] == "user" and isinstance(c, list):
             out += [b for b in c if b.get("type") == "tool_result"]
     return out
@@ -419,6 +420,10 @@ ask_ok = "Created At: 2026-01-01T00:00:00Z\nCompleted At: 2026-01-01T00:01:00Z\n
 ask_res = at.parse_ask_answers(ask_ok)
 row("17. parse_ask_answers parses Created At, Completed At, and multi-line A1..A2 answers",
     ask_res == ("2026-01-01T00:01:00Z", [(1, "first\ncont"), (2, "second")]), ask_res)
+ask_dur = "Created At: 2026-01-01T00:00:00Z\nCompleted At: 2026-01-01T00:01:56Z\nDuration: 1m56s\n\nA1: yes"
+ask_dur_res = at.parse_ask_answers(ask_dur)
+row("17. parse_ask_answers accepts optional Duration header between Completed At and A1",
+    ask_dur_res == ("2026-01-01T00:01:56Z", [(1, "yes")]), ask_dur_res)
 ask_skip = "Created At: 2026-01-01T00:00:00Z\nCompleted At: 2026-01-01T00:02:00Z\nA1: User Skipped\nA2: "
 ask_skip_res = at.parse_ask_answers(ask_skip)
 row("17. parse_ask_answers preserves User Skipped and blank answers for caller filtering",
@@ -485,6 +490,115 @@ row("19. a resumed convert still dates the answer by Completed At",
 recs19f, _ = at.convert_records([res19], {"pending": ["agy-1-0"]})
 row("19. a state without ask ids pairs the result and keeps created_at",
     len(recs19f) == 1 and recs19f[0].get("timestamp") == "2026-01-01T00:01:00Z", recs19f)
+
+# 20. PLANNER_RESPONSE model/usage and CHECKPOINT -> compact_boundary (TASK-633)
+p20 = planner(1, content="ok")
+p20.update({"model": "gemini-4-neon-high", "input_tokens": 1200, "cache_read_tokens": 3400, "output_tokens": 250})
+p20_bad = planner(2, content="bad")
+p20_bad.update({"model": "  ", "input_tokens": -5, "cache_read_tokens": True, "output_tokens": "9"})
+p20_part = planner(3, content="part")
+p20_part.update({"input_tokens": 0, "cache_read_tokens": -1})
+p20_pend = planner(4, calls=[{"name": "run_command", "args": {"CommandLine": "sleep 1"}}])
+cp20 = {"step_index": 5, "type": "CHECKPOINT", "source": "SYSTEM", "content": "# Resuming", "created_at": "2026-01-01T00:05:00Z"}
+gen20_after = generic(6, "stale")
+recs20, st20 = at.convert_records([p20, p20_bad, p20_part, p20_pend, cp20, gen20_after], None)
+row("20. PLANNER_RESPONSE copies model and token usage to message.model/message.usage",
+    recs20[0]["message"].get("model") == "gemini-4-neon-high"
+    and recs20[0]["message"].get("usage") == {
+        "input_tokens": 1200, "cache_read_input_tokens": 3400, "output_tokens": 250
+    }, recs20[0])
+row("20. invalid/blank model and negative/bool/string token fields are omitted",
+    "model" not in recs20[1]["message"] and "usage" not in recs20[1]["message"], recs20[1])
+row("20. zero input_tokens is kept while invalid sibling is omitted",
+    recs20[2]["message"].get("usage") == {"input_tokens": 0}, recs20[2])
+row("20. CHECKPOINT emits compact_boundary with agyStep/timestamp and clears pending",
+    recs20[4] == {"type": "system", "subtype": "compact_boundary", "agyStep": 5, "timestamp": "2026-01-01T00:05:00Z"}
+    and len(recs20) == 5 and st20["pending"] == [], (recs20[4:], st20))
+
+# 21. Background task launch & completion/cancellation for handback_tasks (TASK-633)
+bg_launch_msg = (
+    "Created At: 2026-01-01T00:00:01Z\n"
+    "Tool is running as a background task with task id: conv-bg/task-1\n"
+    "Task Description: long cmd"
+)
+bg_done_msg = (
+    "The following is a <SYSTEM_MESSAGE>\n"
+    "[Message] timestamp=2026-01-01T00:01:00Z sender=conv-bg/task-1 priority=MESSAGE_PRIORITY_HIGH "
+    'content=Task id "conv-bg/task-1" finished with result:\nok'
+)
+bg_cancel_msg = (
+    "[Message] timestamp=2026-01-01T00:02:00Z sender=conv-bg/task-2 priority=MESSAGE_PRIORITY_LOW "
+    'content=Task id "conv-bg/task-2" was canceled with result:\ncanceled'
+)
+steps21_open = [
+    user(0, "start job"),
+    planner(1, calls=[{"name": "run_command", "args": {"CommandLine": "build"}}]),
+    generic(2, bg_launch_msg, status="RUNNING"),
+    planner(3, content="Running."),
+]
+recs21_open, _ = at.convert_records(steps21_open, None)
+row("21. RUNNING run_command emits toolUseResult.backgroundTaskId and is live",
+    recs21_open[2].get("toolUseResult") == {"backgroundTaskId": "conv-bg/task-1"}
+    and handback_tasks.live_task_ids(recs21_open) == ["conv-bg/task-1"],
+    (recs21_open[2], handback_tasks.live_task_ids(recs21_open)))
+recs21_done, _ = at.convert_records(
+    steps21_open + [{"step_index": 4, "type": "SYSTEM_MESSAGE", "source": "SYSTEM", "content": bg_done_msg}],
+    None,
+)
+row("21. SYSTEM_MESSAGE finished emits queued_command attachment, ends live task, keeps current_turn",
+    recs21_done[-1]["type"] == "attachment"
+    and recs21_done[-1]["attachment"]["type"] == "queued_command"
+    and recs21_done[-1]["attachment"]["origin"] == {"kind": "task-notification"}
+    and handback_tasks.live_task_ids(recs21_done) == []
+    and turn_scan.current_turn(recs21_done)[0]["message"]["content"][0]["text"] == "start job",
+    recs21_done[-1])
+# Canceled task also ends liveness.
+recs21_cancel, _ = at.convert_records([
+    user(0, "start job 2"),
+    planner(1, calls=[{"name": "run_command", "args": {"CommandLine": "build2"}}]),
+    generic(2, bg_launch_msg.replace("task-1", "task-2"), status="RUNNING"),
+    {"step_index": 3, "type": "SYSTEM_MESSAGE", "source": "SYSTEM", "content": bg_cancel_msg},
+], None)
+row("21. SYSTEM_MESSAGE was canceled ends live task",
+    handback_tasks.live_task_ids(recs21_cancel) == [], recs21_cancel)
+# DONE run_command echoing phrase and RUNNING schedule emit no toolUseResult.
+recs21_non = at.convert_records([
+    user(0, "echo"),
+    planner(1, calls=[
+        {"name": "run_command", "args": {"CommandLine": "echo phrase"}},
+        {"name": "schedule", "args": {"DurationSeconds": 60, "Prompt": "ping"}},
+    ]),
+    generic(2, bg_launch_msg, status="DONE"),
+    generic(3, bg_launch_msg.replace("task-1", "task-3"), status="RUNNING"),
+], None)[0]
+row("21. DONE run_command and RUNNING schedule emit no backgroundTaskId",
+    all("toolUseResult" not in r for r in recs21_non)
+    and handback_tasks.live_task_ids(recs21_non) == [], recs21_non)
+# SYSTEM_MESSAGE does not clear pending tool ids.
+recs21_pend, st21_pend = at.convert_records([
+    user(0, "pending"),
+    planner(1, calls=[{"name": "run_command", "args": {"CommandLine": "x"}}]),
+    {"step_index": 2, "type": "SYSTEM_MESSAGE", "source": "SYSTEM", "content": bg_done_msg},
+    generic(3, "paired"),
+], None)
+row("21. SYSTEM_MESSAGE does not clear pending tool_use ids",
+    len(results(recs21_pend)) == 1 and st21_pend["pending"] == [], (recs21_pend, st21_pend))
+# Resumed convert_file preserves bash pending state across calls.
+src21 = os.path.join(tmp, "s21.jsonl")
+out21 = os.path.join(tmp, "s21.out")
+st21 = os.path.join(tmp, "s21.state")
+write_src(src21, [user(0, "inc"), planner(1, calls=[{"name": "run_command", "args": {"CommandLine": "bg"}}])])
+at.convert_file(src21, out21, st21)
+with open(src21, "a", encoding="utf-8") as fh:
+    fh.write(json.dumps(generic(2, bg_launch_msg, status="RUNNING")) + "\n")
+at.convert_file(src21, out21, st21)
+live21_mid = handback_tasks.live_task_ids(read_out(out21))
+with open(src21, "a", encoding="utf-8") as fh:
+    fh.write(json.dumps({"step_index": 3, "type": "SYSTEM_MESSAGE", "source": "SYSTEM", "content": bg_done_msg}) + "\n")
+at.convert_file(src21, out21, st21)
+live21_end = handback_tasks.live_task_ids(read_out(out21))
+row("21. incremental convert_file preserves bash pending state through launch and completion",
+    live21_mid == ["conv-bg/task-1"] and live21_end == [], (live21_mid, live21_end))
 
 sys.exit(failed)
 PYEOF
