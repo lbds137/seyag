@@ -18,7 +18,7 @@ ordinal: 600000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-the coordinator ruling, relayed 2026-12-25. Observed case (public facts of this repo): TASK-596 shipped in 0.12.7 — its CHANGELOG section and the #972 merge are on main — yet its card on main stayed `status: In Progress` with 0 of 4 boxes ticked. Nothing noticed, because nothing tests a PR's card claims against the card files it carries.
+The coordinator ruling, relayed 2026-12-25. Observed case (public facts of this repo): TASK-596 shipped in 0.12.7 — its CHANGELOG section and the #972 merge are on main — yet its card on main stayed `status: In Progress` with 0 of 4 boxes ticked. Nothing noticed, because nothing tests a PR's card claims against the card files it carries.
 
 Absence verification: `skills/backlog-md/SKILL.md:86` states "the move to Done rides the unit's PR as usual" with no mechanism behind it. Searched `pr-open`, `backlog-lint` and the backlog-md skill (variants: claim/card/Done/fate; positive control: the SKILL.md:86 line): nothing checks a claimed card's fate against its PR.
 

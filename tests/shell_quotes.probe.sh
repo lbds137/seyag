@@ -1,6 +1,6 @@
 #!/bin/bash
 # Direct unit cases for plugins/seyag/hooks/lib/shell_quotes.py, ported from
-# The source project's shellQuotes.test.ts. The cases live in tests/shell_quotes_cases.py.
+# the source project's shellQuotes.test.ts. The cases live in tests/shell_quotes_cases.py.
 # Usage: tests/shell_quotes.probe.sh   (from anywhere)
 # SHELL_QUOTES_LIB_DIR overrides the library directory (positive-control use).
 

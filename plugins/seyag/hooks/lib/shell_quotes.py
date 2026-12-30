@@ -1990,7 +1990,7 @@ _WORD_SEPARATORS = ";&|\n()"
 # git commit -m x"` yielded no segments at all, so a blocking consumer saw
 # nothing to assess. Spelled to match the assignment class the consuming
 # hooks' own bypass patterns already use (`ASSIGNMENTS` in
-# The source project's board-commit-branch-gate.sh).
+# the source project's board-commit-branch-gate.sh).
 _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 # Recursion bound for wrappers nested inside wrappers, matching the intent of

@@ -181,7 +181,7 @@ that cannot sanction its own refresh invites hand-edited JSON.
 *Rejected — TS tooling package*: no TS build in seyag (the worktree-transfer port
 established the interpreter-rewrite rule).
 *Declined (council, recorded): renaming the bin `size-ratchet`* — cosmetic;
-source-project-continuity naming wins.
+the source project's continuity naming wins.
 
 ### D2 — Surfaces (v1): `rules`, `claude-md`, `descriptions`
 
@@ -310,7 +310,7 @@ owner ruled OBSOLETE 2026-10-28/29 on both channels):
    observed live].
 2. The residual gap (the model sees the list and still doesn't invoke — the
    ~20% figure's actual meaning) is real, but the hook is the wrong lever for
-   it: an always-on UserPromptSubmit hook at source-project-measured ~97–213 ms per
+   it: an always-on UserPromptSubmit hook at measured in the source project ~97–213 ms per
    prompt (that environment's number, not seyag-measured — labeled as such)
    buys a per-prompt banner machine-wide. The cheaper levers are description
    quality and rules-text triggers, which seyag already uses.

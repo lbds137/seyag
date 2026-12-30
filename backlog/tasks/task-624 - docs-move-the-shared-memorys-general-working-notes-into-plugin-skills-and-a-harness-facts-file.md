@@ -24,7 +24,7 @@ Peer request (the coordinator, 2026-12-27). Nine sections of ready text, each na
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [x] #1 Each of the nine sections is landed or dropped with a reason
-- [x] #2 the coordinator has the landed and dropped list after merge
+- [x] #2 The coordinator has the landed and dropped list after merge
 <!-- AC:END -->
 
 ## Final Summary

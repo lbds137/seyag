@@ -24,7 +24,7 @@ Implementation follows § Phasing; this PR carries the artifact only.
 ## Grounding provenance
 
 Four read-only lenses completed 2026-10-29, all claims line-cited in-session
-against: The source project's `develop-code-commit-guard.sh` (1201L) + its probe (1696L) +
+against: the source project's `develop-code-commit-guard.sh` (1201L) + its probe (1696L) +
 `board-commit-branch-gate.sh` (696L) + probe (1460L) + `lib/branch_switch.py`
 (867L) + `branch_switch_test.py` (959L, 205-row rule table) +
 `lib/commit_location.sh` (141L, literal-free) + `lib/shell_quotes.py` (851L) +
