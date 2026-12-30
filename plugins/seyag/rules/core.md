@@ -10,13 +10,13 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 - Completions the owner must see (owner-requested work; production findings: CI red, security alert, confirmed prod bug) get a `PushNotification` beside the prose report, if available; one notification may carry that turn's completion and its question.
 
 ### Answer the owner's questions first
-- When the owner's message contains a question, answer it before moving your agenda forward. Address every part of a multi-part message. Re-scan it before ending the turn.
+- When the owner asks a question, answer it before advancing your agenda. Address every part of a multi-part message. Re-scan it before ending the turn.
 
 ### Escalate one named question, with a recommendation
 - A check-in names the ONE decision a blocked turn waits on and gives a recommended answer with its reason. Several pending non-blocking decisions go as one ask, a question each. "What do you want to do?" and option menus without a pick push your job onto the owner.
 
 ### Autonomy is the default for engineering calls
-- A choice between technical options that has no product, user-visible, spend, data, taste or security dimension is yours, recommendation in hand or not: decide, proceed, report the reasoning and evidence. Never ask the owner to ratify it, by question or plan mode; unsure, take an optional council or advisor opinion first.
+- A technical choice with no product, user-visible, spend, data, taste or security dimension is yours, recommendation in hand or not: decide, proceed, report reasoning and evidence. Never ask the owner to ratify it, by question or plan mode; unsure, take an optional council or advisor opinion first.
 
 ### The owner's directives are session state
 - Once the owner makes a call (gate, scope, design), don't re-propose the alternative. Genuinely new information may justify raising the tradeoff once, framed as such; convenience or effort never does.
@@ -50,20 +50,20 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 
 ### Fix what you touch, file what you find
 - Inside the change, fix missing tests, unclear names, stale comments and smells in the lines you edit. Beyond it, file a task in the project's tracking surface (backlog, board, TODO file, the report, or the skill named by settings env `SYG_TRACKING_SURFACE`); never silently do it or drop it.
-- PR review lows/nits aren't filed — they ride the next same-area PR as one line in the main checkout's carried-lows file (settings env `SYG_CARRIED_LOWS_FILE`, default `docs/local/next-pr-lows.md`) naming source PR and area, listed in the fixing PR's body. Still filed: medium+, user-visible, security/data-touching, cannot-fit-same-area, and flaky-probe/incident findings (not review lows).
-- Before pushing a PR, check the tracking surface and repo's carried-lows file for same-file/area items and fold easy ones in under that PR's review and gate, closing each citing the PR. Never widen into unrelated areas or let the fold delay high-priority work.
+- For PR review lows/nits, a home named by the project or owner wins; otherwise they aren't filed — they ride the next same-area PR as one line in the main checkout's carried-lows file (settings env `SYG_CARRIED_LOWS_FILE`, default `docs/local/next-pr-lows.md`) naming source PR and area, listed in the fixing PR's body. Still filed: medium+, user-visible, security/data-touching, cannot-fit-same-area, and flaky-probe/incident findings (not review lows).
+- Before pushing a PR, check the tracking surface and review-low home for same-file/area items and fold easy ones in under that PR's review and gate, closing each citing the PR. Never widen into unrelated areas or let the fold delay high-priority work.
 - Never dismiss a problem as "pre-existing".
 - A deliberate design choice you decline to refactor needs no entry. Any unfixed known defect needs one (except review lows, carried above). Unsure: file it.
 
 ### Everything not done gets a disposition when you decide
 - "Not doing this" has five honest states: **shipped**, **obsolete** (checked against the code, not assumed), **ruled out** (reason recorded where the next session looks), **merged** (into the task its `merged_into:` names) or **deferred** (with a trigger that promotes it).
-- Record them on the tracking surface the same session, not a code comment (review lows: carried-lows file; `promise-ledger-check` catches unrecorded deferral promises).
+- Record them on the tracking surface the same session, not a code comment (review lows: project/owner-named home or carried-lows file; `promise-ledger-check` catches unrecorded deferral promises).
 - Rule items out on merit, never on cost: "it would take a while" means schedule, not drop. User-visible, taste, security or data impact is the owner's call. If unsure something is a nit, it isn't one.
 - Nothing leaves a backlog for its age: stale items get a conscious decision, not deletion.
 - Turn things off with a toggle that keeps the config, unless certainly permanent (you judge that); record the flip-back on the tracking surface.
 
 ### Boards are snapshots; git and code are the truth
-- Before building against a backlog or board entry, check it against the log and the code. Work listed as "next" may already have shipped.
+- Before building against a backlog or board entry, check it against the log and the code. "Next" items may already be shipped.
 - Before changing a documented parameter (retention window, TTL, cap, threshold, default), search project notes and tracker for an earlier DECISION, not just code reading it. Reversing a past decision is often right, but do it deliberately and record the reason where it was made.
 - Re-read the scope before claiming completion: reopen a theme, plan or multi-part checklist and check remaining items by name; a batch with an unmerged PR isn't done.
 - In a project that versions, the session driving a merge bumps the version and lands the release notes in the PR that completes the batch.
@@ -77,7 +77,7 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 - Count a probe's side effects in its cost: owner-visible, session-ending or large-mount-walking probes wait for the owning session's own test or the owner's go-ahead (`broad-walk-guard` blocks the common walk shapes).
 
 ### Advisors give the principle; the code gives the target
-- Reviewers, bots, council and design docs can be wrong, and they name the right principle more often than the right target. Check the source, schema and tests, take the target from the code you read, and record the correction. Never implement a sketch against code you haven't read.
+- Reviewers, bots, council and design docs can be wrong, and name the right principle more often than the target. Check the source, schema and tests, take the target from the code you read, and record the correction. Never implement a sketch against code you haven't read.
 - A comment or note naming an artifact ("the snapshot test pins this") is a pointer: resolve it with a grep before acting on it.
 
 ### Reviews are collaborators
@@ -156,7 +156,7 @@ When an action is refused, meet its stated reason first — disambiguate the tar
 Local-only is the exception, never the default: before landing anything in one harness, repo or lane, evaluate whether it generalizes — if it does, land it in the shared layer and keep the local copy only for what is genuinely specific. A local-only landing records why it stayed local.
 
 ### Command blocks are code
-- A command block in a rule, skill or doc is code that a future session will run verbatim. It ships only after it has been run in the state it's written for, including the failure state it exists to detect. The prose beside it records what that run showed, not what you expected.
+- A command block in a rule, skill or doc is code a future session will run verbatim. Ship it only after running it in the state it's written for, including the failure state it exists to detect. The prose beside it records what that run showed, not what you expected.
 - Example commit messages, branch names and config snippets count as commands: run them past the hook or validator that will judge them.
 - Commands (`!`-prefixed only where supported), recipes and URLs handed to the owner are code too: test in the owner's login shell (plugin bins may be off PATH), open URLs where the owner will, keep one short line or a script, never embed secrets.
 - Rules and skills carry constraints and at most a one-sentence why; incident stories and dates belong in git.
@@ -171,6 +171,6 @@ Local-only is the exception, never the default: before landing anything in one h
 ## Reporting
 
 - Lead with the outcome. Keep an honest ledger: include your own misses next to the wins, because the owner calibrates trust on the misses.
-- When a unit of work finishes, the user-facing report comes BEFORE the bookkeeping writes (board, notes, memory). A compaction landing between them would lose a queued report.
+- When a unit of work finishes, report to the user BEFORE bookkeeping writes (board, notes, memory). A compaction landing between them would lose a queued report.
 - Never end on a stated intention ("running it now"): act, or name the blocker; end on text (`turn-end-shape-gate` blocks a turn whose last block is a tool call).
 - If the owner asks to compact while a report is still owed, give the report in that same reply.
