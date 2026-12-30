@@ -3,7 +3,7 @@
 #
 # Never touches GitHub: a fake `gh` is put first on PATH. It ignores the real
 # `--jq`/`--json` filters and returns fixtures already in POST-filter shape
-# (same limitation Tzurot's own pr-monitor-reminder.probe.sh documents for its
+# (same limitation the source project's own pr-monitor-reminder.probe.sh documents for its
 # gh shim) — this probe pins pr-ci-wait's parsing of that shape, not whether
 # real `gh` still produces it.
 #

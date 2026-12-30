@@ -2,10 +2,10 @@
 # PostToolUse hook (matcher: Bash) — after a `git push` or `gh pr create`,
 # reminds the session to watch the portable `pr-ci-wait` gate (a Monitor
 # where the toolset has one, a background `pr-ci-wait` otherwise) instead
-# of sleep-polling `gh`. Ported from Tzurot's
+# of sleep-polling `gh`. Ported from the source project's
 # .claude/hooks/pr-monitor-reminder.sh, with two load-bearing fixes:
 #
-# 1. DELIVERY. Tzurot's copy printed its banner to plain stdout, and its own
+# 1. DELIVERY. The source project's copy printed its banner to plain stdout, and its own
 #    header records that non-blocking PostToolUse stdout never reaches the
 #    agent (probed and confirmed there). Per the Claude Code hooks reference
 #    (https://code.claude.com/docs/en/hooks.md, "Add context for Claude" /
@@ -91,10 +91,10 @@
 # number don't collide.
 #
 # Stays silent in a project that ships its own
-# .claude/hooks/pr-monitor-reminder.sh (Tzurot today): run.sh, the seyag
+# .claude/hooks/pr-monitor-reminder.sh (the source project today): run.sh, the seyag
 # plugin's hook dispatcher, already yields to that project-local copy before this
 # script ever runs — no extra check needed here. This is how the twin is
-# retired later: once Tzurot deletes its copy, the plugin's copy takes over
+# retired later: once the source project deletes its copy, the plugin's copy takes over
 # automatically at the next /reload-plugins.
 #
 # Fail-open everywhere: missing jq/python3, an unreadable command (unterminated

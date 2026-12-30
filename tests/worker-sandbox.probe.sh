@@ -621,7 +621,7 @@ done <<<"$addrs"
 # 7c. The knob is a live wall on any host: 192.0.2.1 (TEST-NET-1) is never routed to the host, so
 # "No route to host" with the knob and its absence without it proves the route was applied. The control
 # must still be connect.py's own report line ('OPEN', 'refused' or 'error <text>'), so an empty or
-# crashed control fails; its error text is host-dependent ("error timed out" on the Deck; unobserved
+# crashed control fails; its error text is host-dependent ("error timed out" on the host; unobserved
 # on CI, which shows only probe summaries) and not asserted. The call's wall time includes sandbox
 # startup, so it is reported, not asserted.
 fake "python3 $T/connect.py 80 192.0.2.1; exit 0"

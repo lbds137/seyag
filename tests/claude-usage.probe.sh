@@ -679,7 +679,7 @@ zai_stub api 95 10
 out=$(run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
 [ $rc = 1 ] && [ -z "$out" ] && [ "$err" = "claude-usage: --ok FAIL lane=zai meter=zai-5h 5h=95%>=80% week=10%<75% source=api" ] \
     && ok "z.ai 5h 95% (api): --ok fails" || bad "z.ai 5h 95%: rc=$rc out=[$out] err=[$err]"
-# z.ai's 5h gate is capped at 80 whatever PCT asks, below Tzurot's guest cutoff (90)
+# z.ai's 5h gate is capped at 80 whatever PCT asks, below the source project's guest cutoff (90)
 zai_stub api 82 10
 out=$(run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
 [ $rc = 1 ] && [ -z "$out" ] && [ "$err" = "claude-usage: --ok FAIL lane=zai meter=zai-5h 5h=82%>=80% week=10%<75% source=api" ] \

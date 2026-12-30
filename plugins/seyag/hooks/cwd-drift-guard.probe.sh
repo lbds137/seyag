@@ -20,7 +20,7 @@
 #   The stray-copy section adds pkg/stray/docs/x.md (untracked, shadowing the
 #   tracked root docs/x.md) and pkg/kept/docs/x.md (the same path, tracked).
 #
-# Ported from Tzurot's .claude/hooks/cwd-drift-guard.probe.sh. Its 22 tracker
+# Ported from the source project's .claude/hooks/cwd-drift-guard.probe.sh. Its 22 tracker
 # cases are dropped with the tracker rule; its folder-list case (.github) is
 # kept as a dot-directory case.
 #

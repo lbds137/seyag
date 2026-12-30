@@ -15,7 +15,7 @@ ordinal: 345000
 
 ## Why
 
-The council MCP server re-registered under the key `etzah` on 2026-12-03 (owner ruling ~17:02, relayed by Deck); tools are `mcp__etzah__*` for new sessions. Seyag still hardcodes the old `mcp__council__` prefix in 3 files (the council skill among them), so shipped guidance names a key another install may not use.
+The council MCP server re-registered under the key `etzah` on 2026-12-03 (owner ruling ~17:02, relayed by the coordinator); tools are `mcp__etzah__*` for new sessions. Seyag still hardcodes the old `mcp__council__` prefix in 3 files (the council skill among them), so shipped guidance names a key another install may not use.
 
 ## Ask
 

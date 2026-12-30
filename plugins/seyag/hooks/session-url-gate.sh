@@ -2,7 +2,7 @@
 # PreToolUse hook (matcher: Bash) — a Claude session link
 # (`https://claude.ai/code/session_<id>`) is a secret in any shared history:
 # it must not enter a commit, tag, note, PR, issue, release or gist, in any
-# project. Tzurot's .husky/commit-msg guards the commit-message path only; this
+# project. The source project's .husky/commit-msg guards the commit-message path only; this
 # hook checks the command text, bodies read from files, the commit MESSAGES of
 # a push, and added lines holding a link the same diff does not also remove
 # (net-new; per diff on commit, per commit on push) of the commit being made

@@ -15,7 +15,7 @@ ordinal: 346000
 
 ## Ask (owner-approved draft)
 
-The owner approved (via Deck, 2026-12-03 17:25): "Yes, draft the table (Recommended)". Draft the per-project versioning table for her review; for each project give: the scheme, why, what triggers a change (e.g. a scheduled launch window), and where the notes live. Context: she likes consistency, but some projects may need to version differently — the table is where the nuance lands.
+The owner approved (via the coordinator, 2026-12-03 17:25): "Yes, draft the table (Recommended)". Draft the per-project versioning table for her review; for each project give: the scheme, why, what triggers a change (e.g. a scheduled launch window), and where the notes live. Context: she likes consistency, but some projects may need to version differently — the table is where the nuance lands.
 
 ## Split (seyag is public)
 
@@ -23,9 +23,9 @@ The owner approved (via Deck, 2026-12-03 17:25): "Yes, draft the table (Recommen
 - The per-project table names private projects: draft it in the private notes repo, NOT seyag.
 - The owner reviews the table before any repo changes.
 
-## Inventory (Deck, 2026-12-03 17:25)
+## Inventory (the coordinator, 2026-12-03 17:25)
 
-Inventory + owner context live in the private notes repo: `plans/versioning-table-draft.md` (commit f8b1e7a6; Deck syncs origin). Private project names stay out of this public store; this task tracks the work, not the data.
+Inventory + owner context live in the private notes repo: `plans/versioning-table-draft.md` (commit f8b1e7a6; the coordinator syncs origin). Private project names stay out of this public store; this task tracks the work, not the data.
 
 Priority: medium, after TASK-344 (or during a 342A PR-wait gap).
 

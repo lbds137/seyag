@@ -1,7 +1,7 @@
 """Per-command approval tokens.
 
 A guard's block text tells the session to put `NAME=1` in front of a command
-the owner approved. The token then counts for that command only:
+The owner approved. The token then counts for that command only:
 
   - the pipeline it prefixes a stage of: `NAME=1 rm -r x`, `env NAME=1 rm -r x`,
     `NAME=1 sudo rm -r x`, `NAME=1 find . -name y | xargs rm`;

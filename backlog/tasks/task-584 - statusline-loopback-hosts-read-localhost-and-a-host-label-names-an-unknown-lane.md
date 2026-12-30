@@ -17,7 +17,7 @@ ordinal: 584000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Deck-reported statusline gaps on an unknown lane. First: an ANTHROPIC_BASE_URL pointing at a loopback address (127.0.0.1 or [::1], any port) shows the raw address in the lane spot; wanted `localhost` there — display only, lane detection and quota reads keep the raw address, localhost itself and lookalike hosts unchanged. Second: a launcher that knows its endpoint should be able to name the lane for that one session — an optional environment setting showing a cleaned, length-capped label in place of an unknown lane's host, never relabelling a known lane (Anthropic, z.ai, OpenRouter) and never touching detection or quota data.
+coordinator-reported statusline gaps on an unknown lane. First: an ANTHROPIC_BASE_URL pointing at a loopback address (127.0.0.1 or [::1], any port) shows the raw address in the lane spot; wanted `localhost` there — display only, lane detection and quota reads keep the raw address, localhost itself and lookalike hosts unchanged. Second: a launcher that knows its endpoint should be able to name the lane for that one session — an optional environment setting showing a cleaned, length-capped label in place of an unknown lane's host, never relabelling a known lane (Anthropic, z.ai, OpenRouter) and never touching detection or quota data.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

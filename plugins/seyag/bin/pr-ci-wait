@@ -4,7 +4,7 @@
 Usage:
   pr-ci-wait N [--sha SHA]
 
-Ported from Tzurot's `gh:ci-gate` (packages/tooling/src/gh/ci-gate.ts): the same
+Ported from the source project's `gh:ci-gate` (packages/tooling/src/gh/ci-gate.ts): the same
 release condition, argument validation, head-drift check, startup-failure early
 exit, review-run grace clock, and sentinel set — as a portable stdlib-only
 script any project's Monitor can arm. Runs the real `gh`/`git` on PATH; every
@@ -229,7 +229,7 @@ def gh(args, timeout_s):
 def git_has_commit(sha):
     """Whether `sha` names a commit in this repo. A timeout means "could not
     tell", answered True — never confused with "does not exist" (see
-    Tzurot's ci-gate.ts gitHasCommit for the reasoning this is ported from).
+    The source project's ci-gate.ts gitHasCommit for the reasoning this is ported from).
     """
     try:
         result = subprocess.run(
@@ -752,7 +752,7 @@ class QuietTracker:
     """The quiet-window settlement clock used when no anchor is configured.
     `update` must be called at most once per poll, only when a state was
     actually fetched (a failed poll leaves it untouched by simply not calling
-    it — mirroring Tzurot's trackReviewGrace)."""
+    it — mirroring the source project's trackReviewGrace)."""
 
     def __init__(self, quiet_s):
         self.quiet_s = quiet_s

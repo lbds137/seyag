@@ -20,7 +20,7 @@ ordinal: 341000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Owner ruling via Deck (12-03): public repos need a standing standard for README and
+Owner ruling via the coordinator (12-03): public repos need a standing standard for README and
 docs writing. Existing publication checks cover secrets, personal data and naming —
 not voice or scope — so docs drift back toward maintainer narration.
 

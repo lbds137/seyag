@@ -11,7 +11,7 @@ Turns the local session logs plus the live plan meter into four numbers: weighte
 
 The ledger is machine-local: `~/.claude/usage-ledger.md`. Never commit it, reference it from a tracked doc, or paste it into a PR, issue or commit message. Session logs carry session ids, and session ids are secrets. Aggregates ("~400M weighted this week") are fine in chat and, bare, in tracked docs.
 
-Tzurot's older, Tzurot-only ledger is `~/.claude/projects/-home-deck-Projects-tzurot/usage-ledger.md`. Its weighted totals were computed before the dedupe fix below, so they are roughly 2x high and can't be compared with this ledger's rows. Its meter readings and dated facts (promotion end, cloud billing) still hold.
+The source project's older, source-project-only ledger is `~/.claude/projects/-home-user-Projects-example/usage-ledger.md`. Its weighted totals were computed before the dedupe fix below, so they are roughly 2x high and can't be compared with this ledger's rows. Its meter readings and dated facts (promotion end, cloud billing) still hold.
 
 ## Step 1: the window and the meter
 
@@ -94,7 +94,7 @@ It ranks where the calls are rather than partitioning the total: a reply's outpu
 
 Create the file with a header line (machine-local, never committed, weights, dedupe) if it doesn't exist. Notes carry the caveats: cloud units in the window, an applied reset, a model mix far from usual.
 
-If a project stamps its audit cadence somewhere (Tzurot: `pnpm ops cadence:mark usage-audit` in its repo), stamp it there too, with the date only and no figures.
+If a project stamps its audit cadence somewhere (the source project: `pnpm ops cadence:mark usage-audit` in its repo), stamp it there too, with the date only and no figures.
 
 ## Anti-patterns
 

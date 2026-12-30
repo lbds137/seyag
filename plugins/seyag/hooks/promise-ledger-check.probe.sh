@@ -7,7 +7,7 @@
 # cases: a same-turn write, a process-action promise, a no-promise close, and
 # the stop_hook_active re-stop.
 #
-# Ported from Tzurot's probe of the same name (every case kept), plus the
+# Ported from the source project's probe of the same name (every case kept), plus the
 # plugin's generalization: the default ledger path set (TODO.md, role files)
 # and the SYG_LEDGER_PATH_RE override.
 #

@@ -18,13 +18,13 @@ ordinal: 624000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Peer request (Deck, 2026-12-27). Nine sections of ready text, each naming its target under plugins/seyag/, held in a private hand-off file (path in the Seyag role file; never name it or its source lines in this repo). Suggested split: one PR for the skills (sections 1 to 8), one for the new harness-facts file (9). Check each claim against current tools first; drop what is outdated or already said; shorter is better. Section 3f: if small, make the scope check accept a bare path followed by a dash instead of adding the text. When on main, send Deck the landed and dropped sections with reasons; Deck deletes the source notes only after that.
+Peer request (the coordinator, 2026-12-27). Nine sections of ready text, each naming its target under plugins/seyag/, held in a private hand-off file (path in the Seyag role file; never name it or its source lines in this repo). Suggested split: one PR for the skills (sections 1 to 8), one for the new harness-facts file (9). Check each claim against current tools first; drop what is outdated or already said; shorter is better. Section 3f: if small, make the scope check accept a bare path followed by a dash instead of adding the text. When on main, send the coordinator the landed and dropped sections with reasons; the coordinator deletes the source notes only after that.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [x] #1 Each of the nine sections is landed or dropped with a reason
-- [x] #2 Deck has the landed and dropped list after merge
+- [x] #2 the coordinator has the landed and dropped list after merge
 <!-- AC:END -->
 
 ## Final Summary

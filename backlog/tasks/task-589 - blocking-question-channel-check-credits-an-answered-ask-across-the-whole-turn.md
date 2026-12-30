@@ -18,7 +18,7 @@ ordinal: 589000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Found the night of 12-24, reported by the Deck coordinator session (owner-found; her ruling: a hook should have caught it). A session's turn ended with "Next unit: TASK-N. Want me to start it now?" and nobody was told for 20 minutes. A replay of that transcript, cut at the turn end, through the hook on main: exit 0, no output. The transcript shows one `AskUserQuestion` and one `PushNotification` earlier in the same stretch of work. Code reading: `used_formal_channel` credits formal-channel use across the whole turn since the last genuine user message, so an ask that was answered long before still clears a question written after it.
+Found the night of 12-24, reported by the the coordinator coordinator session (owner-found; her ruling: a hook should have caught it). A session's turn ended with "Next unit: TASK-N. Want me to start it now?" and nobody was told for 20 minutes. A replay of that transcript, cut at the turn end, through the hook on main: exit 0, no output. The transcript shows one `AskUserQuestion` and one `PushNotification` earlier in the same stretch of work. Code reading: `used_formal_channel` credits formal-channel use across the whole turn since the last genuine user message, so an ask that was answered long before still clears a question written after it.
 
 Sibling: PR #968's review round 1 fixes the refused-ask variant of the same stale-credit class (a denied `AskUserQuestion` no longer credits in-window). This task is the answered-ask variant, out-of-window too.
 

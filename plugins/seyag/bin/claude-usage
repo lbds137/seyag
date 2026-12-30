@@ -18,7 +18,7 @@
 #                             the calling session's model (Fable) has its own weekly cap left, else 1 (a cache older than CLAUDE_USAGE_GATE_MAX_AGE seconds, default 21600, or with no weekly figure fails with meter=cache; a reading from before its own reset counts as 0 for the gate);
 #                             CLAUDE_USAGE_EXTRA_OK=1 passes past the weekly reserve while extra usage is on, under its spend limit,
 #                             and spend.used is under the budget from SYG_EXTRA_USAGE_BUDGET_CMD (timeout SYG_EXTRA_USAGE_BUDGET_CMD_TIMEOUT, default 10 s) or SYG_EXTRA_USAGE_BUDGET_USD (cache at most 2 TTLs or 10 min old);
-#                             on the z.ai lane the same thresholds apply to z.ai's own quota, with the 5h one capped at 80% (Tzurot's
+#                             on the z.ai lane the same thresholds apply to z.ai's own quota, with the 5h one capped at 80% (the source project's
 #                             guests get the band above it), the week reserve overridable via CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD (integer 1-99 under the helper timeout (CLAUDE_USAGE_CMD_TIMEOUT, default 5 s) that wins the slot in success and failure) or CLAUDE_USAGE_ZAI_WEEK_RESERVE (also integer 1-99), and a quota cache over 30 minutes old treated as unavailable;
 #                             other routed lanes (OpenRouter, a Console API key) pass at once (see below);
 #                             prints one verdict line to stderr (lane, meter, value, threshold,
@@ -64,7 +64,7 @@
 # CLAUDE_USAGE_PRE_TAP_BURN_UNTIL (a planned tap time, epoch seconds UTC, integer >= 0, at most
 # 12 digits). While the entry is live the 5h gate waives so a lane can burn to a planned tap of
 # a banked weekly reset. Cost: free-tier consumers on the same lane lose access while the 5h
-# window sits at 100% until the tap (on z.ai, Tzurot moves guests off GLM at 90%; the 80 cap
+# window sits at 100% until the tap (on z.ai, the source project moves guests off GLM at 90%; the 80 cap
 # exists to protect that headroom and burn deliberately spends it). Owner decision 2026-12-03.
 # Live means both keys set, the lane zai, and the host clock not past UNTIL: a pass line then
 # appends ' (pre-tap burn until <ISO UTC>)', or '<epoch>' raw where the host's date refuses
@@ -190,7 +190,7 @@ gates_note_suffix() {
     case $gates_keys_applied in *" $1 "*) printf ' (from the gates file)' ;; esac
 }
 parse_week_statics
-# z.ai's 5h window, capped below Tzurot's free-tier cutoff: Tzurot moves guests off GLM once the
+# z.ai's 5h window, capped below the source project's free-tier cutoff: the source project moves guests off GLM once the
 # HIGHER of z.ai's 5h and weekly meters reaches its zaiHeadroomPercent (90), so dev work stops
 # starting at 80% in either window and leaves guests a 10-15 point band.
 # CLAUDE_USAGE_ZAI_FIVE_CAP overrides it; a non-integer value keeps the default.

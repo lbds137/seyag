@@ -64,5 +64,5 @@ Promote when: with or right after TASK-280, in the first A-lane batch after the 
 <!-- SECTION:NOTES:BEGIN -->
 2026-11-29: item 6 (classifier, sync guard, distribution command) split to TASK-283 (bin/**, lane B); AC #3 tracks there. Items 1-5 and 7 ship in the TASK-280 batch.
 
-Shipped 0.3.248 (#481); Tzurot told. AC #3 is carried by TASK-283.
+Shipped 0.3.248 (#481); the source project told. AC #3 is carried by TASK-283.
 <!-- SECTION:NOTES:END -->

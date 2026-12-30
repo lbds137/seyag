@@ -34,7 +34,7 @@ Related: TASK-70.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Priority high → medium 2026-11-27 (owner priorities, relayed by Deck; triage pass 11-27, score 0.88, suggested "later"): core.md is 22,916 B on origin/main and still growing, under the lines-check cap of 22,957. It pushes at least one consumer past its limit, but that is not counted. Measure first, then pick option (a) probe + cut or (b) split with toggles.
+Priority high → medium 2026-11-27 (owner priorities, relayed by the coordinator; triage pass 11-27, score 0.88, suggested "later"): core.md is 22,916 B on origin/main and still growing, under the lines-check cap of 22,957. It pushes at least one consumer past its limit, but that is not counted. Measure first, then pick option (a) probe + cut or (b) split with toggles.
 
 ---
 

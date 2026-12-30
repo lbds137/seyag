@@ -15,12 +15,6 @@ lbds137:plugins/seyag/hooks/session-start.probe.sh
 lbds137:README.md
 lbds137:docs/install.md
 lbds137:CLAUDE.md
-# Lila
-Lila:CLAUDE.md
-Lila:plugins/seyag/skills/going-public/SKILL.md
-# deck-sessions
-deck-sessions:CLAUDE.md
-deck-sessions:plugins/seyag/hooks/session-start.sh
 # deck-platform (vendored byte-identical; license by path)
 deck-platform:.claude/hooks/cloud-gate.sh
 deck-platform:.claude/hooks/cloud-guard.sh
@@ -34,7 +28,5 @@ claude-memory:plugins/seyag/hooks/promise-ledger-check.sh
 claude-memory:plugins/seyag/hooks/promise-ledger-check.probe.sh
 claude-memory:docs/config.md
 claude-memory:plugins/seyag/config/knobs.tsv
-# deck management
-deck management:CLAUDE.md
 # deck-gate (vendored byte-identical; license by path)
 deck-gate:.claude/hooks/cloud-guard.sh

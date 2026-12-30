@@ -64,7 +64,7 @@ Ruled in as accepted residuals, bounded by block-once: a forecast with a claim w
 
 Part 2b, the "X is next, nothing started" trigger: DEFERRED, measure-only. No precise shape found: closings that name a next unit while a background agent, CI run or worker is still going are the common case, and the prose-pick trigger now covers the incident shape that left sessions idle (a pick named but not run). Trigger: an observed idle where the closing named a next unit, ran no pick command and named no pick in prose.
 
-Scope narrowed 2026-11-27 (owner priorities, relayed by Deck; triage pass 11-27): parts 1 and 2a are shipped, so this task now covers only part 2b, measure-only until the trigger above fires. The carried review lows below stay attached to it.
+Scope narrowed 2026-11-27 (owner priorities, relayed by the coordinator; triage pass 11-27): parts 1 and 2a are shipped, so this task now covers only part 2b, measure-only until the trigger above fires. The carried review lows below stay attached to it.
 
 Review lows from the 0.3.231 council review (gpt-6.2-sol), carried to the next touch of this hook: a failed live-task lookup reads as "no live tasks"; a failed `.prose` marker write still fires; the regex is a keyword heuristic (negation, quoted examples).
 <!-- SECTION:NOTES:END -->

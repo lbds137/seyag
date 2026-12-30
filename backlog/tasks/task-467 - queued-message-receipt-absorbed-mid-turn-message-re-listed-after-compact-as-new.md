@@ -17,7 +17,7 @@ ordinal: 467000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Peer ask (Deck session, 2026-12-18, read from a session JSONL, Claude Code 2.1.353). The UserPromptSubmit MID-TURN MESSAGES hook (plugins/seyag/hooks/queued-message-receipt.sh) re-listed a cross-session message that a turn had ALREADY absorbed, on the first prompt after a /compact + resume.
+Peer ask (the coordinator session, 2026-12-18, read from a session JSONL, Claude Code 2.1.353). The UserPromptSubmit MID-TURN MESSAGES hook (plugins/seyag/hooks/queued-message-receipt.sh) re-listed a cross-session message that a turn had ALREADY absorbed, on the first prompt after a /compact + resume.
 
 Observed once, timeline (UTC):
 - 20:41:06Z queue-operation enqueue (cross-session message, full body in the queued_command attachment)
@@ -26,7 +26,7 @@ Observed once, timeline (UTC):
 
 Cost: the receiver took it for a new, truncated delivery, searched the session logs, and asked another session to find the sender. A second session got the same cut-off preview on its first prompt after a headless compact at about 20:58Z; not verified whether that one was a repeat too.
 
-Verified second repro (2026-12-18 ~21:22Z, the reporting receiver itself — the Seyag session handling this report): Deck's message was absorbed and answered mid-turn, then the MID-TURN MESSAGES hook re-listed it on the session's next prompt with the same wrapper-tag-only preview. The repeat is not one-off.
+Verified second repro (2026-12-18 ~21:22Z, the reporting receiver itself — the Seyag session handling this report): the coordinator's message was absorbed and answered mid-turn, then the MID-TURN MESSAGES hook re-listed it on the session's next prompt with the same wrapper-tag-only preview. The repeat is not one-off.
 
 Fix leads (CHECK AGAINST THE HOOK CODE - neither reporter has read it):
 1. Do not re-list a message once an earlier prompt or turn handled it, including across a compaction - the absorbed marker either does not survive the compact or the hook re-derives the list from a stale queue view on resume.

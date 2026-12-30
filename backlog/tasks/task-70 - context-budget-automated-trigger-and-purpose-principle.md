@@ -26,13 +26,13 @@ Missing: a trigger that fires without anyone remembering it.
 2. Restate the rule in the warning or CI message text itself, not as new rule text: always-loaded text holds hard constraints and pointers; procedures go to skills; domain detail goes to `paths:`-scoped rules. core.md:147 and doc-audit already carry it; do not add a third copy or grow core.md.
 3. The owner's principle that complexity must serve a purpose: keep a piece only where it earns its place, and show each piece next to its purpose. core.md:146 already carries the first half. Add "show each piece next to its purpose", for example as a purpose column in weigh's output or doc-audit's table, without growing core.md (see TASK-71).
 
-Disposition 2026-12-13 (CLAIM-STALE, owner's ruling; Deck check-in): stale In Progress claim with no activity for 33h released to To Do; claim removed. Blocker: the held queue (owner ruling 2026-12-04); this sits behind the cut/sweep/550/348 items. Promotion trigger: the owner lifts the held queue or ranks it up. Worktree `t70ctx` is still on disk; removing it needs the owner's yes.
+Disposition 2026-12-13 (CLAIM-STALE, owner's ruling; the coordinator check-in): stale In Progress claim with no activity for 33h released to To Do; claim removed. Blocker: the held queue (owner ruling 2026-12-04); this sits behind the cut/sweep/550/348 items. Promotion trigger: the owner lifts the held queue or ranks it up. Worktree `t70ctx` is still on disk; removing it needs the owner's yes.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Priority high → medium 2026-11-27 (owner priorities, relayed by Deck; triage pass 11-27, score 1.12, suggested "later"): about 48k up-front tokens measured but no friction count, and `weigh --budget` (815463c) already covers part of the need. What remains is the SessionStart warn component, the purpose column and a probe.
+Priority high → medium 2026-11-27 (owner priorities, relayed by the coordinator; triage pass 11-27, score 1.12, suggested "later"): about 48k up-front tokens measured but no friction count, and `weigh --budget` (815463c) already covers part of the need. What remains is the SessionStart warn component, the purpose column and a probe.
 
 Disposition 2026-12-12 (unit t70ctx, worktree branch worktree-agent-t70ctx): the automated trigger shipped as a session-start `context-budget` component (registered in `full`; `SYG_DISABLE=context-budget` and `SYG_STABLE_PROMPT=1` skip it) — when `CONTEXT_AUDIT_BUDGET` is a positive integer and `context-audit weigh <session-dir>` exits 1, the hook appends weigh's own `OVER BUDGET` line prefixed `seyag context budget: ` (rule text stays in weigh: one copy, no drift). The purpose-beside-piece half shipped in doc-audit's Report line: each proposed move, cut or deletion now states the piece's purpose in one clause, and a piece with no statable purpose is a cut candidate. Pinned by five new rows in `tests/context-audit.probe.sh`; the weigh-output purpose-column alternative was ruled out in TASK-71's 12-12 closure (no purpose metadata exists to show; doc-audit's Report is where purpose is statable).
 
