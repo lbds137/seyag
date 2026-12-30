@@ -39,3 +39,4 @@ After review of the PR (round 1): the mktemp binding is now trusted only in a fl
 
 Round 2 (review of the PR): a lone `&` or `|` after the assignment, mktemp forms that fail at run time (too few X, a directory template under -t/-p/--tmpdir, two templates, `-pd`, an unwritable base) and `git init --separate-git-dir` no longer count as scratch. Residual, not covered: a mktemp that fails for a reason the hook cannot see (disk full) leaves the name empty and a later `git -C "$R"` runs in the cwd.
 <!-- SECTION:NOTES:END -->
+Update (round 3): the quote, comment and heredoc masking now uses the shared lexer view, so an apostrophe cannot hide a word; brace-expanded and quoted-tilde templates stay blocked. Not covered: the hook reads TMPDIR from its own environment, which can differ from the one the command runs in; and a link made earlier in the same command (ln -s or mv) onto a path that is then initialised is recorded as a new repo.

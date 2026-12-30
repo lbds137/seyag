@@ -38,6 +38,7 @@ import sys
 
 from open_quote import before_open_quote
 from shell_quotes import (
+    masked_view,
     strip_redirections,
     unwrap_runners,
 )
@@ -312,7 +313,6 @@ SCRATCH_UNSAFE_RE = re.compile(
     r"getopts|coproc|alias|bash|sh|zsh|dash|ksh|env|xargs|nohup|time|command|builtin|printf)"
     r"(?=$|[\s;&|(){}])|\|\||[(){}]|(?:^|\s)\.\s"
 )
-PLAIN_QUOTED_RE = re.compile(r"\"[^\"\\$`]*\"|'[^']*'")
 
 
 def _under_live_root(path):
@@ -403,6 +403,8 @@ def _mktemp_makes_scratch_dir(words, state):
     if templates:
         if not re.search(r"XXX$", templates[0]):
             return False  # too few X's: mktemp fails and leaves the name empty
+        if re.search(r"\{[^}]*(?:,|\.\.)[^}]*\}", templates[0]) or "~" in templates[0]:
+            return False  # brace expansion makes two templates; a quoted ~ is not expanded
         if dir_mode and "/" in templates[0]:
             return False
     # TMPDIR is read from the hook's environment; a command that writes it anywhere
@@ -467,7 +469,9 @@ def note_scratch_assignment(argv, state, ctx):
         return
     if re.search(r"(?<![A-Za-z0-9_$])" + name_re + r"\[", cmd):
         return
-    rest_text = PLAIN_QUOTED_RE.sub('""', cmd[: sm.start()] + " " + cmd[sm.end() :])
+    # The repo's lexer fills quotes, comments and heredoc bodies, offsets kept.
+    masked = masked_view(cmd)
+    rest_text = masked[: sm.start()] + " " + masked[sm.end() :]
     rest_text = rest_text.replace("${" + name + "}", "$" + name)
     if SCRATCH_UNSAFE_RE.search(rest_text):
         return
