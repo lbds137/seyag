@@ -9,8 +9,8 @@ name: Claude Code Review
 #    automerge job leaves it alone: it is merged by hand after a fresh-context review.
 #  - `review`: the default branch's copy of this workflow reviews it, and that verdict sets
 #    the check. The PR is still merged by hand.
-#  - `merge`: the same review, and its verdict (bound to the run's posted text, not
-#    comment text alone) counts like any other.
+#  - `merge`: the same review, and its verdict (bound to the text approved by this run's
+#    review guard, not comment text alone) counts like any other.
 # `review` and `merge` apply only to PRs from this repository into the default branch; any
 # other PR that edits this file (a fork head or a non-default base) takes the skip route
 # even under `merge`: its `claude-review` check goes green with a "Review skipped" notice,
@@ -569,13 +569,18 @@ jobs:
                       refuse("the Bash argument %s may only be false" % key)
               # Tells post-review that this check ran, bound to the text as it is now.
               approved = os.path.join(MARKS, "approved")
-              if os.path.lexists(approved):
-                  os.unlink(approved)
+              approved_body = os.path.join(MARKS, "approved.md")
+              for path in (approved, approved_body):
+                  if os.path.lexists(path):
+                      os.unlink(path)
               if os.path.isfile(REVIEW) and not os.path.islink(REVIEW):
                   with open(REVIEW, "rb") as f:
-                      digest = hashlib.sha256(f.read()).hexdigest()
+                      data = f.read()
+                  digest = hashlib.sha256(data).hexdigest()
                   with open(approved, "x") as f:
                       f.write(digest)
+                  with open(approved_body, "xb") as f:
+                      f.write(data)
 
 
           def read(tool_input):
@@ -688,17 +693,7 @@ jobs:
               [ $? -eq 1 ] || say "refused, the text holds a credential-like string; remove it"
             done
           done
-          url=$(gh pr comment "$pr" --repo "$repo" --body-file "$copy") || exit $?
-          [ -n "$url" ] && printf '%s\n' "$url"
-          posted_tmp=$(mktemp "$marks/posted.XXXXXX") || say "no temporary file"
-          cat -- "$copy" >"$posted_tmp" && mv -f -- "$posted_tmp" "$marks/posted.md" || { rm -f "$posted_tmp"; say "cannot record posted review"; }
-          rm -f "$marks/posted-id"
-          case "$url" in
-            *#issuecomment-[0-9]*)
-              cid=${url##*#issuecomment-}
-              cid=${cid%%[!0-9]*}
-              [ -n "$cid" ] && printf '%s\n' "$cid" >"$marks/posted-id" ;;
-          esac
+          gh pr comment "$pr" --repo "$repo" --body-file "$copy"
           SH
           sudo chmod 755 /usr/local/bin/post-review
 
@@ -895,7 +890,7 @@ jobs:
       # attempt itself.
       - name: Clear the shared execution file before the z.ai attempt
         if: ${{ !cancelled() && steps.lane.outcome == 'success' && steps.setup-done.outcome == 'success' && (steps.lane.outputs.lane == 'zai' || steps.zai-fallback-gate.outputs.fallback == 'true') }}
-        run: rm -f "$RUNNER_TEMP/claude-execution-output.json" "$RUNNER_TEMP/review-guard/posted.md" "$RUNNER_TEMP/review-guard/posted-id" .review-context/review.md
+        run: rm -f "$RUNNER_TEMP/claude-execution-output.json" "$RUNNER_TEMP/review-guard/approved" "$RUNNER_TEMP/review-guard/approved.md" .review-context/review.md
 
       # The repo owner's 12-15 ruling (TASK-900, option C; reverses TASK-199 for CI reviews only): the z.ai fallback
       # stays on a Claude-authored PR, but its review comment is labelled same-family-risk so a
@@ -1125,23 +1120,6 @@ jobs:
           if [ -z "$SINCE" ]; then
             echo "::error::No start time for this review is known, so no comment can be told to be from it. Re-run all jobs of this run."; exit 1
           fi
-          sha=$SHA
-          posted_id=
-          if [ "$ROUTE" = normal ]; then
-            if [ ! -f "$MARKS/posted.md" ] || [ -L "$MARKS/posted.md" ] || [ ! -s "$MARKS/posted.md" ]; then
-              echo "::error::claude-review completed without posting a review through post-review. Re-run all jobs of this run."; exit 1
-            fi
-            local_last=$(jq -Rrs 'gsub("\r|\\*|`"; "") | split("\n") | map(select(test("\\S"))) | last // ""' "$MARKS/posted.md")
-            if grep -qE "^VERDICT: BLOCK ${sha}[[:space:]]*\$" <<< "$local_last"; then
-              echo "::error::The review found critical, high or medium issues. Fix them and push; the new review decides."; exit 1
-            elif ! grep -qE "^VERDICT: PASS ${sha}[[:space:]]*\$" <<< "$local_last"; then
-              echo "::error::No VERDICT line naming $sha in this run's posted review, so this review can't gate a merge. Re-run all jobs of this run (re-running only the failed one starts no new review when the default branch's copy did the review)."; exit 1
-            fi
-            if [ -f "$MARKS/posted-id" ] && [ ! -L "$MARKS/posted-id" ]; then
-              raw_id=$(tr -d '\r\n' < "$MARKS/posted-id")
-              [[ $raw_id =~ ^[0-9]+$ ]] && posted_id=$raw_id
-            fi
-          fi
           comments=$(gh api "$COMMENTS" --paginate --slurp)
           # One line per claude[bot] comment from $1 on: its LAST non-empty line, where the prompt
           # puts the verdict. A VERDICT quoted mid-comment (an @claude reply, a code block) never
@@ -1149,48 +1127,76 @@ jobs:
           # failure ends the step instead of dropping comments.
           lasts() {
             jq -r --arg since "$1" '
+              def vline: gsub("\r|\\*|`"; "") | split("\n") | map(select(test("\\S"))) | last // "";
               [.[][] | select(.user.login == "claude[bot]" and .created_at >= $since)]
-              | sort_by(.created_at) | .[]
-              | .body | gsub("\r|\\*|`"; "") | split("\n") | map(select(test("\\S"))) | last // ""' <<< "$comments"
+              | sort_by(.created_at) | .[] | .body | vline' <<< "$comments"
           }
           all=$(lasts "")
-          if [ -n "$posted_id" ]; then
-            fresh=$(jq -r --arg id "$posted_id" '
-              [.[][] | select(.user.login == "claude[bot]" and ((.id // "") | tostring) == $id)]
-              | .[]
-              | .body | gsub("\r|\\*|`"; "") | split("\n") | map(select(test("\\S"))) | last // ""' <<< "$comments")
+          sha=$SHA
+          # A BLOCK naming this commit stands from any run, so re-running can't roll a new review
+          # until one passes: only a push clears it. Checked first so an existing BLOCK always
+          # reports "Fix them and push".
+          if grep -qE "^VERDICT: BLOCK ${sha}[[:space:]]*\$" <<< "$all"; then
+            echo "::error::The review found critical, high or medium issues. Fix them and push; the new review decides."; exit 1
+          fi
+          if [ "$ROUTE" = normal ]; then
+            if [ ! -f "$MARKS/approved.md" ] || [ -L "$MARKS/approved.md" ] || [ ! -s "$MARKS/approved.md" ]; then
+              echo "::error::claude-review completed without an approved post-review submission. Re-run all jobs of this run."; exit 1
+            fi
+            fresh=$(jq -r --arg since "$SINCE" --rawfile approved "$MARKS/approved.md" '
+              def norm: gsub("\r\n?"; "\n") | sub("\n+$"; "");
+              def vline: gsub("\r|\\*|`"; "") | split("\n") | map(select(test("\\S"))) | last // "";
+              ($approved | norm) as $want
+              | [.[][] | select(.user.login == "claude[bot]" and .created_at >= $since and (.body | norm) == $want)]
+              | sort_by(.created_at) | .[] | .body | vline' <<< "$comments")
           else
             fresh=$(lasts "$SINCE")
           fi
-          # A BLOCK naming this commit stands from any run, so re-running can't roll a new review
-          # until one passes: only a push clears it. A PASS must come from this run.
-          if grep -qE "^VERDICT: BLOCK ${sha}[[:space:]]*\$" <<< "$all"; then
-            echo "::error::The review found critical, high or medium issues. Fix them and push; the new review decides."; exit 1
-          elif [ -z "$fresh" ]; then
-            echo "::error::claude-review completed without posting a comment (no claude[bot] comment since $SINCE). Re-run all jobs of this run (re-running only the failed one starts no new review when the default branch's copy did the review)."; exit 1
+          if [ -z "$fresh" ]; then
+            echo "::error::claude-review completed without posting a comment (no matching claude[bot] comment since $SINCE). Re-run all jobs of this run (re-running only the failed one starts no new review when the default branch's copy did the review)."; exit 1
           elif grep -qE "^VERDICT: PASS ${sha}[[:space:]]*\$" <<< "$fresh"; then
             echo "Review of $sha passed."
           else
             echo "::error::No VERDICT line naming $sha, so this review can't gate a merge. Re-run all jobs of this run (re-running only the failed one starts no new review when the default branch's copy did the review)."; exit 1
           fi
 
-      # On a dispatched run (main-copy), verify the exact text this run's post-review posted
-      # before ending green. review-route waits for this workflow_run_id to end with
-      # conclusion=success, binding the pull_request run's merge decision to this run's verdict.
+      # On a dispatched run (main-copy), verify the review guard's approved text was posted
+      # as a fresh claude[bot] comment before ending green. review-route waits for this
+      # workflow_run_id to end with conclusion=success, binding the pull_request run's merge
+      # decision to this run's verdict.
       - name: Verify the dispatched verdict
         if: github.event_name == 'workflow_dispatch'
         env:
+          GH_TOKEN: ${{ github.token }}
           MARKS: ${{ runner.temp }}/review-guard
+          SINCE: ${{ steps.review-start.outputs.ts }}
           SHA: ${{ steps.pr.outputs.head_sha }}
+          COMMENTS: repos/${{ github.repository }}/issues/${{ steps.pr.outputs.number }}/comments?per_page=100
         run: |
-          if [ ! -f "$MARKS/posted.md" ] || [ -L "$MARKS/posted.md" ] || [ ! -s "$MARKS/posted.md" ]; then
-            echo "::error::Dispatched review completed without posting a review through post-review. Re-run all jobs of the pull request's run."; exit 1
+          if [ -z "$SINCE" ]; then
+            echo "::error::No start time for this review is known, so no comment can be told to be from it. Re-run all jobs of the pull request's run."; exit 1
           fi
-          local_last=$(jq -Rrs 'gsub("\r|\\*|`"; "") | split("\n") | map(select(test("\\S"))) | last // ""' "$MARKS/posted.md")
+          comments=$(gh api "$COMMENTS" --paginate --slurp)
+          all=$(jq -r '
+            def vline: gsub("\r|\\*|`"; "") | split("\n") | map(select(test("\\S"))) | last // "";
+            [.[][] | select(.user.login == "claude[bot]")]
+            | sort_by(.created_at) | .[] | .body | vline' <<< "$comments")
           sha=$SHA
-          if grep -qE "^VERDICT: BLOCK ${sha}[[:space:]]*\$" <<< "$local_last"; then
+          if grep -qE "^VERDICT: BLOCK ${sha}[[:space:]]*\$" <<< "$all"; then
             echo "::error::The review found critical, high or medium issues. Fix them and push; the new review decides."; exit 1
-          elif grep -qE "^VERDICT: PASS ${sha}[[:space:]]*\$" <<< "$local_last"; then
+          fi
+          if [ ! -f "$MARKS/approved.md" ] || [ -L "$MARKS/approved.md" ] || [ ! -s "$MARKS/approved.md" ]; then
+            echo "::error::Dispatched review completed without an approved post-review submission. Re-run all jobs of the pull request's run."; exit 1
+          fi
+          fresh=$(jq -r --arg since "$SINCE" --rawfile approved "$MARKS/approved.md" '
+            def norm: gsub("\r\n?"; "\n") | sub("\n+$"; "");
+            def vline: gsub("\r|\\*|`"; "") | split("\n") | map(select(test("\\S"))) | last // "";
+            ($approved | norm) as $want
+            | [.[][] | select(.user.login == "claude[bot]" and .created_at >= $since and (.body | norm) == $want)]
+            | sort_by(.created_at) | .[] | .body | vline' <<< "$comments")
+          if [ -z "$fresh" ]; then
+            echo "::error::Dispatched review completed without posting the approved review comment (no matching claude[bot] comment since $SINCE). Re-run all jobs of the pull request's run."; exit 1
+          elif grep -qE "^VERDICT: PASS ${sha}[[:space:]]*\$" <<< "$fresh"; then
             echo "Dispatched review of $sha passed."
           else
             echo "::error::No VERDICT line naming $sha in this run's posted review, so this review can't gate a merge. Re-run all jobs of the pull request's run."; exit 1

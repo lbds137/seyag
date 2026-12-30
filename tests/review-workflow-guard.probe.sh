@@ -264,8 +264,8 @@ fi
 # is empty; or $STUB_COMMENTS_RAW when set) against the head commit; the step must end WANT_RC
 # and print MESSAGE. The route is $ROUTE_IS (default normal) with the switch on $SWITCH_IS
 # (default unset); $FLAG is the wanted workflow_edit output (default false), empty for none.
-# On route normal, $tmp/marks/posted.md is populated with $POSTED_BODY (default BODY) unless
-# NO_POSTED=1 or POSTED_SYMLINK=1; $POSTED_ID writes $tmp/marks/posted-id.
+# On route normal, $tmp/marks/approved.md is populated with $APPROVED_BODY (default BODY)
+# unless NO_APPROVED=1 or APPROVED_SYMLINK=1.
 verdict() {
   local comments='[[]]' rc flag="${FLAG-false}" route="${ROUTE_IS-normal}"
   if [ -n "${STUB_COMMENTS_RAW:-}" ]; then
@@ -275,16 +275,15 @@ verdict() {
   fi
   rm -rf "$tmp/marks"; mkdir -p "$tmp/marks"
   if [ "$route" = normal ]; then
-    if [ -n "${POSTED_SYMLINK:-}" ]; then
-      ln -s /dev/null "$tmp/marks/posted.md"
-    elif [ -z "${NO_POSTED:-}" ]; then
-      if [ "${POSTED_BODY+x}" = x ]; then
-        [ -z "$POSTED_BODY" ] || printf '%s\n' "$POSTED_BODY" >"$tmp/marks/posted.md"
+    if [ -n "${APPROVED_SYMLINK:-}" ]; then
+      ln -s /dev/null "$tmp/marks/approved.md"
+    elif [ -z "${NO_APPROVED:-}" ]; then
+      if [ "${APPROVED_BODY+x}" = x ]; then
+        [ -z "$APPROVED_BODY" ] || printf '%s' "$APPROVED_BODY" >"$tmp/marks/approved.md"
       elif [ -n "$5" ]; then
-        printf '%s\n' "$5" >"$tmp/marks/posted.md"
+        printf '%s' "$5" >"$tmp/marks/approved.md"
       fi
     fi
-    [ -z "${POSTED_ID:-}" ] || printf '%s\n' "$POSTED_ID" >"$tmp/marks/posted-id"
   fi
   : >"$tmp/calls"; : >"$tmp/out"; : >"$tmp/summary"
   PATH="$tmp:$PATH" STUB_COMMENTS="$comments" GH_TOKEN=tok SHA="$SHA" MARKS="$tmp/marks" \
@@ -305,7 +304,7 @@ new=2026-01-01T00:01:00Z old=2025-12-31T23:59:00Z
 rerun="Re-run all jobs of this run (re-running only the failed one starts no new review when the default branch's copy did the review)."
 verdict "V1: a fresh PASS naming the head passes" 0 "Review of $SHA passed." "$new" $'Looks good.\n\nVERDICT: PASS '"$SHA"
 verdict "V2: a fresh BLOCK is red" 1 "The review found critical, high or medium issues" "$new" "VERDICT: BLOCK $SHA"
-POSTED_BODY="VERDICT: PASS $SHA" \
+NO_APPROVED=1 \
   verdict "V3: an older BLOCK naming the head is red" 1 "The review found critical, high or medium issues" "$old" "VERDICT: BLOCK $SHA"
 ROUTE_IS=main-copy SWITCH_IS=merge FLAG=false \
   verdict "V4: no comment is red and says to re-run all jobs" 1 "$rerun" "$new" ""
@@ -350,31 +349,44 @@ for route in "" other Normal "normal "; do
   [ ! -s "$tmp/calls" ] || bad "V13: the unknown route '$route' calls no API ($(tr '\n' ';' <"$tmp/calls"))"
 done
 
-# V14: normal-route verdicts are bound to this run's posted.md and optional posted-id.
-NO_POSTED=1 \
-  verdict "V14a: normal route with GitHub PASS but no posted.md is red" 1 "without posting a review through post-review" "$new" "VERDICT: PASS $SHA"
-POSTED_BODY="VERDICT: BLOCK $SHA" \
-  verdict "V14b: normal route with GitHub PASS but posted.md BLOCK is red" 1 "The review found critical, high or medium issues" "$new" "VERDICT: PASS $SHA"
-POSTED_SYMLINK=1 \
-  verdict "V14c: normal route with symlink posted.md is red" 1 "without posting a review through post-review" "$new" "VERDICT: PASS $SHA"
-id_pass_json=$(jq -cn --arg at "$new" --arg sha "$SHA" '[[{id: 101, user: {login: "claude[bot]"}, created_at: $at, body: ("VERDICT: PASS " + $sha)}]]')
-POSTED_ID=101 POSTED_BODY="VERDICT: PASS $SHA" STUB_COMMENTS_RAW="$id_pass_json" \
-  verdict "V14d: normal route with matching posted-id 101 passes" 0 "Review of $SHA passed." "$new" ""
-id_edited_json=$(jq -cn --arg at "$new" --arg sha "$SHA" '[[{id: 101, user: {login: "claude[bot]"}, created_at: $at, body: "Edited."}, {id: 102, user: {login: "claude[bot]"}, created_at: $at, body: ("VERDICT: PASS " + $sha)}]]')
-POSTED_ID=101 POSTED_BODY="VERDICT: PASS $SHA" STUB_COMMENTS_RAW="$id_edited_json" \
-  verdict "V14e: normal route with edited posted-id 101 fails despite PASS on 102" 1 "No VERDICT line naming $SHA" "$new" ""
+# V14: normal-route verdicts are bound to review-guard's approved.md matched against fresh comments.
+NO_APPROVED=1 \
+  verdict "V14a: normal route with GitHub PASS but no approved.md is red" 1 "without an approved post-review submission" "$new" "VERDICT: PASS $SHA"
+APPROVED_BODY="VERDICT: BLOCK $SHA" \
+  verdict "V14b: normal route with GitHub PASS differing from approved.md is red" 1 "no matching claude[bot] comment" "$new" "VERDICT: PASS $SHA"
+APPROVED_SYMLINK=1 \
+  verdict "V14c: normal route with symlink approved.md is red" 1 "without an approved post-review submission" "$new" "VERDICT: PASS $SHA"
+APPROVED_BODY=$(printf 'Looks good.\r\n\r\nVERDICT: PASS %s\r\n\r\n' "$SHA") \
+  verdict "V14d: normal route normalises CRLF and trailing newlines against GitHub body" 0 "Review of $SHA passed." "$new" "$(printf 'Looks good.\n\nVERDICT: PASS %s\n' "$SHA")"
+APPROVED_BODY="VERDICT: PASS $SHA" \
+  verdict "V14e: normal route where approved.md matches only an old comment is red" 1 "no matching claude[bot] comment" "$old" "VERDICT: PASS $SHA"
+NO_APPROVED=1 \
+  verdict "V14f: standing BLOCK beats missing approved.md with fix-and-push advice" 1 "The review found critical, high or medium issues" "$old" "VERDICT: BLOCK $SHA"
 
-# V15: dispatched run verifies its own posted.md before returning green.
-dverdict() { # dverdict LABEL WANT_RC MESSAGE MODE(pass|block|missing|symlink|wrong)
+# V15: dispatched run verifies standing BLOCK and approved.md matched against fresh comments.
+dverdict() { # dverdict LABEL WANT_RC MESSAGE MODE(pass|block|missing|symlink|wrong|unposted)
+  local comments='[[]]'
   rm -rf "$tmp/marks"; mkdir -p "$tmp/marks"
   case "$4" in
-    pass) printf 'Ok.\n\nVERDICT: PASS %s\n' "$SHA" >"$tmp/marks/posted.md" ;;
-    block) printf 'Bad.\n\nVERDICT: BLOCK %s\n' "$SHA" >"$tmp/marks/posted.md" ;;
-    missing) ;;
-    symlink) ln -s /dev/null "$tmp/marks/posted.md" ;;
-    wrong) printf 'VERDICT: PASS %s\n' "${SHA//0/f}" >"$tmp/marks/posted.md" ;;
+    pass)
+      printf 'Ok.\n\nVERDICT: PASS %s\n' "$SHA" >"$tmp/marks/approved.md"
+      comments=$(jq -cn --arg at "$new" --arg body "$(cat "$tmp/marks/approved.md")" '[[{id: 1, user: {login: "claude[bot]"}, created_at: $at, body: $body}]]') ;;
+    block)
+      printf 'Bad.\n\nVERDICT: BLOCK %s\n' "$SHA" >"$tmp/marks/approved.md"
+      comments=$(jq -cn --arg at "$new" --arg body "$(cat "$tmp/marks/approved.md")" '[[{id: 1, user: {login: "claude[bot]"}, created_at: $at, body: $body}]]') ;;
+    missing)
+      comments=$(jq -cn --arg at "$new" --arg sha "$SHA" '[[{id: 1, user: {login: "claude[bot]"}, created_at: $at, body: ("VERDICT: PASS " + $sha)}]]') ;;
+    symlink)
+      ln -s /dev/null "$tmp/marks/approved.md" ;;
+    wrong)
+      printf 'VERDICT: PASS %s\n' "${SHA//0/f}" >"$tmp/marks/approved.md"
+      comments=$(jq -cn --arg at "$new" --arg body "$(cat "$tmp/marks/approved.md")" '[[{id: 1, user: {login: "claude[bot]"}, created_at: $at, body: $body}]]') ;;
+    unposted)
+      printf 'Ok.\n\nVERDICT: PASS %s\n' "$SHA" >"$tmp/marks/approved.md" ;;
   esac
-  MARKS="$tmp/marks" SHA="$SHA" bash -e "$tmp/dispatched-verify.sh" >"$tmp/log" 2>&1
+  PATH="$tmp:$PATH" STUB_COMMENTS="$comments" GH_TOKEN=tok SINCE="2026-01-01T00:00:00Z" \
+    COMMENTS="repos/octo/widget/issues/7/comments?per_page=100" \
+    MARKS="$tmp/marks" SHA="$SHA" bash -e "$tmp/dispatched-verify.sh" >"$tmp/log" 2>&1
   local rc=$?
   [ "$rc" = 0 ] || rc=1
   if [ "$rc" = "$2" ] && grep -qF -- "$3" "$tmp/log"; then
@@ -384,11 +396,12 @@ dverdict() { # dverdict LABEL WANT_RC MESSAGE MODE(pass|block|missing|symlink|wr
   fi
 }
 if [ -s "$tmp/dispatched-verify.sh" ]; then ok "V15: dispatched verdict step exists"; else bad "V15: dispatched verdict step missing"; fi
-dverdict "V15a: dispatched PASS naming head passes" 0 "Dispatched review of $SHA passed." pass
+dverdict "V15a: dispatched PASS matching approved.md passes" 0 "Dispatched review of $SHA passed." pass
 dverdict "V15b: dispatched BLOCK fails" 1 "critical, high or medium" block
-dverdict "V15c: dispatched missing posted.md fails" 1 "without posting a review through post-review" missing
-dverdict "V15d: dispatched symlink posted.md fails" 1 "without posting a review through post-review" symlink
+dverdict "V15c: dispatched missing approved.md fails" 1 "without an approved post-review submission" missing
+dverdict "V15d: dispatched symlink approved.md fails" 1 "without an approved post-review submission" symlink
 dverdict "V15e: dispatched wrong SHA fails" 1 "No VERDICT line naming $SHA" wrong
+dverdict "V15f: dispatched approved.md with no posted comment fails" 1 "without posting the approved review comment" unposted
 
 # Changing one of these rules is a decision of its own, so it has to change this row too.
 # Checked per prompt copy so a drift names the lane that lost or duplicated the rule (#864).

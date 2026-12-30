@@ -159,8 +159,6 @@ awk '/<<.SH.$/ { on = 1; next } on && /^ *SH$/ { exit } on { sub(/^          /, 
 cat >"$tmp/bin/gh" <<EOF
 #!/bin/sh
 echo "\$*" >>"$tmp/calls"
-[ -n "\${STUB_GH_OUT:-}" ] && printf '%s\n' "\$STUB_GH_OUT"
-exit "\${STUB_GH_RC:-0}"
 EOF
 chmod +x "$tmp/bin/gh"
 # post: exit status of post-review.
@@ -190,18 +188,20 @@ is "R4h: a bare token shape is refused" 1 "$(post_text "ghs_$filler")"
 is "R4i: a token shape after punctuation is refused" 1 "$(post_text "x=ghp_$filler")"
 is "R4j: a basic auth header is refused in any case" 1 "$(post_text "authorization: Basic $filler")"
 
-# R4k-R4n: post-review records exact posted bytes and comment id only after gh succeeds.
-rm -f "$marks/posted.md" "$marks/posted-id"
-rc=$(STUB_GH_OUT="https://github.com/octo/widget/pull/7#issuecomment-98765" post_text "Posted one.")
-is "R4k: post-review succeeds and records exact posted bytes" "0:Posted one." "$rc:$(cat "$marks/posted.md" 2>/dev/null)"
-is "R4l: post-review extracts numeric comment id from URL" "98765" "$(cat "$marks/posted-id" 2>/dev/null)"
-rc=$(STUB_GH_OUT="" post_text "Posted two.")
-is "R4m: post-review without URL clears stale posted-id and updates posted.md" "0:Posted two.:absent" \
-  "$rc:$(cat "$marks/posted.md" 2>/dev/null):$([ -e "$marks/posted-id" ] && echo present || echo absent)"
-rm -f "$marks/posted.md" "$marks/posted-id"
-rc=$(STUB_GH_RC=1 STUB_GH_OUT="https://github.com/octo/widget/pull/7#issuecomment-55555" post_text "Should fail.")
-is "R4n: failing gh writes neither posted.md nor posted-id" "1:absent:absent" \
-  "$rc:$([ -e "$marks/posted.md" ] && echo present || echo absent):$([ -e "$marks/posted-id" ] && echo present || echo absent)"
+# R4k-R4m: review-guard writes approved.md outside the sandbox; post-review needs only read access.
+rm -f "$marks/approved" "$marks/approved.md"
+printf 'Approved one.\n' >"$ws/.review-context/review.md"
+grc=$(hook Bash '{"command":"post-review"}')
+is "R4k: review-guard writes exact approved bytes to approved.md" "0:Approved one." "$grc:$(cat "$marks/approved.md" 2>/dev/null)"
+chmod 555 "$marks"
+prc=$(post)
+chmod 755 "$marks"
+is "R4l: post-review succeeds when marks dir is read-only" "0" "$prc"
+rm -f "$ws/.review-context/review.md"
+grc=$(hook Bash '{"command":"post-review"}')
+prc=$(post)
+is "R4m: missing review.md clears stale approved.md and post refuses" "0:absent:1" \
+  "$grc:$([ -e "$marks/approved.md" ] && echo present || echo absent):$prc"
 
 [ "$fail" = 0 ] && echo "review-workflow-reviewer-guard: all checks passed"
 exit "$fail"
