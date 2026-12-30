@@ -18,7 +18,7 @@ The blocking gates below run in order; a fail in any one stops the flip until it
 7. **Description and metadata.** Repo description, homepage, topics — no personal references.
 8. **AI-assisted disclosure.** The README carries an "AI-assisted development" section that states development is AI-assisted and, where true for the repo, that several AI models from multiple providers are used; it names the repo's real quality gate (pull request, independent review, tests, CI — whichever the repo actually runs, bookkeeping exceptions included) and says the maintainer decides product and design questions. Plain statement: no defensiveness, no jabs at critics, no model or vendor enumeration, no per-provider callouts. It must be true for the repo — never paste a process the repo doesn't run.
 
-The permitted public name (the one the owner names in the private terms file, else ask the owner) is fine in public and never justifies a scrub or a history rewrite. The deadname is always a finding. Any other name of the owner's is flagged for the owner's call, never scrubbed on the checker's own judgment. Naming clearance is a privacy decision, not a voice exception — a permitted name does not license narrating the person's private routine.
+The permitted public name (ask the owner which one; never put it in the private terms file, which blocks every term it lists) is fine in public and never justifies a scrub or a history rewrite. The deadname is always a finding. Any other name of the owner's is flagged for the owner's call, never scrubbed on the checker's own judgment. Naming clearance is a privacy decision, not a voice exception — a permitted name does not license narrating the person's private routine.
 
 ## Advisory checks
 

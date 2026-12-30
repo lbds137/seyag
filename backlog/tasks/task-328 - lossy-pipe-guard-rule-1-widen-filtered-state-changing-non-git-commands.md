@@ -19,7 +19,7 @@ Why: rule 1 blocks lossy pipes only for git commit and push. Any other state-cha
 
 What: widen rule 1 (the ANY-filter family) to state-changing non-git commands. Suggested shape, mirroring the gh WRAPPERS mechanism: a project-declared token list (e.g. SYG_LOSSY_PIPE_STATE_CMDS) naming mutating command words; block lossy filter stages after a listed token; document that read-only commands stay allowed; keep the no-bypass-token stance of the hook header. Design freedom stands - the rule could instead name a curated default set plus the env opt-in.
 
-Acceptance: a listed state-changing command piped into tail is blocked with a message naming the rule; a read-only command piped the same way passes; the probe suite covers both cases; a note records that the source project .claude/hooks/lossy-pipe-guard.sh port needs the same widening after this lands.
+Acceptance: a listed state-changing command piped into tail is blocked with a message naming the rule; a read-only command piped the same way passes; the probe suite covers both cases; a note records that the source project's .claude/hooks/lossy-pipe-guard.sh port needs the same widening after this lands.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Final Summary

@@ -802,7 +802,7 @@ if [ -n "$effort" ]; then
     # Code writes that map from the /model picker, so the CONFIG is the source
     # of truth for "intended effort", not a hardcoded family table. The old
     # table rotted within a day of the z.ai switch: it had opinions only for
-    # opus/fable and was already silent for glm-5.3, the model this coordinator
+    # opus/fable and was already silent for glm-5.3, the model this machine
     # actually routes to. Color the LEVEL for a glance; red + hint only for
     # real drift vs the stored per-model intent (a model switch that left the
     # old session's effort behind). Deliberate boosts are never drift.

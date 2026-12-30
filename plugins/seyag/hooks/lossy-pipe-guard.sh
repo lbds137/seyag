@@ -1,7 +1,7 @@
 #!/bin/bash
 # PreToolUse hook (matcher: Bash): block commands whose output MUST be read
 # whole from being piped into something that discards part of it. Ported from
-# The source project's .claude/hooks/lossy-pipe-guard.sh. Five rules today, each a
+# the source project's .claude/hooks/lossy-pipe-guard.sh. Five rules today, each a
 # (target, lossy-stage) pair (rule 5 adds a status-consumed condition):
 #
 #   1. git commit/push  ×  tail|head|grep|sed|awk
