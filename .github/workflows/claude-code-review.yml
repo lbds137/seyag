@@ -9,10 +9,13 @@ name: Claude Code Review
 #    automerge job leaves it alone: it is merged by hand after a fresh-context review.
 #  - `review`: the default branch's copy of this workflow reviews it, and that verdict sets
 #    the check. The PR is still merged by hand.
-#  - `merge`: the same review, and its verdict counts like any other.
-#    (This merge path was live-proved by the comment-only PR #966, 2026-12-24.)
+#  - `merge`: the same review, and its verdict (bound to the run's posted text, not
+#    comment text alone) counts like any other.
 # `review` and `merge` apply only to PRs from this repository into the default branch; any
-# other PR that edits this file is skipped as with `off`. The automerge job below merges the
+# other PR that edits this file (a fork head or a non-default base) takes the skip route
+# even under `merge`: its `claude-review` check goes green with a "Review skipped" notice,
+# sets `workflow_edit=true`, and the automerge job holds it for a hand merge after a
+# fresh-context review. The automerge job below merges the
 # owner's other non-draft PRs once the review passes and every other check is green, and
 # Dependabot's PRs (which get no review) once every other check is green, unless
 # .github/required-statuses asks for more.
@@ -685,7 +688,17 @@ jobs:
               [ $? -eq 1 ] || say "refused, the text holds a credential-like string; remove it"
             done
           done
-          gh pr comment "$pr" --repo "$repo" --body-file "$copy"
+          url=$(gh pr comment "$pr" --repo "$repo" --body-file "$copy") || exit $?
+          [ -n "$url" ] && printf '%s\n' "$url"
+          posted_tmp=$(mktemp "$marks/posted.XXXXXX") || say "no temporary file"
+          cat -- "$copy" >"$posted_tmp" && mv -f -- "$posted_tmp" "$marks/posted.md" || { rm -f "$posted_tmp"; say "cannot record posted review"; }
+          rm -f "$marks/posted-id"
+          case "$url" in
+            *#issuecomment-[0-9]*)
+              cid=${url##*#issuecomment-}
+              cid=${cid%%[!0-9]*}
+              [ -n "$cid" ] && printf '%s\n' "$cid" >"$marks/posted-id" ;;
+          esac
           SH
           sudo chmod 755 /usr/local/bin/post-review
 
@@ -882,7 +895,7 @@ jobs:
       # attempt itself.
       - name: Clear the shared execution file before the z.ai attempt
         if: ${{ !cancelled() && steps.lane.outcome == 'success' && steps.setup-done.outcome == 'success' && (steps.lane.outputs.lane == 'zai' || steps.zai-fallback-gate.outputs.fallback == 'true') }}
-        run: rm -f "$RUNNER_TEMP/claude-execution-output.json" .review-context/review.md
+        run: rm -f "$RUNNER_TEMP/claude-execution-output.json" "$RUNNER_TEMP/review-guard/posted.md" "$RUNNER_TEMP/review-guard/posted-id" .review-context/review.md
 
       # The repo owner's 12-15 ruling (TASK-900, option C; reverses TASK-199 for CI reviews only): the z.ai fallback
       # stays on a Claude-authored PR, but its review comment is labelled same-family-risk so a
@@ -1086,6 +1099,7 @@ jobs:
           MODE: ${{ vars.CLAUDE_REVIEW_MAIN_COPY }}
           SINCE: ${{ needs.review-route.outputs.since || steps.review-start.outputs.ts }}
           SHA: ${{ steps.pr.outputs.head_sha }}
+          MARKS: ${{ runner.temp }}/review-guard
           COMMENTS: repos/${{ github.repository }}/issues/${{ steps.pr.outputs.number }}/comments?per_page=100
         run: |
           case "$ROUTE" in
@@ -1111,6 +1125,23 @@ jobs:
           if [ -z "$SINCE" ]; then
             echo "::error::No start time for this review is known, so no comment can be told to be from it. Re-run all jobs of this run."; exit 1
           fi
+          sha=$SHA
+          posted_id=
+          if [ "$ROUTE" = normal ]; then
+            if [ ! -f "$MARKS/posted.md" ] || [ -L "$MARKS/posted.md" ] || [ ! -s "$MARKS/posted.md" ]; then
+              echo "::error::claude-review completed without posting a review through post-review. Re-run all jobs of this run."; exit 1
+            fi
+            local_last=$(jq -Rrs 'gsub("\r|\\*|`"; "") | split("\n") | map(select(test("\\S"))) | last // ""' "$MARKS/posted.md")
+            if grep -qE "^VERDICT: BLOCK ${sha}[[:space:]]*\$" <<< "$local_last"; then
+              echo "::error::The review found critical, high or medium issues. Fix them and push; the new review decides."; exit 1
+            elif ! grep -qE "^VERDICT: PASS ${sha}[[:space:]]*\$" <<< "$local_last"; then
+              echo "::error::No VERDICT line naming $sha in this run's posted review, so this review can't gate a merge. Re-run all jobs of this run (re-running only the failed one starts no new review when the default branch's copy did the review)."; exit 1
+            fi
+            if [ -f "$MARKS/posted-id" ] && [ ! -L "$MARKS/posted-id" ]; then
+              raw_id=$(tr -d '\r\n' < "$MARKS/posted-id")
+              [[ $raw_id =~ ^[0-9]+$ ]] && posted_id=$raw_id
+            fi
+          fi
           comments=$(gh api "$COMMENTS" --paginate --slurp)
           # One line per claude[bot] comment from $1 on: its LAST non-empty line, where the prompt
           # puts the verdict. A VERDICT quoted mid-comment (an @claude reply, a code block) never
@@ -1123,10 +1154,16 @@ jobs:
               | .body | gsub("\r|\\*|`"; "") | split("\n") | map(select(test("\\S"))) | last // ""' <<< "$comments"
           }
           all=$(lasts "")
-          fresh=$(lasts "$SINCE")
+          if [ -n "$posted_id" ]; then
+            fresh=$(jq -r --arg id "$posted_id" '
+              [.[][] | select(.user.login == "claude[bot]" and ((.id // "") | tostring) == $id)]
+              | .[]
+              | .body | gsub("\r|\\*|`"; "") | split("\n") | map(select(test("\\S"))) | last // ""' <<< "$comments")
+          else
+            fresh=$(lasts "$SINCE")
+          fi
           # A BLOCK naming this commit stands from any run, so re-running can't roll a new review
           # until one passes: only a push clears it. A PASS must come from this run.
-          sha=$SHA
           if grep -qE "^VERDICT: BLOCK ${sha}[[:space:]]*\$" <<< "$all"; then
             echo "::error::The review found critical, high or medium issues. Fix them and push; the new review decides."; exit 1
           elif [ -z "$fresh" ]; then
@@ -1135,6 +1172,28 @@ jobs:
             echo "Review of $sha passed."
           else
             echo "::error::No VERDICT line naming $sha, so this review can't gate a merge. Re-run all jobs of this run (re-running only the failed one starts no new review when the default branch's copy did the review)."; exit 1
+          fi
+
+      # On a dispatched run (main-copy), verify the exact text this run's post-review posted
+      # before ending green. review-route waits for this workflow_run_id to end with
+      # conclusion=success, binding the pull_request run's merge decision to this run's verdict.
+      - name: Verify the dispatched verdict
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          MARKS: ${{ runner.temp }}/review-guard
+          SHA: ${{ steps.pr.outputs.head_sha }}
+        run: |
+          if [ ! -f "$MARKS/posted.md" ] || [ -L "$MARKS/posted.md" ] || [ ! -s "$MARKS/posted.md" ]; then
+            echo "::error::Dispatched review completed without posting a review through post-review. Re-run all jobs of the pull request's run."; exit 1
+          fi
+          local_last=$(jq -Rrs 'gsub("\r|\\*|`"; "") | split("\n") | map(select(test("\\S"))) | last // ""' "$MARKS/posted.md")
+          sha=$SHA
+          if grep -qE "^VERDICT: BLOCK ${sha}[[:space:]]*\$" <<< "$local_last"; then
+            echo "::error::The review found critical, high or medium issues. Fix them and push; the new review decides."; exit 1
+          elif grep -qE "^VERDICT: PASS ${sha}[[:space:]]*\$" <<< "$local_last"; then
+            echo "Dispatched review of $sha passed."
+          else
+            echo "::error::No VERDICT line naming $sha in this run's posted review, so this review can't gate a merge. Re-run all jobs of the pull request's run."; exit 1
           fi
 
   # Merges the PR once the review passed and every other check on the head commit
@@ -1315,7 +1374,7 @@ jobs:
               echo "merged=true" >> "$GITHUB_OUTPUT" ;;
             OPEN|CLOSED)
               echo "merged=false" >> "$GITHUB_OUTPUT"
-              echo "PR #$PR state is '$state' after gh pr merge (not MERGED, e.g. enqueued in a merge queue); skipping branch delete and post-merge." ;;
+              echo "::warning::PR #$PR state is '$state' after gh pr merge (not MERGED, e.g. enqueued in a merge queue); skipping branch delete and post-merge." ;;
             *)
               echo "merged=false" >> "$GITHUB_OUTPUT"
               echo "::error::Could not read the PR's state after gh pr merge (got '$state')."
@@ -1323,9 +1382,9 @@ jobs:
           esac
       # The repo's "delete branch on merge" setting cleans up after merges made with a user
       # token, but a merge made with this workflow's token leaves the head branch behind.
-      # Skipped for a fork's branch (not this repo's to delete); the step itself spares the
-      # default branch and any branch another open PR is based on, and a refused delete (a
-      # protected branch) only warns, since the merge already happened.
+      # The fork guard below is defense-in-depth (already gated by automerge.if); the step itself
+      # spares the default branch and any branch another open PR is based on, and a refused delete
+      # (a protected branch) only warns, since the merge already happened.
       - name: Delete the merged branch
         if: github.event.pull_request.head.repo.full_name == github.repository && steps.merge.outputs.merged == 'true'
         env:
@@ -1383,15 +1442,23 @@ jobs:
             [ "${#paths[@]}" != 0 ] || hit=1
             # A display name instead of a file name: hand it on, so post-merge goes red on it.
             case "$wf" in *.yml|*.yaml) ;; *) hit=1 ;; esac
-            any='*'
+            dot='\.'
+            star='.*'
+            anydir='(.*/)?'
             for p in "${paths[@]}"; do
               # Not supported, so the line starts: a missed deploy is worse than an extra run.
               case "$p" in *[!A-Za-z0-9_./*-]*) echo "::warning::$wf: '$p' has a character this list does not support, so $wf starts."; hit=1; break ;; esac
-              # An unquoted $p is a pattern whose * crosses slashes. **/ may stand for no folder at all.
-              p=${p#./}; p=${p#/}; p=${p%/}; p=${p//'**/'/$any}
+              # Convert the allowlisted pattern to an ERE: * crosses slashes, and **/ stands for
+              # zero or more directory segments while keeping its trailing slash boundary.
+              p=${p#./}; p=${p#/}; p=${p%/}
+              re=${p//./"$dot"}
+              re=${re//'**/'/:}
+              while [[ $re == *'**'* ]]; do re=${re//\*\*/\*}; done
+              re=${re//\*/"$star"}
+              re=${re//:/"$anydir"}
+              re="^${re}(/.*)?\$"
               while IFS= read -r file; do
-                # shellcheck disable=SC2053
-                if [[ $file == $p || $file == $p/* ]]; then hit=1; break 2; fi
+                if [ -n "$file" ] && [[ $file =~ $re ]]; then hit=1; break 2; fi
               done <<< "$files"
             done
             if [ -n "$hit" ]; then start="$start${start:+ }$wf"; else echo "Not starting $wf: the PR changed none of ${paths[*]}."; fi

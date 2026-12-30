@@ -38,6 +38,7 @@ PRTREE="Check out the pull request's tree"
 PIN="Pin the pull request's tree to the reviewed commit"
 MOVED="Check the pull request did not move"
 VERIFY="Verify the review passed"
+DISPATCHED_VERIFY="Verify the dispatched verdict"
 
 # cut_step FILE JOB STEP: writes the script; an empty one would pass every green row below.
 cut_step() {
@@ -401,6 +402,8 @@ is "RT12A: the outcome step runs unless the lane step was skipped" "\${{ !cancel
   "$(step_field claude-review "Decide the review outcome" if)"
 is "RT12B: the verdict is read on pull_request only" "github.event_name == 'pull_request'" \
   "$(step_field claude-review "$VERIFY" if)"
+is "RT12B2: the dispatched verdict is checked on workflow_dispatch only" "github.event_name == 'workflow_dispatch'" \
+  "$(step_field claude-review "$DISPATCHED_VERIFY" if)"
 has "RT12C: the verdict counts comments since the dispatch, or since the job's own start" \
   "SINCE: \${{ needs.review-route.outputs.since || steps.review-start.outputs.ts }}" \
   "$(step_block claude-review "$VERIFY")"
@@ -462,7 +465,12 @@ REASON: ${{ needs.review-route.outputs.reason }}
 MODE: ${{ vars.CLAUDE_REVIEW_MAIN_COPY }}
 SINCE: ${{ needs.review-route.outputs.since || steps.review-start.outputs.ts }}
 SHA: ${{ steps.pr.outputs.head_sha }}
+MARKS: ${{ runner.temp }}/review-guard
 COMMENTS: repos/${{ github.repository }}/issues/${{ steps.pr.outputs.number }}/comments?per_page=100
+EOF
+env_is RT12J2 claude-review "$DISPATCHED_VERIFY" <<'EOF'
+MARKS: ${{ runner.temp }}/review-guard
+SHA: ${{ steps.pr.outputs.head_sha }}
 EOF
 is "RT12K: the dispatch step's since is exactly 2 minutes back" "since=\$(date -u -d '-2 minutes' +%Y-%m-%dT%H:%M:%SZ)" \
   "$(step_run review-route "$DISPATCH" | grep '^ *since=')"
@@ -540,13 +548,14 @@ def review_steps(path):
         steps = [line.rstrip("\n").split("\t") for line in f]
     names = [name for name, _, _ in steps]
     checks = ["Require a decided route", "Resolve the pull request", "Verify the review passed"]
+    dispatched_verify = "Verify the dispatched verdict"
     reviewer, zai = "Run Claude Code Review", "Run Claude Code Review (z.ai fallback lane)"
     zai_steps = ["Clear the shared execution file before the z.ai attempt",
                  "Check the PR author family for the z.ai review label", zai]
     dispatched = ["Check out the pull request's tree", "Pin the pull request's tree to the reviewed commit",
                   "Check the pull request did not move"]
     setup = names[names.index("Checkout repository"):names.index("Install the posting command") + 1]
-    unknown = [n for n in checks + zai_steps + dispatched + [reviewer] if n not in names]
+    unknown = [n for n in checks + [dispatched_verify] + zai_steps + dispatched + [reviewer] if n not in names]
     case("every step this table names exists", [], unknown)
 
     def ran(event, route, lane="auto", broken=None, quota=False):
@@ -581,9 +590,13 @@ def review_steps(path):
         for lane in ("auto", "zai"):
             case("route '%s', lane %s: only the checks and the verdict step run" % (route, lane), checks,
                  ran("pull_request", route, lane))
+            case("route '%s', lane %s: dispatched verdict step never runs on pull_request" % (route, lane), [],
+                 which([dispatched_verify], ran("pull_request", route, lane)))
     normal = ran("pull_request", "normal")
     case("route normal: the reviewer runs once, between the checks and the verdict step",
          checks[:2] + [reviewer] + checks[2:], which(checks[:2] + [reviewer, zai] + checks[2:], normal))
+    case("route normal: dispatched verdict step never runs on pull_request", [],
+         which([dispatched_verify], normal))
     case("route normal: every setup step runs but the dispatched run's",
          [n for n in setup if n not in dispatched], which(setup, normal))
     case("route normal, lane zai: the z.ai steps run and the Anthropic attempt does not", zai_steps,
@@ -591,12 +604,13 @@ def review_steps(path):
     case("route normal, quota failure: the z.ai steps follow the Anthropic attempt", [reviewer] + zai_steps,
          which([reviewer] + zai_steps, ran("pull_request", "normal", quota=True)))
     sent = ran("workflow_dispatch", "")
-    case("dispatched run: every setup step and the reviewer run", setup + [reviewer], which(setup + [reviewer], sent))
+    case("dispatched run: every setup step, the reviewer and dispatched verdict check run",
+         setup + [reviewer, dispatched_verify], which(setup + [reviewer, dispatched_verify], sent))
     case("dispatched run: no route is required and no verdict read", ["Resolve the pull request"], which(checks, sent))
     case("a red route check runs no other step", checks[:1], ran("pull_request", "normal", broken=checks[0]))
     for lane in ("auto", "zai"):
-        case("lane %s: no review after any failed setup step" % lane, [],
-             [n for n in setup if which([reviewer] + zai_steps, ran("workflow_dispatch", "", lane, broken=n))])
+        case("lane %s: no review or dispatched verdict check after any failed setup step" % lane, [],
+             [n for n in setup if which([reviewer] + zai_steps + [dispatched_verify], ran("workflow_dispatch", "", lane, broken=n))])
 
 
 {"automerge": automerge, "post-merge": post_merge, "steps": review_steps}[sys.argv[1]](sys.argv[2])
@@ -633,6 +647,8 @@ mutant "clause always true" "s/needs\.claude-review\.outputs\.workflow_edit == '
 mutant "clause fails open on an unset output" "s/outputs\.workflow_edit == 'false'/outputs.workflow_edit != 'true'/" "owner, output unset"
 mutant "job output not exported" 's/^      workflow_edit: /      renamed: /' "does not export workflow_edit"
 mutant "event clause dropped" "s/!cancelled() && github\.event_name == 'pull_request' &&/!cancelled() \&\&/" "owner, dispatched run"
+# Both mutants use the same sed command (replacing the first occurrence in automerge.if) to
+# verify separately that the owner-arm fork case and the dependabot-arm fork case are caught.
 mutant "same-repo clause dropped (owner)" "s/github\.event\.pull_request\.head\.repo\.full_name == github\.repository && //" "owner, fork PR"
 mutant "same-repo clause dropped (dependabot)" "s/github\.event\.pull_request\.head\.repo\.full_name == github\.repository && //" "dependabot, fork PR"
 

@@ -1,12 +1,12 @@
 ---
 id: TASK-586
 title: 'review workflow: bind the verdict to the run, note the skip route, tighten the hand-merge hook'
-status: To Do
+status: Done
 assignee:
   - seyag
 blocked_on: []
 created_date: '2026-12-24T20:43:00Z'
-updated_date: '2026-12-24T20:43:00Z'
+updated_date: '2026-12-30T05:11:50Z'
 labels:
   - ci
   - review-guard
@@ -24,9 +24,9 @@ Follow-ups from the 2026-12-24 cross-family review of #860 (glm-5.4, findings fi
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The verdict verify step reads a run-bound signal (commit status or equivalent) instead of trusting comment text alone, or the residual risk is documented in the workflow header
-- [ ] #2 The workflow header states what the skip route does under `merge`, and pr-ci-wait/the skill row name the hold
-- [ ] #3 The `**/` pattern finding is fixed or dismissed with its reason recorded
+- [x] #1 The verdict verify step reads a run-bound signal (commit status or equivalent) instead of trusting comment text alone, or the residual risk is documented in the workflow header
+- [x] #2 The workflow header states what the skip route does under `merge`, and pr-ci-wait/the skill row name the hold
+- [x] #3 The `**/` pattern finding is fixed or dismissed with its reason recorded
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -36,4 +36,5 @@ Follow-ups from the 2026-12-24 cross-family review of #860 (glm-5.4, findings fi
 - The extra-mutants script the reviewer left (scratch reviewer/ev/) covers the route-table's uncovered cell if a probe round wants it.
 - Carried low from #966's own claude-review PASS (2026-12-24): the header line "This merge path was live-proved by the comment-only PR #966" is a dated history note in an operational header — reviewer suggests dropping it after the proof or moving it to the backlog entry. Rider for the F2 header edit (same file, `claude-code-review.yml`).
 - Proof update 2026-12-24 20:56Z: #966 merged as 40c0c946 through its own pipeline (ROUTE=main-copy, MODE=merge, claude-review PASS, automerge job) — the merge-mode proof is live; the history-note rider above stays for the F2 pass to weigh.
+- 2026-12-30: Implemented all three items: (1) F1 — `post-review` records exact posted bytes (`$marks/posted.md`) and numeric comment id (`$marks/posted-id`) after `gh pr comment` succeeds (cleared before z.ai fallback); `Verify the review passed` (normal route) and new `Verify the dispatched verdict` (`workflow_dispatch` route) verify `$MARKS/posted.md` and bind `fresh` to `posted-id` when present, with zero new job permissions; (2) F2 — workflow header documents the skip route under `merge` (and removes the dated `#966` proof rider, keeping it in this card), `pr-merge-review-check.py` names the `Review skipped` hold and fresh-context review requirement (`pr-ci-wait` and `pr-monitoring` already name the hold); (3) F3 — `Pick the post-merge workflows` converts allowlisted patterns to ERE preserving `**/` slash boundaries and escaping dots. Folded carried lows from `#864` (per-lane `P1` prompt pins) and `#1036` (`::warning::` on `OPEN|CLOSED`, defense-in-depth fork comment, `RT13d` mutant comment).
 <!-- SECTION:NOTES:END -->

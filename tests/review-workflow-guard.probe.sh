@@ -35,6 +35,7 @@ SHA="0123456789abcdef0123456789abcdef01234567"
 step_env review-route "$STEP" >"$tmp/env"
 step_run review-route "$STEP" >"$tmp/changed.sh"
 step_run claude-review "Verify the review passed" >"$tmp/verify.sh"
+step_run claude-review "Verify the dispatched verdict" >"$tmp/dispatched-verify.sh"
 
 # --- G1a. step env declares FILES and does not declare BASE ------------------
 expected_files_env="FILES: repos/\${{ github.repository }}/pulls/\${{ github.event.pull_request.number }}/files?per_page=100"
@@ -260,16 +261,36 @@ fi
 
 # --- V. the verdict read -------------------------------------------------------
 # verdict LABEL WANT_RC MESSAGE CREATED BODY [SINCE]: one claude[bot] comment (none when BODY
-# is empty) against the head commit; the step must end WANT_RC and print MESSAGE. The route is
-# $ROUTE_IS (default normal) with the switch on $SWITCH_IS (default unset); $FLAG is the wanted
-# workflow_edit output (default false), empty for none.
+# is empty; or $STUB_COMMENTS_RAW when set) against the head commit; the step must end WANT_RC
+# and print MESSAGE. The route is $ROUTE_IS (default normal) with the switch on $SWITCH_IS
+# (default unset); $FLAG is the wanted workflow_edit output (default false), empty for none.
+# On route normal, $tmp/marks/posted.md is populated with $POSTED_BODY (default BODY) unless
+# NO_POSTED=1 or POSTED_SYMLINK=1; $POSTED_ID writes $tmp/marks/posted-id.
 verdict() {
-  local comments='[[]]' rc flag="${FLAG-false}"
-  [ -z "$5" ] || comments=$(jq -cn --arg at "$4" --arg body "$5" '[[{user: {login: "claude[bot]"}, created_at: $at, body: $body}]]')
+  local comments='[[]]' rc flag="${FLAG-false}" route="${ROUTE_IS-normal}"
+  if [ -n "${STUB_COMMENTS_RAW:-}" ]; then
+    comments="$STUB_COMMENTS_RAW"
+  elif [ -n "$5" ]; then
+    comments=$(jq -cn --arg at "$4" --arg body "$5" '[[{id: 1, user: {login: "claude[bot]"}, created_at: $at, body: $body}]]')
+  fi
+  rm -rf "$tmp/marks"; mkdir -p "$tmp/marks"
+  if [ "$route" = normal ]; then
+    if [ -n "${POSTED_SYMLINK:-}" ]; then
+      ln -s /dev/null "$tmp/marks/posted.md"
+    elif [ -z "${NO_POSTED:-}" ]; then
+      if [ "${POSTED_BODY+x}" = x ]; then
+        [ -z "$POSTED_BODY" ] || printf '%s\n' "$POSTED_BODY" >"$tmp/marks/posted.md"
+      elif [ -n "$5" ]; then
+        printf '%s\n' "$5" >"$tmp/marks/posted.md"
+      fi
+    fi
+    [ -z "${POSTED_ID:-}" ] || printf '%s\n' "$POSTED_ID" >"$tmp/marks/posted-id"
+  fi
   : >"$tmp/calls"; : >"$tmp/out"; : >"$tmp/summary"
-  PATH="$tmp:$PATH" STUB_COMMENTS="$comments" GH_TOKEN=tok SHA="$SHA" SINCE="${6-2026-01-01T00:00:00Z}" \
+  PATH="$tmp:$PATH" STUB_COMMENTS="$comments" GH_TOKEN=tok SHA="$SHA" MARKS="$tmp/marks" \
+    SINCE="${6-2026-01-01T00:00:00Z}" \
     COMMENTS="repos/octo/widget/issues/7/comments?per_page=100" \
-    ROUTE="${ROUTE_IS-normal}" MODE="${SWITCH_IS-}" REASON="${REASON_IS-}" \
+    ROUTE="$route" MODE="${SWITCH_IS-}" REASON="${REASON_IS-}" \
     GITHUB_OUTPUT="$tmp/out" GITHUB_STEP_SUMMARY="$tmp/summary" \
     bash -e "$tmp/verify.sh" >"$tmp/log" 2>&1
   rc=$?
@@ -284,9 +305,12 @@ new=2026-01-01T00:01:00Z old=2025-12-31T23:59:00Z
 rerun="Re-run all jobs of this run (re-running only the failed one starts no new review when the default branch's copy did the review)."
 verdict "V1: a fresh PASS naming the head passes" 0 "Review of $SHA passed." "$new" $'Looks good.\n\nVERDICT: PASS '"$SHA"
 verdict "V2: a fresh BLOCK is red" 1 "The review found critical, high or medium issues" "$new" "VERDICT: BLOCK $SHA"
-verdict "V3: an older BLOCK naming the head is red" 1 "The review found critical, high or medium issues" "$old" "VERDICT: BLOCK $SHA"
-verdict "V4: no comment is red and says to re-run all jobs" 1 "$rerun" "$new" ""
-verdict "V5: a PASS from before the start does not count" 1 "without posting a comment" "$old" "VERDICT: PASS $SHA"
+POSTED_BODY="VERDICT: PASS $SHA" \
+  verdict "V3: an older BLOCK naming the head is red" 1 "The review found critical, high or medium issues" "$old" "VERDICT: BLOCK $SHA"
+ROUTE_IS=main-copy \
+  verdict "V4: no comment is red and says to re-run all jobs" 1 "$rerun" "$new" ""
+ROUTE_IS=main-copy \
+  verdict "V5: a PASS from before the start does not count" 1 "without posting a comment" "$old" "VERDICT: PASS $SHA"
 verdict "V6: a comment without a verdict line is red and says to re-run all jobs" 1 "$rerun" "$new" "Looks good."
 verdict "V7: a PASS naming another commit is red" 1 "No VERDICT line naming $SHA" "$new" "VERDICT: PASS ${SHA//0/f}"
 verdict "V8: without a start time no PASS counts" 1 "start time" "$new" "VERDICT: PASS $SHA" ""
@@ -326,10 +350,62 @@ for route in "" other Normal "normal "; do
   [ ! -s "$tmp/calls" ] || bad "V13: the unknown route '$route' calls no API ($(tr '\n' ';' <"$tmp/calls"))"
 done
 
+# V14: normal-route verdicts are bound to this run's posted.md and optional posted-id.
+NO_POSTED=1 \
+  verdict "V14a: normal route with GitHub PASS but no posted.md is red" 1 "without posting a review through post-review" "$new" "VERDICT: PASS $SHA"
+POSTED_BODY="VERDICT: BLOCK $SHA" \
+  verdict "V14b: normal route with GitHub PASS but posted.md BLOCK is red" 1 "The review found critical, high or medium issues" "$new" "VERDICT: PASS $SHA"
+POSTED_SYMLINK=1 \
+  verdict "V14c: normal route with symlink posted.md is red" 1 "without posting a review through post-review" "$new" "VERDICT: PASS $SHA"
+id_pass_json=$(jq -cn --arg at "$new" --arg sha "$SHA" '[[{id: 101, user: {login: "claude[bot]"}, created_at: $at, body: ("VERDICT: PASS " + $sha)}]]')
+POSTED_ID=101 POSTED_BODY="VERDICT: PASS $SHA" STUB_COMMENTS_RAW="$id_pass_json" \
+  verdict "V14d: normal route with matching posted-id 101 passes" 0 "Review of $SHA passed." "$new" ""
+id_edited_json=$(jq -cn --arg at "$new" --arg sha "$SHA" '[[{id: 101, user: {login: "claude[bot]"}, created_at: $at, body: "Edited."}, {id: 102, user: {login: "claude[bot]"}, created_at: $at, body: ("VERDICT: PASS " + $sha)}]]')
+POSTED_ID=101 POSTED_BODY="VERDICT: PASS $SHA" STUB_COMMENTS_RAW="$id_edited_json" \
+  verdict "V14e: normal route with edited posted-id 101 fails despite PASS on 102" 1 "No VERDICT line naming $SHA" "$new" ""
+
+# V15: dispatched run verifies its own posted.md before returning green.
+dverdict() { # dverdict LABEL WANT_RC MESSAGE MODE(pass|block|missing|symlink|wrong)
+  rm -rf "$tmp/marks"; mkdir -p "$tmp/marks"
+  case "$5" in
+    pass) printf 'Ok.\n\nVERDICT: PASS %s\n' "$SHA" >"$tmp/marks/posted.md" ;;
+    block) printf 'Bad.\n\nVERDICT: BLOCK %s\n' "$SHA" >"$tmp/marks/posted.md" ;;
+    missing) ;;
+    symlink) ln -s /dev/null "$tmp/marks/posted.md" ;;
+    wrong) printf 'VERDICT: PASS %s\n' "${SHA//0/f}" >"$tmp/marks/posted.md" ;;
+  esac
+  MARKS="$tmp/marks" SHA="$SHA" bash -e "$tmp/dispatched-verify.sh" >"$tmp/log" 2>&1
+  local rc=$?
+  [ "$rc" = 0 ] || rc=1
+  if [ "$rc" = "$2" ] && grep -qF -- "$3" "$tmp/log"; then
+    ok "$1"
+  else
+    bad "$1 (rc=$rc, log='$(cat "$tmp/log")')"
+  fi
+}
+if [ -s "$tmp/dispatched-verify.sh" ]; then ok "V15: dispatched verdict step exists"; else bad "V15: dispatched verdict step missing"; fi
+dverdict "V15a: dispatched PASS naming head passes" 0 "Dispatched review of $SHA passed." pass
+dverdict "V15b: dispatched BLOCK fails" 1 "critical, high or medium" block
+dverdict "V15c: dispatched missing posted.md fails" 1 "without posting a review through post-review" missing
+dverdict "V15d: dispatched symlink posted.md fails" 1 "without posting a review through post-review" symlink
+dverdict "V15e: dispatched wrong SHA fails" 1 "No VERDICT line naming $SHA" wrong
+
 # Changing one of these rules is a decision of its own, so it has to change this row too.
-for rule in 'do not pre-filter by severity.' 'if any finding is critical, high or medium, otherwise exactly' 'is at least a medium finding, whatever reason the PR gives.'; do
-  n=$(grep -cF -- "$rule" "$WF")
-  if [ "$n" = 2 ]; then ok "P1: both prompt copies say '$rule'"; else bad "P1: both prompt copies say '$rule' (found on $n lines, want 2)"; fi
+# Checked per prompt copy so a drift names the lane that lost or duplicated the rule (#864).
+for lane_step in "Run Claude Code Review" "Run Claude Code Review (z.ai fallback lane)"; do
+  block=$(step_block claude-review "$lane_step")
+  for rule in \
+    'do not pre-filter by severity.' \
+    '`VERDICT: BLOCK <HEAD SHA>` if any finding is critical, high or medium, otherwise exactly `VERDICT: PASS <HEAD SHA>`' \
+    "low findings don't block." \
+    'is at least a medium finding, whatever reason the PR gives.'; do
+    n=$(grep -cF -- "$rule" <<<"$block")
+    if [ "$n" = 1 ]; then
+      ok "P1 ($lane_step): prompt says '$rule'"
+    else
+      bad "P1 ($lane_step): prompt says '$rule' (found on $n lines, want 1)"
+    fi
+  done
 done
 
 [ "$fail" = 0 ] && echo "review-workflow-guard: all checks passed"
