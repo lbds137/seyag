@@ -18,7 +18,7 @@ ordinal: 509000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Requested by the Deck session (owner's words relayed second-hand, 12-20): the `high` priority is losing meaning (one project shows 50 open highs of 396 tasks). The owner is torn between a ranked order inside `high` and a new top tier (`urgent` or `critical`), and wants a clear definition of each tier so labels are applied consistently across the fleet. Owner decision: nothing is applied until she rules; the Deck session presents the proposal.
+Requested by the the coordinator session (owner's words relayed second-hand, 12-20): the `high` priority is losing meaning (one project shows 50 open highs of 396 tasks). The owner is torn between a ranked order inside `high` and a new top tier (`urgent` or `critical`), and wants a clear definition of each tier so labels are applied consistently across the fleet. Owner decision: nothing is applied until she rules; the the coordinator session presents the proposal.
 
 Deliverable: a short proposal doc (not code) containing: each tier's definition with two or three examples; an optional cap per tier; how it interacts with the standing rules (stale items rise and are never deleted; highs are ordered, not downgraded; refusal and content-censorship tasks floor at medium and are high when user-visible); both options laid out (ranked order inside `high` via the existing ordinal field, versus a new top tier) with a recommendation and its reason; and a migration plan (how existing highs are re-sorted, what `backlog-lint` and the backlog-md skill must accept, and the order repos migrate in).
 

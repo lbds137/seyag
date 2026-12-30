@@ -1,8 +1,8 @@
 #!/bin/bash
 # PreToolUse hook (matcher: Bash): block a bare `git` command whose pathspec
 # only makes sense from the repo ROOT while the shell has drifted into a
-# subdirectory. Ported from Tzurot's .claude/hooks/cwd-drift-guard.sh and
-# generalized: the original hard-coded Tzurot's top-level folder names; this
+# subdirectory. Ported from the source project's .claude/hooks/cwd-drift-guard.sh and
+# generalized: the original hard-coded the source project's top-level folder names; this
 # copy asks the filesystem instead, so it works in any repo with no config.
 #
 # The shape it catches: `git add docs/x.md` run from inside `pkg/sub` resolves
@@ -93,7 +93,7 @@
 # directory this hook does not track.
 #
 # Not ported: the original's refusal of `pnpm tracker` writes from a linked
-# worktree, which is Tzurot-specific. No bypass token (the original has none).
+# worktree, which is source-project-specific. No bypass token (the original has none).
 #
 # FAIL-SAFE: no cwd in the payload, no python3/git, an unreadable command
 # or any internal error → exit 0 (allow). A command with an unclosed quote is

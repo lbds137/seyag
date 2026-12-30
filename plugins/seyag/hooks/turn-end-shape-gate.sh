@@ -167,7 +167,7 @@ TURN END SHAPE — this turn ends on a tool call ($TOOL)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 A unit-completing turn ends on TEXT. The report leads and a short
 confirmation closes; ending on the tool result delivers neither, and
-the owner reads the silence as a stall.
+The owner reads the silence as a stall.
 
 Deliver it now:
   - the user-facing report, if it has not been said yet, or

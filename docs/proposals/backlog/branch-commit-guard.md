@@ -24,7 +24,7 @@ Implementation follows § Phasing; this PR carries the artifact only.
 ## Grounding provenance
 
 Four read-only lenses completed 2026-10-29, all claims line-cited in-session
-against: tzurot `develop-code-commit-guard.sh` (1201L) + its probe (1696L) +
+against: the source project `develop-code-commit-guard.sh` (1201L) + its probe (1696L) +
 `board-commit-branch-gate.sh` (696L) + probe (1460L) + `lib/branch_switch.py`
 (867L) + `branch_switch_test.py` (959L, 205-row rule table) +
 `lib/commit_location.sh` (141L, literal-free) + `lib/shell_quotes.py` (851L) +
@@ -33,7 +33,7 @@ against: tzurot `develop-code-commit-guard.sh` (1201L) + its probe (1696L) +
 guards-commit/hooks/git-hooks layers + the delegation skill. Full reports are
 session working material; this artifact carries what the design needs.
 
-- **The two Tzurot hooks are a complementary 2-axis matrix, not two copies**:
+- **The two the source project hooks are a complementary 2-axis matrix, not two copies**:
   hook A blocks gated content ON long-lived branches; hook B blocks doc-ONLY
   commits everywhere OUTSIDE an allowed set — each covers the other's
   early-exit blind spot. Shared machinery ~80% (parse skeleton, quote scanner,
@@ -91,8 +91,8 @@ project's policy rows.
 
 **Explicitly NOT gated, with reasons:**
 
-- **The commit-message header** (Tzurot's commitlint half) — dropped with
-  disposition (D7); Tzurot keeps it.
+- **The commit-message header** (the source project's commitlint half) — dropped with
+  disposition (D7); the source project keeps it.
 - **Push-time and other commit-CREATING verbs** (`git push`, `merge`, `rebase`,
   `cherry-pick`, `reset`, `branch -f`, `commit-tree`+`update-ref`,
   `symbolic-ref`) — this guard sees the `commit` verb only; landing gated
@@ -190,10 +190,10 @@ in both delimiter forms, `$()`/backtick runtime construction, here-strings,
 eval-join — the layer the wrapper bypass actually lives at, one above branch_switch.
 The three-line script contract, the 32-location cap (over-cap → ambiguous),
 and the single canonical trusted-config statement are preserved. Genericized
-on arrival: no Tzurot tracker IDs in the test table.
+on arrival: no the source project tracker IDs in the test table.
 
 *Rejected — re-implementing the walk in bash*: the two-set semantics and the
-test table are the assets. *Rejected — vendoring tzurot's shell_quotes*: two
+test table are the assets. *Rejected — vendoring the source project's shell_quotes*: two
 scanners in one tree is the drift the divergence report warns about.
 
 ### D3 — Detection: the structural argv convention; the runner table: `su` and `flock` join, the rest reused
@@ -265,7 +265,7 @@ sibling reached via `-C` must block). The >1 MiB untracked cap falls back WIDE
 never a pass for block rows.
 
 *Rejected — `gate_classify` as code*: a hardcoded extension blocklist is
-Tzurot's stack frozen into seyag; rows are data.
+The source project's stack frozen into seyag; rows are data.
 
 ### D6 — Bypass and toggle: friction with an audit trail, not enforcement
 
@@ -282,12 +282,12 @@ append. Component toggle `guards-commit`; `SYG_DISABLE`; the
 project-local hook override. Chained commands are judged per commit
 invocation by the argv walk.
 
-*Rejected — Tzurot's per-hook token family*: one token per policy row mints
+*Rejected — the source project's per-hook token family*: one token per policy row mints
 tokens; the house has one bypass family.
 
-### D7 — The Tzurot header half: dropped with disposition
+### D7 — the source project header half: dropped with disposition
 
-Commitlint limits, TASK-N ids, subject case, the /tmp ack file — Tzurot's
+Commitlint limits, TASK-N ids, subject case, the /tmp ack file — the source project's
 pipeline front-run; seyag has no commitlint. Dropped (three-model council
 consensus: the cleanest decision in the draft); the verdict protocol
 collapses to one line, the only persistent state in the source disappears.
@@ -368,7 +368,7 @@ strands).
 
 ## What this deliberately does NOT do
 
-- No commit-message/header policy (D7; Tzurot keeps its half).
+- No commit-message/header policy (D7; the source project keeps its half).
 - No push-time or other-verb enforcement in v1 (perimeter; the ruleset owns
   ref restriction; git-hooks dispatcher deferred with a first-adopter trigger).
 - No remote-commit judgment (ambiguous instead; D3).
@@ -441,9 +441,9 @@ gate.
 **Declined** (with reasons, no tombstones):
 
 - Re-run of the silent qwen slot before folding — three convergent panels +
-  the owner gate made a fourth position redundant; recorded here rather than
+  The owner gate made a fourth position redundant; recorded here rather than
   re-briefed.
-- GIT_COMMIT_RE port, tzurot shell_quotes vendoring, naive connector spread,
+- GIT_COMMIT_RE port, the source project shell_quotes vendoring, naive connector spread,
   inline>5-line policy rows — per-decision rejections above.
 
 **Splits resolved without tiebreaker**: none — the responding panel was

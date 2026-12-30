@@ -18,7 +18,7 @@ ordinal: 340000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Owner ruling via Deck (AskUserQuestion 12-03 ~12:07 EST): Seyag owns it; machloket
+Owner ruling via the coordinator (AskUserQuestion 12-03 ~12:07 EST): Seyag owns it; machloket
 TASK-181 resumes its own queue and re-proves once this lands. Raised to high by the same
 ruling (it blocks machloket TASK-181): when the release carrying the fix ships, Seyag
 messages Machloket Server with that release. Unit assigned to whichever Seyag lane frees

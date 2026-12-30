@@ -16,9 +16,9 @@ ordinal: 480000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Weekly mining row w1220-04, relayed by the Deck mining sweep on 2026-12-20. Counts and probes are the sweep's, not re-checked here. 22/19. The first cloud run goes red on a repo lint the unit touched (pipe-early-exit, config-reference, cli-contract, shellcheck, format). Suggested: the spec gates name the matching single-file probe per kind of change; no local suite.
+Weekly mining row w1220-04, relayed by the the coordinator mining sweep on 2026-12-20. Counts and probes are the sweep's, not re-checked here. 22/19. The first cloud run goes red on a repo lint the unit touched (pipe-early-exit, config-reference, cli-contract, shellcheck, format). Suggested: the spec gates name the matching single-file probe per kind of change; no local suite.
 
-Reply to Deck with "w1220-04 SHIPPED <sha>", "RULED-OUT <reason>" or "JUDGMENT <question + recommendation>".
+Reply to the coordinator with "w1220-04 SHIPPED <sha>", "RULED-OUT <reason>" or "JUDGMENT <question + recommendation>".
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Final Summary

@@ -19,7 +19,7 @@ ordinal: 343000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Owner ask (12-03, via Deck): a standing way to record blockers and dependencies as
+Owner ask (12-03, via the coordinator): a standing way to record blockers and dependencies as
 data, not prose. backlog.md's native `dependencies:` field can only name tasks in
 its own store — a blocker in another repo's backlog, a decision waiting on the
 owner, or an external event can only be written into prose today, so nothing

@@ -1,7 +1,7 @@
 #!/bin/bash
 # PreToolUse hook (matcher: Bash): block commands whose output MUST be read
 # whole from being piped into something that discards part of it. Ported from
-# Tzurot's .claude/hooks/lossy-pipe-guard.sh. Five rules today, each a
+# The source project's .claude/hooks/lossy-pipe-guard.sh. Five rules today, each a
 # (target, lossy-stage) pair (rule 5 adds a status-consumed condition):
 #
 #   1. git commit/push  ×  tail|head|grep|sed|awk
@@ -153,7 +153,7 @@
 # `-` or a word character), not as a glob: `gh:pr-info` does not also cover
 # `gh:pr-edit`. List READ commands only — a write wrapper's output is a
 # confirmation line with no rows that could hide a failure, so listing one only
-# adds friction. Unset or empty means plain `gh` alone. (The Tzurot original
+# adds friction. Unset or empty means plain `gh` alone. (the source project original
 # hard-coded six `pnpm ops gh:…` read wrappers: gh:pr-all gh:pr-comments
 # gh:pr-conversation gh:pr-info gh:pr-reviews gh:ci-gate.) A wrapper that is
 # not listed is simply not a rule-2 target, so its truncated output passes.

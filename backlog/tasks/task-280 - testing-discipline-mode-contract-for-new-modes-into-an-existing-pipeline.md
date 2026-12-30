@@ -45,7 +45,7 @@ Promote when: the first A-lane batch after the 2026-11-29 01:00 reset, after TAS
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-0.3.248 (#481) shipped §5; Tzurot told (with a paste line for its own CI review prompt). AC #2 waits on lane B's delegation reviewer-brief clause; close on its merge.
+0.3.248 (#481) shipped §5; the source project told (with a paste line for its own CI review prompt). AC #2 waits on lane B's delegation reviewer-brief clause; close on its merge.
 
-AC 2 shipped in #482 (9406261, lane B): delegation reviewer brief checks the mode-contract table. Release line folds into the next lane-A release; tell Tzurot that version.
+AC 2 shipped in #482 (9406261, lane B): delegation reviewer brief checks the mode-contract table. Release line folds into the next lane-A release; tell the source project that version.
 <!-- SECTION:NOTES:END -->

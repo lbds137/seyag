@@ -206,7 +206,7 @@ rm -f "$log.last"
 
 # The live failure shape this floor exists for: a meter held under a gate crawls (80->81 over
 # ~4 h — the hold suppresses the rate it measures), so the fresh-endpoint decay rate is a tiny
-# positive ~0.17 %/h (readings -5.76 h and -1.86 h, mirroring the deck's live example). Nothing
+# positive ~0.17 %/h (readings -5.76 h and -1.86 h, mirroring the live example). Nothing
 # must burn on that slope: floored at the 1 %/h capacity default the window is 19.5 h, and the
 # reset 77 h out (the live case) holds — pre-floor the ~110 h decay window swallowed it and the
 # burn printed ~3 days early.

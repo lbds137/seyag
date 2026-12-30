@@ -5,7 +5,7 @@
 # output over ~10 KB only as a 2 KB preview, and core.md is larger. They load as
 # a user-level rule instead (~/.claude/rules/seyag-core.md -> rules/core.md;
 # see the README). This hook only:
-# - startup / clear: prints "seyag plugin <version>" (deck-sessions
+# - startup / clear: prints "seyag plugin <version>" (the session tool
 #   greps it from session logs),
 #   then warns in one line if that rules link is missing (component `rules`),
 #   and when `security` is enabled (opt-in via `SYG_ENABLE=security`; legacy
@@ -18,7 +18,7 @@
 #   sweep off, one line names that file and the names it set (TASK-379).
 # - compact: adds the post-compaction recovery checklist (the failure class
 #   where re-suggested settings, dropped promises and lost work-stack pointers
-#   keep recurring; component `rules`). Adapted from Tzurot's session-start.sh.
+#   keep recurring; component `rules`). Adapted from the source project's session-start.sh.
 #   With `compact-notice` (inside `rules`) it first says the session just compacted,
 #   from the trigger file compact-trigger wrote at PreCompact; auto adds a systemMessage.
 #   Then `compact-streak` adds one line, once per session, to name /clear when the last
@@ -56,7 +56,7 @@
 set -uo pipefail
 
 # Age out the per-session state files the prompt hooks leave in the shared state
-# dir (queued-message-receipt, context-size-reminder; Tzurot's copies use the same
+# dir (queued-message-receipt, context-size-reminder; the source project's copies use the same
 # names; compact-trigger, which the compact start normally reads and removes first;
 # compact-streak, the once-per-session marker of the compaction-streak advice):
 # nothing removes them when a session ends. A live session rewrites its
@@ -125,7 +125,7 @@ TEXT=""
 _syg_ct_sys=""
 case "$SOURCE" in
   startup | clear)
-    # Printed on every startup/clear as the first line; deck-sessions
+    # Printed on every startup/clear as the first line; the session tool
     # greps this exact "seyag plugin " prefix from session JSONLs.
     VERSION=$(jq -r '.version // empty' "$PLUGIN_ROOT/.claude-plugin/plugin.json" 2>/dev/null)
     TEXT="seyag plugin ${VERSION:-unknown}"

@@ -16,7 +16,7 @@ ordinal: 134000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Six lows from the claude-review comment on PR #390 (TASK-123). 1) --profile semantics: low only reflects ceiling<nproc under auto; SYG_MAX_PARALLEL=1 alone prints normal, and Deck saw low at ceiling 7 < nproc 8, which reads like pressure. 2) source= follows the profile's origin, not the binding ceiling's knob. 3) run-probes.sh calls resource-profile even at -j 1. 4) -j over 9 digits (folded into TASK-133). 5) CHANGELOG 0.3.218 lists the SYG_MEM_GATE_MIN_MB host flag under Bug Fixes though it is behaviour-breaking for a repo that set it in project config: add a correction note in the next release. 6) --jobs --help exits 0: pin the --help-anywhere behaviour in the probe and the usage text.
+Six lows from the claude-review comment on PR #390 (TASK-123). 1) --profile semantics: low only reflects ceiling<nproc under auto; SYG_MAX_PARALLEL=1 alone prints normal, and the coordinator saw low at ceiling 7 < nproc 8, which reads like pressure. 2) source= follows the profile's origin, not the binding ceiling's knob. 3) run-probes.sh calls resource-profile even at -j 1. 4) -j over 9 digits (folded into TASK-133). 5) CHANGELOG 0.3.218 lists the SYG_MEM_GATE_MIN_MB host flag under Bug Fixes though it is behaviour-breaking for a repo that set it in project config: add a correction note in the next release. 6) --jobs --help exits 0: pin the --help-anywhere behaviour in the probe and the usage text.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Final Summary

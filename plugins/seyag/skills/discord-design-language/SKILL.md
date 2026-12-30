@@ -5,7 +5,7 @@ description: 'Discord bot UI design language: the 3-second ack window, ephemeral
 
 # Discord Bot UI Design Language
 
-Distilled from Tzurot's codified Discord rules and YAGPDB consultations (2026-09-30; YAGPDB second-implementer review folded 2026-10-01); lifted as the first template of the Seyag poaching pattern (Tzurot drafts generic material, seyag packages it).
+Distilled from the source project's codified Discord rules and YAGPDB consultations (2026-09-30; YAGPDB second-implementer review folded 2026-10-01); lifted as the first template of the Seyag poaching pattern (the source project drafts generic material, seyag packages it).
 
 **How to use:** treat each numbered rule as the default. Deviations are allowed when a project records the reason where it deviates. Every Discord term is defined inline where it first appears — a session that has never driven a bot can apply every rule here without prior Discord knowledge.
 
@@ -36,7 +36,7 @@ A **component** is an interactive element attached to a message (button, select 
 
 > **A customId delimiter must be a character that cannot occur in any segment the project encodes into the id.**
 
-- Tzurot uses `::` (double-colon) because its slugs may contain `-`, which rules out `-`; single `:` is safe because slugs never contain colons... but double-colon also survives a future colon-bearing segment.
+- The source project uses `::` (double-colon) because its slugs may contain `-`, which rules out `-`; single `:` is safe because slugs never contain colons... but double-colon also survives a future colon-bearing segment.
 - YAGPDB uses single `:` with colon-free segments (`ca:stale:2` = pager `ca`, view `stale`, page `2`) — established by its `channel_activity_pager` and holding because its segments are enums and integers.
 - The failure shape the invariant prevents: a segment containing the delimiter, splitting into more parts than the parser expects. Whatever you choose, the parser asserts the expected part count and rejects the rest.
 - **Encode state in one of three homes, never in in-process closures** — processes restart and replicas race; the id must carry everything needed to route from cold:
@@ -94,4 +94,4 @@ A **slash command** is a user-invoked command (`/name`) with typed **options**; 
 
 ## 7. Scope of this skill
 
-This is a design language, not a library. Rules here are defaults a project adopts or records a deviation from; implementation mechanics (routers, session managers, embed builders) stay in each project. Tzurot's TypeScript utilities, for instance, are Tzurot's.
+This is a design language, not a library. Rules here are defaults a project adopts or records a deviation from; implementation mechanics (routers, session managers, embed builders) stay in each project. The source project's TypeScript utilities, for instance, are the source project's.

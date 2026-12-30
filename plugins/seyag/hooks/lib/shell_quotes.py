@@ -1,9 +1,9 @@
 """Shell quote stripping, shared by every hook that has to scan a command line.
 
-SEYAG PLUGIN COPY: vendored from the Tzurot repo's .claude/hooks/lib. In this
+SEYAG PLUGIN COPY: vendored from the source repo's .claude/hooks/lib. In this
 plugin its consumers are the files that import it, each pinned by its own
 .probe.sh; this module is also pinned directly by tests/shell_quotes.probe.sh
-(all run via tests/run-probes.sh). Mentions of Tzurot hooks and of the TS test
+(all run via tests/run-probes.sh). Mentions of the source project hooks and of the TS test
 are kept for provenance and say so.
 
 WHY THIS IS A MODULE AND NOT THREE COPIES
@@ -11,7 +11,7 @@ WHY THIS IS A MODULE AND NOT THREE COPIES
 Three hooks need the same thing: replace each quoted span in a command string
 with a placeholder, so that argument CONTENT (a commit message, a `-m` body, an
 example command quoted in prose) cannot influence a structural scan of the
-command. In Tzurot, where this module began, each of them had its own copy, and
+command. In the source project, where this module began, each of them had its own copy, and
 the copies had already diverged — lossy-pipe-guard's was fixed while
 develop-code-commit-guard's and cwd-drift-guard's kept the bug for another PR.
 
@@ -59,7 +59,7 @@ be scanned including the message body.
 
 The importers are found with `git grep -lE "shell_quotes" -- plugins`; each is
 pinned by its own .probe.sh.
-Tzurot's own copy of this module also serves its develop-code-commit-guard and
+The source project's own copy of this module also serves its develop-code-commit-guard and
 board-commit-branch-gate (the latter uses strip_quoted_indexed plus
 wrapped_command_strings, deliberately not executed_segments, because it
 resolves add pathspecs back to real paths). The public functions here are
@@ -76,9 +76,9 @@ a change to strip_quoted because the distinction is not about quoting at all
 — it is about which COMMANDS execute their arguments.
 
 In this plugin, behaviour is pinned by tests/shell_quotes.probe.sh (cases in
-tests/shell_quotes_cases.py, ported from Tzurot's
+tests/shell_quotes_cases.py, ported from the source project's
 packages/tooling/src/dev/shellQuotes.test.ts), plus each consumer's own
-.probe.sh. Mentions of shellQuotes.test.ts below name that Tzurot suite, the
+.probe.sh. Mentions of shellQuotes.test.ts below name that the source project suite, the
 source of the ported cases.
 
 A hook that cannot import this module fails OPEN (its python exits non-zero and
@@ -990,7 +990,7 @@ def strip_quoted(text):
 # caller that builds its own view instead of taking one from
 # `strip_quoted_indexed`: the token then fails the caller's allowlist match
 # and the caller OVER-reports a non-allowlisted path. That is the fail-open
-# direction Tzurot's board-commit-branch-gate.sh documents for scan trouble: a
+# direction the source project's board-commit-branch-gate.sh documents for scan trouble: a
 # widened file set can only ever make a commit PASS, never wrongly block one.
 # Not assumed — still pinned by the surplus-placeholder case in
 # shellQuotes.test.ts.
@@ -1017,7 +1017,7 @@ def strip_quoted_indexed(text, bash_words=False):
     matches bash, where `git\\ commit` is ONE word and runs no commit — the
     old literal space was an over-arm. Pinned by "a backslash-escaped space
     outside quotes becomes ESCAPED_BLANK" in tests/shell_quotes_cases.py (and,
-    in Tzurot, by board-commit-branch-gate.probe.sh).
+    in the source project, by board-commit-branch-gate.probe.sh).
 
     A second function rather than a change to `strip_quoted`: `strip_quoted`'s
     `S` output is pinned by packages/tooling/src/dev/shellQuotes.test.ts and
@@ -1990,7 +1990,7 @@ _WORD_SEPARATORS = ";&|\n()"
 # git commit -m x"` yielded no segments at all, so a blocking consumer saw
 # nothing to assess. Spelled to match the assignment class the consuming
 # hooks' own bypass patterns already use (`ASSIGNMENTS` in
-# Tzurot's board-commit-branch-gate.sh).
+# The source project's board-commit-branch-gate.sh).
 _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 # Recursion bound for wrappers nested inside wrappers, matching the intent of
@@ -2152,7 +2152,7 @@ def wrapped_command_strings(text):
     `printf` piped straight into it (`echo "…" | bash`).
     `wrapper_shapes` adds `$SHELL`/globbed `-c`, `source`/`.` and `flock -c`.
 
-    PUBLIC because a second caller needs it directly: Tzurot's board-commit-branch-gate.sh
+    PUBLIC because a second caller needs it directly: the source project's board-commit-branch-gate.sh
     wants the RAW, unquoted inner string rather than `executed_segments`' already
     quote-stripped segments — it builds its own resolvable `strip_quoted_indexed`
     view per level so a quoted pathspec inside a wrapper still resolves back to
@@ -2245,7 +2245,7 @@ def executed_segments(text):
     Recursion stops at `MAX_WRAPPER_DEPTH`; see that constant.
 
     Pinned by the wrapper cases in packages/tooling/src/dev/shellQuotes.test.ts
-    and by the wrapped-tracker-mutation fixtures in Tzurot's
+    and by the wrapped-tracker-mutation fixtures in the source project's
     .claude/hooks/cwd-drift-guard.probe.sh (the plugin's cwd-drift-guard did not
     port the tracker refusal, so it has no such fixtures).
     """
