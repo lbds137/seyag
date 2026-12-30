@@ -496,10 +496,12 @@ def case(label, want, got):
 
 
 def automerge(expr):
-    def merges(author, result, edit, actor=None, cancelled=False, event="pull_request"):
+    def merges(author, result, edit, actor=None, cancelled=False, event="pull_request", head_repo="octo/widget"):
         return true(expr, {
-            "cancelled()": cancelled, "github.event_name": event, "github.repository_owner": "octo",
-            "github.actor": actor or author, "github.event.pull_request.user.login": author,
+            "cancelled()": cancelled, "github.event_name": event, "github.repository": "octo/widget",
+            "github.event.pull_request.head.repo.full_name": head_repo,
+            "github.repository_owner": "octo", "github.actor": actor or author,
+            "github.event.pull_request.user.login": author,
             "needs.claude-review.result": result, "needs.claude-review.outputs.workflow_edit": edit})
     case("owner, reviewed", True, merges("octo", "success", "false"))
     case("owner, workflow edit", False, merges("octo", "success", "true"))
@@ -508,10 +510,14 @@ def automerge(expr):
     case("owner, review skipped", False, merges("octo", "skipped", "false"))
     case("owner, cancelled", False, merges("octo", "success", "false", cancelled=True))
     case("owner, dispatched run", False, merges("octo", "success", "false", event="workflow_dispatch"))
+    case("owner, fork PR", False, merges("octo", "success", "false", head_repo="octo/widget-fork"))
+    case("owner, deleted fork (null head repo)", False, merges("octo", "success", "false", head_repo=None))
     case("outsider, reviewed", False, merges("mallory", "success", "false"))
     case("dependabot, review skipped", True, merges(BOT, "skipped", ""))
     case("dependabot PR, someone else pushed", False, merges(BOT, "skipped", "", actor="mallory"))
     case("dependabot, dispatched run", False, merges(BOT, "skipped", "", event="workflow_dispatch"))
+    case("dependabot, fork PR", False, merges(BOT, "skipped", "", head_repo="mallory/widget"))
+    case("dependabot, deleted fork (null head repo)", False, merges(BOT, "skipped", "", head_repo=None))
 
 
 def post_merge(expr):
@@ -626,7 +632,9 @@ mutant() { # mutant LABEL SED_EXPR WANT
 mutant "clause always true" "s/needs\.claude-review\.outputs\.workflow_edit == 'false'/!cancelled()/" "owner, workflow edit"
 mutant "clause fails open on an unset output" "s/outputs\.workflow_edit == 'false'/outputs.workflow_edit != 'true'/" "owner, output unset"
 mutant "job output not exported" 's/^      workflow_edit: /      renamed: /' "does not export workflow_edit"
-mutant "event clause dropped" "s/!cancelled() && github\.event_name == 'pull_request' && (/!cancelled() \&\& (/" "owner, dispatched run"
+mutant "event clause dropped" "s/!cancelled() && github\.event_name == 'pull_request' &&/!cancelled() \&\&/" "owner, dispatched run"
+mutant "same-repo clause dropped (owner)" "s/github\.event\.pull_request\.head\.repo\.full_name == github\.repository && //" "owner, fork PR"
+mutant "same-repo clause dropped (dependabot)" "s/github\.event\.pull_request\.head\.repo\.full_name == github\.repository && //" "dependabot, fork PR"
 
 while IFS= read -r name; do
   printf '%s\t%s\t%s\n' "$name" "$(step_field claude-review "$name" id)" "$(step_field claude-review "$name" if)"

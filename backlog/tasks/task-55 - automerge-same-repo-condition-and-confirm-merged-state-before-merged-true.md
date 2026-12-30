@@ -1,10 +1,10 @@
 ---
 id: TASK-55
 title: 'automerge: same-repo condition, and confirm state MERGED before merged=true'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-21T04:55:00Z'
-updated_date: '2026-12-28T12:52:00Z'
+updated_date: '2026-12-30T04:34:07Z'
 labels:
   - ci
   - automerge
@@ -28,4 +28,5 @@ Checked and ruled out (2026-11-20, code reading of origin/main ff338d6): "post-m
 
 <!-- SECTION:NOTES:BEGIN -->
 W53 review 2026-12-28: both gaps still in claude-code-review.yml (automerge if: has no same-repo test; merged=true written right after gh pr merge). Raised to medium: public workflow, small fix, no natural touch trigger.
+2026-12-30: Fixed both gaps in `.github/workflows/claude-code-review.yml`: added `github.event.pull_request.head.repo.full_name == github.repository` at the top level of the `automerge` job `if:` (covering both owner and Dependabot arms, keeping the delete-step guard), updated the `automerge` outputs comment, and confirmed `gh pr view --json state --jq .state` returns `MERGED` before writing `merged=true` (`OPEN`/`CLOSED` write `merged=false` and exit 0 with a log line; any other/unreadable state writes `merged=false` and exits 1). Updated `tests/review-workflow-draft.probe.sh` (A4b–A4g) and `tests/review-workflow-route.probe.sh` (RT13b fork/null-repo cases and RT13d mutants).
 <!-- SECTION:NOTES:END -->
