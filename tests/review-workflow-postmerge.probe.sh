@@ -180,7 +180,14 @@ picks "a leading slash is the repo root" "a.yml /package.json" package.json "sta
 picks "a leading ./ is the repo root" "a.yml ./patches/**" patches/a "start=a.yml"
 picks "**/ matches at the root" "a.yml **/package.json" package.json "start=a.yml"
 picks "**/ matches deeper" "a.yml **/package.json" x/y/package.json "start=a.yml"
+picks "**/ keeps slash boundary at root" "a.yml **/package.json" my-package.json "post_merge=false"
+picks "**/ keeps slash boundary deeper" "a.yml **/package.json" x/my-package.json "post_merge=false"
 picks "**/ in the middle matches no folder too" "a.yml src/**/a.js" src/a.js "start=a.yml"
+picks "**/ in the middle keeps slash boundary" "a.yml src/**/a.js" src/extra-a.js "post_merge=false"
+picks "multiple **/ match no folders" "a.yml a/**/b/**/c.js" a/b/c.js "start=a.yml"
+picks "multiple **/ match nested folders" "a.yml a/**/b/**/c.js" a/x/b/y/c.js "start=a.yml"
+picks "multiple **/ keep slash boundary" "a.yml a/**/b/**/c.js" a/xb/c.js "post_merge=false"
+picks "dots are literal, not regex wildcards" "a.yml package.json" packageXjson "post_merge=false"
 for odd in '!docs/**' 'app/[slug]/**' 'src/!(test)/**' '*.jsx?' '*.{js,ts}' '"patches/**"' 'package.json,'; do
   picks "an unsupported character starts the line: $odd" "a.yml $odd" src/a.js "start=a.yml"
 done
