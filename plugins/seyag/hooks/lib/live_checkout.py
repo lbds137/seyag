@@ -305,7 +305,7 @@ GIT_INIT_VALUE_OPTS = {"-b", "--initial-branch", "--template", "--separate-git-d
 # name, change scope or run text this walk cannot read. Any such word, anywhere
 # outside a plain quoted string, turns the binding off and the target stays
 # unknown (a commit through it falls back to the cwd and blocks).
-SCRATCH_PREFIX_RE = re.compile(r"^\s*(?:[A-Za-z_][A-Za-z0-9_]*=[^\s;&|()`$\"'\\]*\s*(?:;|&&|\n)\s*)*$")
+SCRATCH_PREFIX_RE = re.compile(r"^\s*(?:[A-Za-z_][A-Za-z0-9_]*=[^\s;&|()`$\"'\\]*[ \t]*(?:;|&&|\n)[ \t\n]*)*$")
 SCRATCH_UNSAFE_RE = re.compile(
     r"(?:^|[\s;&|(){}])(?:if|then|else|elif|fi|while|until|for|do|done|case|esac|select|function|"
     r"eval|source|exec|trap|wait|read|readonly|declare|typeset|local|export|unset|mapfile|readarray|"
@@ -340,70 +340,91 @@ def scratch_var_path(step, ctx):
 
 
 def _mktemp_makes_scratch_dir(words, state):
-    """True when `mktemp <words>` makes a directory whose parent resolves, from
-    literal text, to somewhere outside every live root: `-d` / `--directory`
-    given, and any template, `-p DIR` or `--tmpdir=DIR` named literally (or
-    through a variable this command or the environment holds) and absolute.
-    A relative template without -t / -p lands in the cwd, an unresolvable one
-    may land anywhere: both stay unknown."""
+    """True when `mktemp <words>` certainly makes a directory whose parent
+    resolves, from literal text, to a writable existing directory outside every
+    live root. The words are read the way getopt reads them (a letter that takes
+    a value ends its cluster and the rest is the value; an abbreviated or
+    unknown long option, `-u`, a second template, a template without three
+    trailing X, or a directory in a template under -t / -p / --tmpdir is a form
+    that fails or means something else, so it stays unknown). A relative
+    template lands in the cwd and an unresolvable one may land anywhere: both
+    stay unknown too."""
     is_dir = False
     tmpdir_mode = False
+    explicit_tmpdir = False
     p_dirs = []
     templates = []
     i = 0
     while i < len(words):
         w = words[i]
+        if w == "--":
+            templates.extend(words[i + 1 :])
+            break
         if w == "--directory":
             is_dir = True
+        elif w == "--quiet":
+            pass
         elif w == "--tmpdir":
             tmpdir_mode = True
         elif w.startswith("--tmpdir="):
             tmpdir_mode = True
+            explicit_tmpdir = True
             p_dirs.append(w[len("--tmpdir=") :])
-        elif w == "--quiet":
-            pass
         elif w.startswith("--"):
             return False  # an abbreviation (--tmp=) or an option this reader does not know
         elif w.startswith("-") and len(w) > 1:
-            if any(c not in "dtpq" for c in w[1:]):
-                return False
-            if "d" in w[1:]:
-                is_dir = True
-            if "t" in w[1:]:
-                tmpdir_mode = True
-            if "p" in w[1:]:
-                if i + 1 >= len(words):
+            j = 1
+            while j < len(w):
+                c = w[j]
+                if c == "d":
+                    is_dir = True
+                elif c == "q":
+                    pass
+                elif c == "t":
+                    tmpdir_mode = True
+                elif c == "p":
+                    val = w[j + 1 :]
+                    if not val:
+                        if i + 1 >= len(words):
+                            return False
+                        i += 1
+                        val = words[i]
+                    p_dirs.append(val)
+                    break
+                else:
                     return False
-                p_dirs.append(words[i + 1])
-                i += 1
+                j += 1
         else:
             templates.append(w)
         i += 1
-    if not is_dir:
+    if not is_dir or len(templates) > 1:
         return False
+    dir_mode = tmpdir_mode or bool(p_dirs)
+    if templates:
+        if not re.search(r"XXX$", templates[0]):
+            return False  # too few X's: mktemp fails and leaves the name empty
+        if dir_mode and "/" in templates[0]:
+            return False
     # TMPDIR is read from the hook's environment; a command that writes it anywhere
     # makes every TMPDIR-based form unknown. With -t, TMPDIR beats -p.
     uses_tmpdir = tmpdir_mode or not (p_dirs or templates)
     if uses_tmpdir and re.search(r"TMPDIR", cmd):
         return False
-    explicit_tmpdir = any(w.startswith("--tmpdir=") for w in words)
-    if p_dirs or tmpdir_mode:
+    if dir_mode:
         bases = list(p_dirs)
         if tmpdir_mode and not explicit_tmpdir:
             bases.append(os.environ.get("TMPDIR") or "/tmp")
     elif not templates:
         bases = [os.environ.get("TMPDIR") or "/tmp"]
     else:
-        bases = []
-        for t in templates:
-            if "/" not in t:
-                return False  # lands in the cwd
-            bases.append(t.rsplit("/", 1)[0] or "/")
+        if "/" not in templates[0]:
+            return False  # lands in the cwd
+        bases = [templates[0].rsplit("/", 1)[0] or "/"]
     for raw in bases:
         val = expand_home(expand_vars(raw, state))
         if not val.startswith("/") or unresolvable_cd_target(val) or _under_live_root(val):
             return False
-        if not posixpath.isdir(val):
+        if not posixpath.isdir(val) or not os.access(val, os.W_OK | os.X_OK):
             return False  # mktemp would fail and leave the name unset
     return True
 
@@ -435,6 +456,10 @@ def note_scratch_assignment(argv, state, ctx):
     # the assignment and plain quoted strings.
     if not SCRATCH_PREFIX_RE.match(cmd[: sm.start()]):
         return
+    # Only `;`, `&&`, a newline or the end may follow: a lone `&` or `|` runs the
+    # assignment in a subshell, so the name would stay empty here.
+    if not re.match(r"[ \t]*(?:;|&&|\n|$)", cmd[sm.end() :]):
+        return
     name_re = re.escape(name)
     if re.search(r"\$\{?" + name_re + r"(?![A-Za-z0-9_])", cmd[: sm.start()]):
         return
@@ -443,6 +468,7 @@ def note_scratch_assignment(argv, state, ctx):
     if re.search(r"(?<![A-Za-z0-9_$])" + name_re + r"\[", cmd):
         return
     rest_text = PLAIN_QUOTED_RE.sub('""', cmd[: sm.start()] + " " + cmd[sm.end() :])
+    rest_text = rest_text.replace("${" + name + "}", "$" + name)
     if SCRATCH_UNSAFE_RE.search(rest_text):
         return
     try:
@@ -477,6 +503,8 @@ def note_git_init(rest, cur_dir, uncertain, state, ctx):
         return
     if declared_ids is not None:
         return  # no live roots here; a re-init of an undeclared repo must not pass
+    if any(w == "--separate-git-dir" or w.startswith("--separate-git-dir=") for w in rest):
+        return  # the new work tree could point at an existing (live) git dir
     scratch = scratch_var_path(path, ctx)
     if scratch:
         return
