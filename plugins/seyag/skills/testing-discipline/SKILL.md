@@ -45,9 +45,9 @@ One line each, with a short why:
 - Let each test own its state. No order dependence; reset mocks and fakes per test.
 - Name the behaviour and the condition, so a failure reads as a spec.
 - Assert what crosses a faked seam, both the arguments out and the results in. A sentinel returned by a fake external must reach the final output.
-- See each new test fail once before trusting it: run it against the code without the change, or with the feature turned off. A test that has never been red proves nothing.
+- See each new test fail once before trusting it: run it against the code without the change, or with the feature turned off (for a new probe, `probe-red-check <probe> [base]` does this). A test that has never been red proves nothing.
 - With stacked checks, make every upstream check pass, so the check under test is the only thing that can fail; an exit code alone doesn't say which check fired. Canary it: break that one check and watch the exact assertion go red.
-- A mutation made by hand needs the unmutated run green first, in the same place the mutant runs, and a mutant that still builds: a build failure is not a kill. (`mutation-canary` checks the first itself.)
+- A mutation made by hand needs the unmutated run green first, in the same place the mutant runs, and a mutant that still builds: a build failure is not a kill. (`mutation-canary` runs the unmutated baseline itself unless `--no-baseline`; it does not check that the mutant builds.)
 - Build fixtures from real specimens and change only what the test needs. Synthetic data carries real properties (spaces, non-ASCII, length, nesting); a toy input hides interactions. To refute a finding, vary one property at a time.
 - Use realistic IDs and values. Validators silently drop toy ones, so the test passes for the wrong reason.
 - An absence assertion on a temp path matches a whole path segment, not a bare name: a search for `002` also matches random digits in the temp directory's own name.
