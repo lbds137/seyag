@@ -223,6 +223,9 @@ def check(payload):
         return None
     is_new_file = disk_text is None
     before_text = disk_text or ""
+    if tool != "Write":
+        # Edit and MultiEdit build the after text from CRLF-normalized disk text.
+        before_text = before_text.replace("\r\n", "\n")
 
     if tool == "Write":
         after_text = tin.get("content") if isinstance(tin.get("content"), str) else ""

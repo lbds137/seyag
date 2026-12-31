@@ -435,6 +435,17 @@ block_case "MultiEdit CRLF file protected section blocks" "Needs Owner" \
 pass_case "Edit CRLF file outside the protected section passes" "$CFG" \
   "$(jq -cn --arg p "$CRLF_ROLE" '{tool_name:"Edit",tool_input:{file_path:$p,old_string:"## Handoff\n- note",new_string:"## Handoff\n- note two"}}')"
 
+# A "\r\r\n" line in a protected section: Edit and MultiEdit compare two
+# CRLF-normalized texts, so only the edit's own effect counts.
+CRCR_ROLE="$TMP/roles/crcr-role.md"
+printf '# Role\r\n\r\n## Handoff\r\n- note\r\n\r\n## Needs Owner\r\n- approve crcr\r\r\n- second line\r\n' >"$CRCR_ROLE"
+pass_case "Edit outside the protected section of a file with a CR CR LF line passes" \
+  "$CFG" "$(jq_edit "$CRCR_ROLE" '- note' '- note two')"
+pass_case "MultiEdit outside the protected section of a file with a CR CR LF line passes" \
+  "$CFG" "$(jq_multi "$CRCR_ROLE" '- note' '- note two' '## Handoff' '## Handoff (later)')"
+block_case "Edit inside the protected section of a file with a CR CR LF line blocks" "Needs Owner" \
+  "$CFG" "$(jq_edit "$CRCR_ROLE" '- second line' '- second line edited')"
+
 # --- 10. Section end: only an unfenced column-0 "## " (or a protected heading) ---
 ROLE_END="$TMP/roles/section-end.md"
 printf '# Role\n\n## Needs Owner\n\n- kept item\n\n## Other\n\n- other item\n' >"$ROLE_END"
@@ -457,6 +468,23 @@ block_case "a fence marker in frontmatter does not hide ## Needs Owner" "Needs O
 
 block_case "an unmatched fragment opening with --- is not read as frontmatter" "Needs Owner" \
   "$CFG" "$(jq_edit "$ROLE_FM" 'text not on disk' $'---\n## Needs Owner\n\n- added\n---')"
+
+pass_case "Write changing only a fenced example in frontmatter passes" \
+  "$CFG" "$(jq_write "$ROLE_FM" $'---\nnote: |\n  ~~~\n---\n\n## Needs Owner\n\n- kept item\n')"
+block_case "Write under unclosed frontmatter still protects ## Needs Owner" "Needs Owner" \
+  "$CFG" "$(jq_write "$ROLE_FM" $'---\nnote: x\n\n## Needs Owner\n\n- rewritten\n')"
+
+# A lib tree without next_due.py: the import of fence_scan fails and the guard allows.
+mkdir -p "$TMP/nolib/hooks/lib"
+cp "$HOOK_DIR/lib/section_write_guard.py" "$TMP/nolib/hooks/lib/"
+printf '%s' "$BLOCKING_EDIT" | env -i PATH="$PATH" HOME="$TMP/home" PYTHONDONTWRITEBYTECODE=1 \
+  SYG_SECTION_GUARD_PATHS_FILE="$CFG" python3 "$HOOK_DIR/lib/section_write_guard.py" >/dev/null 2>&1
+RC=$?
+[ "$RC" = 2 ] && ok || bad "fail-open control: the real lib blocks this payload" "rc=$RC"
+OUT=$(printf '%s' "$BLOCKING_EDIT" | env -i PATH="$PATH" HOME="$TMP/home" PYTHONDONTWRITEBYTECODE=1 \
+  SYG_SECTION_GUARD_PATHS_FILE="$CFG" python3 "$TMP/nolib/hooks/lib/section_write_guard.py" 2>&1)
+RC=$?
+if [ "$RC" = 0 ] && [ -z "$OUT" ]; then ok; else bad "fail-open: fence_scan cannot be imported" "rc=$RC out=$OUT"; fi
 
 [ "$fail" -eq 0 ] || { echo "FAIL: section-write-guard ($fail failed, $pass passed)"; exit 1; }
 echo "PASS: section-write-guard ($pass cases)"
