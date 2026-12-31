@@ -41,7 +41,7 @@ It also fires at the **first** fix of a bug on one of several parallel flows (a 
 
 - The test must fail on the pre-fix code. State which tier and why: a bug at a boundary between components needs a test that asserts what crosses that boundary, not a unit test that mocks the very seam it should verify.
 - If the bug survived because coverage was green but blind, say so and fix the blind spot rather than adding one more green test beside it.
-- When the fix is deployed, the check against the live system must be one that fails on the old build (run it before the deploy, or against a copy of the old build). A check that passes on both builds does not show the deploy took.
+- When the fix is deployed, the check against the live system must be one that fails on the old build (run it before the deploy, or against a copy of the old build). A check that passes on both builds does not show the deploy took. When no old build can be run, record that the live check was never seen to fail.
 
 ## 6. Structural guard
 
