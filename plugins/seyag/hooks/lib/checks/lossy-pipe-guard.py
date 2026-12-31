@@ -10,7 +10,8 @@ bundle mode never runs the wrapper's bash side): the structural scan
 (`_scan` below, the old
 inline heredoc verbatim in shape — the shared quote-scanner helpers, the
 per-rule pipelines for git / gh / suite / job / state, and rule 5's gate and
-gate-discard sub-checks) returns a verdict token, and the seven block
+gate-discard sub-checks; a gate name that is only a file reader's argument does
+not count) returns a verdict token, and the seven block
 banners (the old wrapper's stderr heredocs, plus the keep-tail line in four)
 ride the rc-2 stderr. With SYG_LOSSY_PIPE_REWRITE=1 a git, gh, suite or job
 block may also carry a rewritten tool_input on stdout (`_rewrite` below;
@@ -665,6 +666,25 @@ def _scan(cmd):
     # keep-tail loses no output, so no lossy set lists it, but its exit status
     # hides the gate's as any filter's does.
     KEEP_TAIL = re.compile(r"^\s*(?:\S*/)?keep-tail(?![-\w])")
+    READER_STAGE = re.compile(
+        r"^\s*" + _STAGE_LEAD + r"(?:cat|ls|wc|stat|file|head|tail|diff|grep|egrep|fgrep|shellcheck"
+        r"|git(?:\s+-C\s+\S+)?\s+(?:log|diff|show|status|blame|ls-files|grep))(?=\s|$)"
+    )
+    # A substitution, or a background `&` (not `2>&1`, `&>`, `<&`): either can run
+    # a second command inside what looks like a reader's stage.
+    HIDES_A_COMMAND = re.compile(r"\$\(|`|<\(|>\(|(?<![<>&])&(?![>&])")
+
+
+    def reader_only(stages):
+        """True when stages[0] reads files and no later stage can run what it prints."""
+        if not READER_STAGE.match(stage_head(stages[0])) or HIDES_A_COMMAND.search("|".join(stages)):
+            return False
+        return all(
+            READER_STAGE.match(stage_head(later))
+            or FILTERS.match(stage_head(later))
+            or KEEP_TAIL.match(stage_head(later))
+            for later in stages[1:]
+        )
 
 
     def gate_block(text):
@@ -694,6 +714,8 @@ def _scan(cmd):
                 consumed = BARE_CLOSE_BRACE.match(parts[idx + 2]) is not None and parts[idx + 3] in ("&&", "||")
             if consumed and not PIPEFAIL_SET.search(before):
                 for i, stage in enumerate(stages[:-1]):
+                    if reader_only(stages[i:]):
+                        continue
                     if GATE_TARGET.search(stage) and any(
                         FILTERS.match(stage_head(later)) or KEEP_TAIL.match(stage_head(later))
                         for later in stages[i + 1 :]
