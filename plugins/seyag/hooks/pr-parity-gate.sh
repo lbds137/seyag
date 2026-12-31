@@ -40,7 +40,11 @@
 #   - combined boolean shorthand such as `-dF b.md` takes `F` as the glued value
 #     of `-d`, so the body file is not seen.
 #
-# BLOCKS (exit 2) when parity-matrix-lint exits 1 (lint or drift violation).
+# BLOCKS (exit 2) when parity-matrix-lint exits 1 (lint or drift violation),
+# and when a `--body-file`/`-F`, `--base`/`-B` or `--head`/`-H` value word
+# cannot be read from the shell state the walker tracked (a loop item or a
+# command's output it could not bind): a value the shell may build as anything
+# is blocked, never skipped, in a repo with docs/harness-parity.md.
 # FAIL-OPEN (exit 0, one stderr note `pr-parity-gate: skipped (<reason>)`)
 # on any other lint result — usage error (2), the time budget (25 s across all
 # candidates; test seam SYG_PR_PARITY_BUDGET_S, a positive integer, else the

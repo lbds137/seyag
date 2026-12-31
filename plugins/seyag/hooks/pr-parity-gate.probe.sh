@@ -93,6 +93,7 @@ run() {
 }
 
 BANNER='PR PARITY GATE — parity-matrix-lint failed on this PR (a missing row citation or a matrix error)'
+UNRESOLVED='PR PARITY GATE — a --body-file, --base or --head value cannot be resolved (blocked, not skipped)'
 
 run "missing row id, --body-file" 2 "$BANNER" \
   'gh pr create --base main --title t --body-file miss.md'
@@ -158,6 +159,37 @@ run "repo without docs/harness-parity.md" 0 "" \
   'gh pr create --base main --body-file miss.md' "$PLAIN"
 run "unreadable body file: skipped with a note" 0 'pr-parity-gate: skipped' \
   'gh pr create --base main --body-file nope.md'
+
+# A --body-file, --base or --head value carried through a variable is judged
+# as its expanded value (the walker binds assignments and one-item for lists):
+# the bound word judges exactly like its literal form above, and a word the
+# walk cannot expand BLOCKS instead of skipping on the raw `$f` path.
+run "for-loop body file: blocks like the literal" 2 "$BANNER" \
+  'for f in miss.md; do gh pr create --base main -F $f; done'
+run "assignment body file: blocks like the literal" 2 "$BANNER" \
+  'f=miss.md; gh pr create --base main -F $f'
+run "unresolvable body file word: blocks, does not skip" 2 "$UNRESOLVED" \
+  'for f in $(printf x); do gh pr create -F $f; done'
+run "unresolvable body file word: the block names the raw word" 2 'raw word: $f' \
+  'for f in $(printf x); do gh pr create -F $f; done'
+run "--body-file=\$f form judges the bound value" 2 "$BANNER" \
+  'f=miss.md; gh pr create --base main --body-file=$f'
+run "-F\$f glued short form judges the bound value" 2 "$BANNER" \
+  'f=miss.md; gh pr create --base main -F$f'
+run "bound body file citing the row id passes (regression pin)" 0 "" \
+  'f=hit.md; gh pr create --base main -F $f'
+run "bound base: a bare base still becomes origin/<base>" 2 "$BANNER" \
+  'b=main; gh pr create -B $b --body-file miss.md'
+run "bound head naming the current branch blocks" 2 "$BANNER" \
+  'h=feature; gh pr create -H $h --body-file miss.md'
+run "unresolvable base word: blocks, does not skip" 2 "$UNRESOLVED" \
+  'for b in $(printf x); do gh pr create -B $b --body-file miss.md; done'
+run "unresolvable head word: blocks, does not skip" 2 "$UNRESOLVED" \
+  'for h in $(printf x); do gh pr create -H $h --body-file miss.md; done'
+run "-R other repo with an unresolvable body file stays skipped (documented gap)" 0 "" \
+  'for f in $(printf x); do gh pr create -R other/repo -F $f; done'
+run "unresolvable body file in a repo without docs/harness-parity.md stays silent" 0 "" \
+  'for f in $(printf x); do gh pr create -F $f; done' "$PLAIN"
 
 # Body file written by the same command: skipped with a note.
 run "body file written by > in the same command: skipped" 0 'body file written in this command' \
