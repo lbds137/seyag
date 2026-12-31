@@ -26,6 +26,9 @@
 #     priority — set it first with `backlog draft edit <ID> --priority <p>`.
 # Everything else (view, list, archive, restore, demote, draft edit/create, task
 # edit without a required status) is allowed.
+# Judged words are read after resolving whole-word expansions (a one-item for-list
+# item, an assignment) with bash-style IFS splitting; an unresolvable expansion
+# leaves the command unjudged.
 #
 # PROGRAM FORMS judged (basenames, after lib unwrap_runners): `backlog` (or its
 # npm package name `backlog.md`, wherever `backlog` is accepted);
@@ -83,9 +86,12 @@
 #   - `task restore` of an archived priority-less To Do task;
 #   - other wrappers: node_modules/.bin/backlog IS covered (basename match),
 #     `node path/to/cli.js` is not;
-#   - a `task create`/`task edit` with any argument word starting with $ (`"$@"`,
-#     `$A`, `"${args[@]}"`, `$1`) is never judged: the expansion may carry
-#     --priority (a word merely containing $ later, like "costs $5", is judged);
+#   - a `task create`/`task edit` with any argument word whose expansion the walk
+#     cannot resolve (`"$@"`, `"${args[@]}"`, `$1`, an unset or multi-item-bound
+#     name) is never judged: the expansion may carry --priority; a word whose
+#     expansion resolves (a one-item for-list item, an assignment) is judged after
+#     bash-style splitting, and a word merely containing $ later, like "costs $5",
+#     is judged raw;
 #   - a variable-held program (`B=…/backlog; $B task create …`) is never judged
 #     (TASK-196);
 #   - single-quoted text piped into a shell (`printf %s '…backlog task create…' | bash`)
