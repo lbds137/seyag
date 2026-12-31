@@ -25,6 +25,10 @@
 #     command is recorded as acknowledged, but the record stays where it was,
 #     because the command does not run. The first hit exits 2 once; re-running
 #     the same command passes.
+#   - A git word that is a whole-word `$` expansion (an assignment, a one-item
+#     for-list item) is judged as the one word the walk resolves it to, never
+#     split; one the walk cannot resolve, or whose value holds IFS whitespace,
+#     drops out of the judged words.
 #   - A push whose toplevel differs from the payload cwd's toplevel is named by
 #     the command itself (`cd`, `pushd`, `git -C`, relative or absolute) and is
 #     skipped: not a hit, and nothing is acknowledged, so a later bare push from
@@ -38,6 +42,13 @@
 #     is not judged.
 #
 # KNOWN BOUNDS:
+#   - A refspec or option value that drops out (see THE RULE) leaves the push
+#     refless, so it is judged tree-dependent where the literal push naming a
+#     branch passes. A loop over a multi-item list (`for b in main HEAD`) binds
+#     nothing, so its `$b` drops and the push blocks although
+#     `git push origin main feature` passes: one iteration may carry HEAD. A
+#     dropped `-o`/`--repo`-style value makes the next word the option's value,
+#     so `git push -o $X origin main` with `$X` unset judges refless too.
 #   - A push in the payload cwd's own tree is judged even when the command says
 #     `cd <that tree> &&` or `git -C <that tree>`: the harness removes a leading
 #     `cd` to the directory the shell is already in, so the hook usually cannot

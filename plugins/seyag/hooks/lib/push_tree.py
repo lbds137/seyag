@@ -46,6 +46,7 @@ from shell_state import (
     apply_dir_builtin,
     effective_state,
     expand_home,
+    expand_judged_word,
     expand_vars,
     unresolvable_cd_target,
     walk,
@@ -104,7 +105,9 @@ def _read_top(d):
 
 
 def push_tree_dependent(rest):
-    """True when a `git push` with these words publishes the HEAD of its tree."""
+    """True when a `git push` with these words publishes the HEAD of its tree.
+    The words arrive already expanded: each `$`-word was resolved to one word
+    from the walk state, or dropped (TASK-603)."""
     if any(w in DRY_RUN for w in rest):
         return False
     flags, positional = set(), []
@@ -136,6 +139,10 @@ def push_tree_dependent(rest):
 def judge_git(unwrapped, state, payload_cwd):
     base = payload_cwd if state.unknown else state.cwd
     eff_dir, subcmd, rest = commit_diff.parse_git(strip_redirections(unwrapped[1:]), base)
+    # A `$`-word is judged as the one word the walk resolves it to, never split;
+    # unresolvable or IFS-bearing, it drops out (shell_state.expand_judged_word,
+    # TASK-603). A push that loses its refspec that way judges refless.
+    rest = [r for w in rest if (r := expand_judged_word(w, state)) is not None]
     eff_dir = expand_home(expand_vars(eff_dir, state))
     unresolvable = unresolvable_cd_target(eff_dir)
     if subcmd == "commit" and "--dry-run" not in rest:
