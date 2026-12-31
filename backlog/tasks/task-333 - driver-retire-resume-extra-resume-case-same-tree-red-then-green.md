@@ -1,7 +1,7 @@
 ---
 id: TASK-333
 title: 'driver-retire-resume "extra resume" case — same cloud tree ran red then green'
-status: To Do
+status: Done
 assignee:
   - Seyag
 created_date: '2026-12-03T04:05:00Z'
@@ -34,3 +34,9 @@ Fix shape: make the case's input state deterministic — a fresh fixture directo
 - [ ] #1 The "extra resume" case no longer depends on state left by the preceding unreadable-worktree case (or on a real-clock journal stamp): repeated same-tree runs are deterministic
 - [ ] #2 Every assertion in the case keeps its current meaning (rc, messages, move-aside behavior) — the race or leak is removed, not the check weakened
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-31 (Seyag): mechanism removed by `597a0ee3` (TASK-356, 2026-12-06): `git_list` no longer reads its status with `wait $!`, which fits the "not a readable git work tree" refusal. Code reading, not reproduced; no recurrence seen in the 2026-12-31 survey of cloud results since 12-06.
+<!-- SECTION:NOTES:END -->

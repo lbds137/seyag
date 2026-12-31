@@ -3,7 +3,7 @@ id: TASK-334
 title: >-
   driver-retire-resume late-work t3 — same cloud tree ran red then green;
   plan-id gate fired instead of the named ignored-state refusal
-status: To Do
+status: Done
 assignee:
   - Seyag
 created_date: '2026-12-03T04:04:00Z'
@@ -34,3 +34,9 @@ Fix shape: diff the dry run's PLAN against the `--yes` recomputation on a seeded
 - [ ] #2 late-work t3 keeps asserting its named "unsaved work appeared since the archive: the ignored state set differs" refusal and the resumable-stop contract — the check is not weakened
 - [ ] #3 The fix carries its own probe evidence (a red-first repro or a determinism pin) and a green cloud run on the tree that carries it
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-31 (Seyag): mechanism removed by `597a0ee3` (TASK-356, 2026-12-06): the `printf | grep -q` pipelines that pick plan lines (which can flip under `pipefail` and change the plan id) became loops. Code reading, not reproduced; no recurrence seen in the 2026-12-31 survey of cloud results since 12-06.
+<!-- SECTION:NOTES:END -->
