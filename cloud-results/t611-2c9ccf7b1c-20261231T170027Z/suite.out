@@ -1,0 +1,274 @@
+run-probes: probe timeout: 600s per probe (default)
+PASS  api-credit-ledger
+PASS  ask-command-echo-check
+PASS  ask-pretext-guard
+PASS  ask-pretext-reminder
+PASS  ask-quiet-hours
+PASS  backlog-priority-guard
+PASS  bare-token-binding-reminder
+PASS  blocking-question-channel-check
+PASS  broad-walk-guard
+PASS  cache-rm-redirect
+PASS  claim-shape-guard
+PASS  classifier-ledger
+PASS  clock-stamp-bash-guard
+PASS  clock-stamp-guard
+PASS  command-rules-guard
+PASS  compact-trigger
+PASS  context-block-gate
+PASS  context-size-reminder
+PASS  cwd-drift-guard
+PASS  discard-guard
+PASS  dispatch-posture-gate
+PASS  dispatch-spec-ledger-gate
+PASS  env-print-guard
+PASS  force-push-guard
+PASS  grep-escaped-dollar-guard
+PASS  handback-live-task-gate
+PASS  handoff-pick-check
+PASS  launch-record
+PASS  lesson-claim-check
+PASS  live-checkout-guard
+PASS  local-suite-guard
+PASS  long-job-chain-guard
+PASS  lossy-pipe-guard
+PASS  memory-route-gate
+PASS  owner-command-shape-check
+PASS  pipe-status-guard
+PASS  pr-body-ref-gate-written
+PASS  pr-body-ref-gate
+PASS  pr-merge-review-check-review
+PASS  pr-merge-review-check
+PASS  pr-monitor-reminder
+PASS  pr-parity-gate
+PASS  private-term-guard
+PASS  promise-ledger-check
+PASS  publish-gate
+PASS  push-bypass-guard
+PASS  push-tree-guard
+PASS  python-heredoc-edit-guard
+PASS  queued-message-receipt
+PASS  quoted-cmdsub-guard
+PASS  recursive-rm-guard
+PASS  repo-declaration-guard
+PASS  role-file-size-guard
+PASS  role-start
+PASS  route-check
+PASS  run
+PASS  section-write-guard
+PASS  self-matching-pattern-guard
+PASS  session-start
+PASS  session-url-gate
+PASS  status-claim-cite
+PASS  subagent-alias-notice
+PASS  temporal-marker-guard
+PASS  turn-end-shape-gate
+PASS  unchecked-admission-gate
+PASS  upstream-submission-guard
+PASS  worktree-branch-guard
+PASS  advisor-skill
+PASS  agy-adapter
+PASS  agy-extract
+PASS  agy-plugin-build
+PASS  agy-transcript
+PASS  api-credit
+PASS  backlog-lint
+PASS  backlog-md
+PASS  branch-sweep
+PASS  branch-switch
+PASS  brief-fields
+PASS  card-fate
+PASS  change-class
+PASS  changelog-format
+PASS  checkout-hold
+PASS  chrome-loss-scan
+PASS  classifier-denials
+PASS  claude-role-archive
+PASS  claude-role-escapes
+PASS  claude-role-json
+PASS  claude-role
+PASS  claude-usage
+PASS  cloud-gate
+PASS  cloud-guard
+PASS  cloud-setup
+PASS  commit-location
+PASS  config-env
+PASS  config-hermeticity
+PASS  config-reference
+PASS  context-audit
+PASS  context-block
+PASS  control-chars
+PASS  council-skill
+PASS  coupling-lint
+PASS  cpu-time
+PASS  delegation-hang-canary
+PASS  delegation-step0
+PASS  doc-lint
+PASS  docs-coverage
+PASS  driver-busy-hours
+PASS  driver-clone
+PASS  driver-retire-remote
+PASS  driver-retire-resume
+PASS  driver-retire-review
+PASS  driver-retire
+PASS  event-bundle
+PASS  fixup-push-shapes
+PASS  fixup-push
+PASS  gate-lock
+PASS  gate-run
+PASS  gate-sandbox
+PASS  git-hooks
+PASS  harness-coverage
+PASS  homes-check
+PASS  hook-wiring
+PASS  json-line-readers
+PASS  keep-tail
+PASS  keys
+PASS  lines-check
+PASS  lint-checks-doc
+PASS  load-gate
+PASS  long-job-chain-check
+PASS  long-job
+PASS  mem-gate
+PASS  mem-pressure-log
+PASS  mem-watch
+PASS  mining-coverage
+PASS  mutation-canary
+PASS  parity-matrix-lint
+PASS  pin-actions
+PASS  pipe-early-exit
+PASS  plugin-release-check
+PASS  pr-body-check
+PASS  pr-ci-wait
+PASS  pr-closeout
+PASS  pr-fast-forward
+PASS  pr-open
+PASS  pr-state
+PASS  prepush-direct
+PASS  prepush-pr-state
+PASS  prepush-secrets
+PASS  price-table
+PASS  probe-red-check
+PASS  probe-timeout
+PASS  proc-scan
+PASS  process-baseline
+PASS  python-isolation
+PASS  railway-ops
+PASS  relay-ruling
+PASS  release-notes-check
+PASS  removed-identifier-sweep
+PASS  replay-hook
+PASS  replay-stop-hook
+PASS  repo-preset
+PASS  resource-profile
+PASS  review-workflow-diff-fetch
+PASS  review-workflow-draft
+PASS  review-workflow-guard
+PASS  review-workflow-postmerge
+PASS  review-workflow-reviewer-guard
+PASS  review-workflow-route
+PASS  review-workflow-zai-gate
+PASS  reviewer-agent
+FAIL  run-probes-runner (exit 1)
+      run-probes: probe timeout: 600s per probe (default)
+      ok:   -j 1: suite-order PASS/FAIL lines, indented failure output, summary 3 passed, 2 failed (of 5), exit 1
+      ok:   -j 1: leaked sleep 300 PID (21382) is no longer alive
+      run-probes: probe timeout: 600s per probe (default)
+      ok:   -j 3: suite-order PASS/FAIL lines, indented failure output, summary 3 passed, 2 failed (of 5), exit 1
+      ok:   -j 3: leaked sleep 300 PID (21544) is no longer alive
+      ok:   -j 1 and -j 3 outputs are identical
+      FAIL: resource-profile clamp (rc=1): out=[PASS  a
+      FAIL  b (exit 3)
+            bad
+      PASS  c
+      FAIL  d (exit 137)
+            (SIGTERM/SIGKILL after the 600s per-probe ceiling — usually the timeout, but an external cancel looks the same; the probe's own output follows)
+            
+      PASS  e
+      ---
+      3 passed, 2 failed (of 5)] err=[/tmp/tmp.BNWhDLG2Vr/clamprepo/plugins/seyag/bin/resource-profile: line 77: /tmp/tmp.BNWhDLG2Vr/clamprepo/plugins/seyag/bin/../lib/psi.sh: No such file or directory
+      resource-profile: cannot load /tmp/tmp.BNWhDLG2Vr/clamprepo/plugins/seyag/bin/../lib/psi.sh
+      run-probes: probe timeout: 600s per probe (default)]
+      ok:   resource-profile skipped at -j 1: SYG_RESOURCE_PROFILE=fast produces no resource-profile: stderr line
+      ok:   invalid option '-j x': exit 2 with usage line on stderr
+      ok:   invalid option '-j -1': exit 2 with usage line on stderr
+      ok:   invalid option '-j 99999999999999999999': exit 2 with usage line on stderr
+      ok:   invalid option '--jobs=1234567890': exit 2 with usage line on stderr
+      ok:   invalid option '--bogus': exit 2 with usage line on stderr
+      run-probes: probe timeout: 600s per probe (default)
+      ok:   valid option '-j 0000000000001': leading zeros stripped, output matches -j 1
+      run-probes: probe timeout: 600s per probe (default)
+      ok:   valid option '-j0': exit 1 with summary '3 passed, 2 failed (of 5)' and leaked child stopped
+      run-probes: probe timeout: 600s per probe (default)
+      ok:   valid option '--jobs=2': exit 1 with summary '3 passed, 2 failed (of 5)' and leaked child stopped
+      run-probes: probe timeout: 600s per probe (default)
+      ok:   valid option '-j 2': exit 1 with summary '3 passed, 2 failed (of 5)' and leaked child stopped
+      ok:   --shard 1/3, 2/3, 3/3 together run every probe exactly once
+      ok:   --shard split matches the hand-computed greedy balance (1={b} 2={d f} 3={a c e})
+      ok:   --shard=3/3: suite-order PASS lines, summary over the selected probes, shard line on stderr
+      run-probes: probe timeout: 600s per probe (default)
+      ok:   -j 1: probes start longest-first (b d a e f c) while PASS lines stay in suite order
+      run-probes: probe timeout: 600s per probe (default)
+      ok:   duration parser: CRLF, leading zero, the 9-digit cap, second-decimal rounding and malformed values (default 10 s) give start order z q p r t u x y s w v
+      ok:   no probe-durations.tsv: --shard 1/2 and 2/2 still partition the set (all probes count 10 s)
+      ok:   invalid --shard '0/3': exit 2 with usage line on stderr
+      ok:   invalid --shard '4/3': exit 2 with usage line on stderr
+      ok:   invalid --shard '1/0': exit 2 with usage line on stderr
+      ok:   invalid --shard 'x': exit 2 with usage line on stderr
+      ok:   invalid --shard '1/3/2': exit 2 with usage line on stderr
+      ok:   --shard 9/9 over 6 probes: empty shard exits 0 with '0 passed, 0 failed (of 0)'
+      ok:   '--durations-out': all probes pass, so two comment lines, then a numeric row per probe in suite order
+      ok:   '--durations-out': all probes pass, so two comment lines, then a numeric row per probe in suite order
+      ok:   --durations-out with a failing probe: no file, 'not writing' line on stderr, summary kept, exit 1
+      ok:   --shard 1/2 with --durations-out: exit 2 with usage line on stderr, no file
+      run-probes: probe timeout: 600s per probe (default)
+      ok:   pollution check: new untracked root dirs reported after the summary, exit 1
+      run-probes: probe timeout: 600s per probe (default)
+      ok:   pollution check: pre-existing untracked root dirs do not fire (rc 0, no UNTRACKED-DIRS)
+      run-probes: probe timeout: 600s per probe (default)
+      ok:   pollution check opt-out: SYG_PROBE_POLLUTION_CHECK=0 exits 0 with no UNTRACKED-DIRS
+      ok:   SIGTERM to runner: exits within 5s with status 143
+      ok:   SIGTERM to runner: leaked sleep 300 PID (27039) is gone
+      ok:   SIGTERM to runner: probe sleep 30 PID (27040) is gone
+PASS  safe-clean
+PASS  safe-worktree-clean-apply-hold
+PASS  safe-worktree-clean-blast-radius
+PASS  safe-worktree-clean-eligible
+PASS  safe-worktree-clean-hold-refs
+PASS  safe-worktree-clean-keep
+PASS  safe-worktree-clean-roots
+PASS  safe-worktree-clean
+PASS  scanner-parity
+PASS  scope-drift
+PASS  scratch-dir
+PASS  security-sweep
+PASS  session-context
+PASS  session-events
+PASS  session-extract
+PASS  session-log
+PASS  session-stalled
+PASS  seyag-git-hooks
+PASS  shell-state
+PASS  shell-syntax
+PASS  shell_quotes
+PASS  shellcheck-gate
+PASS  skill-body-cap
+PASS  skill-name-lint
+PASS  split-scout
+PASS  statusline-reuse
+PASS  statusline
+PASS  store-lint
+PASS  suite-time
+PASS  test-tiers
+PASS  tr-locale
+PASS  usage-sweep
+PASS  week-burn-window
+PASS  whitespace-only-diff
+PASS  worker-sandbox
+PASS  worker-tree-check
+PASS  worktree-backup-prune
+PASS  worktree-gitfile-check
+PASS  worktree-transfer
+PASS  zai-usage
+---
+210 passed, 1 failed (of 211)
