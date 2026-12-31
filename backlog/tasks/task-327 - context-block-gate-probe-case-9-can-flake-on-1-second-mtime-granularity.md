@@ -1,7 +1,7 @@
 ---
 id: TASK-327
 title: 'context-block-gate probe case 9 can flake on 1-second mtime granularity (armed and done markers in the same mtime unit)'
-status: To Do
+status: Done
 assignee:
   - Seyag
 created_date: '2026-12-02T20:55:00Z'
@@ -24,4 +24,5 @@ Found 2026-12-02 (Seyag, release run r261-d3a0a5072b-20261202T204331Z): the 149-
 
 <!-- SECTION:NOTES:BEGIN -->
 2026-12-02 (Seyag): evidence — suite.out on branch cloud-test/r261-d3a0a5072b-20261202T204331Z shows the single FAIL with `[exit=2 want=0]`; one-off spec run r261cbg-d3a0a5072b-20261202T205135Z (same tree, probe alone) returned rc=0 with no FAIL lines; the t195r2 suite run 40 minutes earlier on a near-identical tree was 149/149. Hook bound quote: `plugins/seyag/hooks/context-block-gate.sh:51-53`.
+2026-12-31 (Seyag): shipped in `e9619ad4` (2026-12-03). Case 9 stamps the done marker `now + 1 hour`, so the two writes cannot tie.
 <!-- SECTION:NOTES:END -->

@@ -1,7 +1,7 @@
 ---
 id: TASK-335
 title: 'context-block-gate "done marker newer than armed" case — same cloud tree ran red then green'
-status: To Do
+status: Done
 assignee:
   - Seyag
 created_date: '2026-12-03T06:45:00Z'
@@ -33,3 +33,9 @@ Fix shape: make case 9's done marker deterministically newer than the armed mark
 - [ ] #1 Case 9's done marker is deterministically newer than the armed marker: repeated same-tree cloud suite runs are green (the red-then-green pair above is the baseline this fix must beat)
 - [ ] #2 Every assertion in the case keeps its meaning — the gate's equal-mtime-stays-armed behavior stays pinned elsewhere or is explicitly re-homed, not silently dropped
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-31 (Seyag): shipped in `e9619ad4` (2026-12-03): case 9 stamps the done marker `now + 1 hour`. #2 re-homed to TASK-338, which asks for one probe row per tie shape.
+<!-- SECTION:NOTES:END -->
