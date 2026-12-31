@@ -376,7 +376,10 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 | `SYG_KEYS_WITH_KEY` | `host+tpm2` | Value passed to systemd-creds encrypt --with-key= in keys (for example host on a machine without a TPM). | `bin/keys`, `hooks/lib/config-env.sh`, `lib/config_env.py` | user only |
 | `SYG_LOAD_GATE_1M` | 2x the CPU count | 1-minute load average ceiling for load-gate --ok/--wait; a decimal. | `bin/load-gate`, `bin/long-job` | user only |
 | `SYG_LOAD_GATE_5M` | 2.5x the CPU count | 5-minute load average ceiling for load-gate --ok/--wait; a decimal. | `bin/load-gate`, `bin/long-job` | user only |
+| `SYG_LOAD_GATE_CPU_PSI_MAX` | `50` | CPU pressure ceiling for load-gate --ok/--wait: `some` avg60 in percent; `off` disables this check. | `bin/load-gate`, `bin/long-job` | user only |
+| `SYG_LOAD_GATE_MEM_PSI_MAX` | `5` | Memory stall ceiling for load-gate --ok/--wait: memory pressure `full` avg60 in percent; `off` disables this check. | `bin/load-gate`, `bin/long-job` | user only |
 | `SYG_LONG_JOB_AS` | unset | Set by an exec wrapper over long-job to its runner name or absolute path: messages and the wait sentinel use the basename, command hints the whole value; unset, long-job. Environment only (not config.toml). | `bin/long-job` | env only |
+| `SYG_LONG_JOB_LOAD_WAIT` | `1` | Set to 0 to skip the load-gate wait of long-job run --heavy. | `bin/long-job` | user only |
 | `SYG_LONG_JOB_STATE_DIR` | XDG_STATE_HOME/long-job (XDG_STATE_HOME has its XDG default) | Directory holding long-job's per-job NAME.cmd, NAME.owner, NAME.unit, NAME.log and NAME.exit files. | `bin/long-job` | user only |
 | `SYG_LONG_JOB_UNIT_PREFIX` | `long-job` | Prefix of the transient systemd user unit long-job starts (PREFIX-NAME.service); must start with a letter or digit and hold only letters, digits, '.', '_' and '-'. | `bin/long-job` | user only |
 | `SYG_MAX_PARALLEL` | unset | Host cap on parallel jobs, applied by resource-profile on top of any profile. | `bin/resource-profile` | user only |
@@ -485,6 +488,7 @@ Read only from the text of the command being run (for example `SYG_ALLOW_RM=1 rm
 | `SYG_LIB` | `hooks/run.sh` | Internal run.sh flag: 1 once lib/components.sh is sourced and defines syg_enabled, 0 if it cannot be loaded; set by the script, not read from the environment. |
 | `SYG_LIB_DIR` | `hooks/env-print-guard.sh`, `hooks/lib/checks/pr-merge-review-check.py` | Internal env variable passing the hooks/lib directory path to embedded Python helpers. |
 | `SYG_LOAD_GATE_LOADAVG` | `bin/load-gate` | Test seam overriding the loadavg file load-gate reads. |
+| `SYG_LOAD_GATE_MEM_PSI` | `bin/load-gate` | Test seam overriding the memory pressure file load-gate reads. |
 | `SYG_LOAD_GATE_NPROC` | `bin/load-gate` | Test seam overriding the CPU count load-gate scales its default ceilings by. |
 | `SYG_LOAD_GATE_PSI` | `bin/load-gate` | Test seam overriding the CPU pressure file load-gate reads. |
 | `SYG_LOCAL_SUITE_MODE_CMD_TIMEOUT` | `hooks/lib/checks/local-suite-guard.py`, `hooks/local-suite-guard.sh` | Timeout in seconds (integer 1-600) for SYG_LOCAL_SUITE_MODE_CMD in local-suite-guard; invalid values fall back to 5. |
