@@ -237,9 +237,9 @@ SYG_LIVE_CHECKOUT_AUTO	user	guards	1	Set to 0 to disable auto-detecting the plug
 SYG_LOAD_GATE_1M	user	misc	prose:2x the CPU count	1-minute load average ceiling for load-gate --ok/--wait; a decimal.	host
 SYG_LOAD_GATE_5M	user	misc	prose:2.5x the CPU count	5-minute load average ceiling for load-gate --ok/--wait; a decimal.	host
 SYG_LOAD_GATE_CPU_PSI_MAX	user	misc	50	CPU pressure ceiling for load-gate --ok/--wait: `some` avg60 in percent; `off` disables this check.	host
-SYG_LOAD_GATE_MEM_PSI_MAX	user	misc	5	Memory stall ceiling for load-gate --ok/--wait: memory pressure `full` avg60 in percent; `off` disables this check.	host
 SYG_LOAD_GATE_LOADAVG	internal	misc	/proc/loadavg	Test seam overriding the loadavg file load-gate reads.	-
 SYG_LOAD_GATE_MEM_PSI	internal	misc	/proc/pressure/memory	Test seam overriding the memory pressure file load-gate reads.	-
+SYG_LOAD_GATE_MEM_PSI_MAX	user	misc	5	Memory stall ceiling for load-gate --ok/--wait: memory pressure `full` avg60 in percent; `off` disables this check.	host
 SYG_LOAD_GATE_NPROC	internal	misc	nproc	Test seam overriding the CPU count load-gate scales its default ceilings by.	-
 SYG_LOAD_GATE_PSI	internal	misc	/proc/pressure/cpu	Test seam overriding the CPU pressure file load-gate reads.	-
 SYG_LOCAL_SUITE_JOB_WRAPPERS	user	guards	unset	Whitespace-, colon- or comma-separated extra job-runner names whose `run` payload local-suite-guard judges like a direct run (full vs named); long-job is always judged. Set repo-specific runners at project scope.	-
