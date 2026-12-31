@@ -55,7 +55,10 @@ Excused (nothing printed):
     paths), with the same hidden-change check over the paths. A dirty named
     path or a directory pathspec holding one denies, with the route line (commit or
     snapshot the named paths first, then retry); a variable path word, a
-    `--pathspec-from-file` form or a failing git call keeps the ask;
+    `--pathspec-from-file` form or a failing git call keeps the ask (TASK-603:
+    a subcommand, flag or path word is read resolved from the walk state; one
+    that does not resolve asks and names it, and a bound path word denies
+    like the unrolled word when it is dirty while a clean one keeps the ask);
     branch-moving forms are untouched, and a single positional is still judged
     as a path — unless it resolves to a commit: a brace-bearing revision such
     as `@{-1}`, `HEAD@{1}` or `X^{}` is literal to bash (brace expansion needs
@@ -102,6 +105,7 @@ from shell_state import (
     State,
     apply_dir_builtin,
     expand_home,
+    expand_judged_word,
     expand_vars,
     pipelines_of,
     unresolvable_cd_target,
@@ -201,6 +205,13 @@ _STEP0_SPAN_BAD = (
 # as options and as variables.
 REPO_OPTS = ("--git-dir", "--work-tree")
 REPO_ENV = ("GIT_DIR", "GIT_WORK_TREE")
+
+# The git verbs `destructive()` reads: once the (expanded) subcommand names
+# one, every rest word is a judged word too (TASK-603).
+JUDGED_VERBS = frozenset({"reset", "restore", "clean", "checkout", "switch"})
+
+# An assignment word, as the walk's `_assign_word` binds it (`shell_state`).
+_ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)(\+?)=(.*)$", re.S)
 
 
 class Context:
@@ -670,7 +681,52 @@ def _bare(text):
     return re.sub(r"[\"'\\]", "", text)
 
 
-def _scan_reset_hard(text, shell_fed=None):
+def _bind_assignments(argv, state):
+    """Bind `argv`'s leading `NAME=value` words into `state` the way the
+    walk's `_assign_word` does (value expanded, None when empty or
+    unresolvable), returning the names bound. Used by `_scan_reset_hard`,
+    which reads no walk state and keeps its own."""
+    bound = []
+    for w in argv:
+        m = _ASSIGN_RE.match(w)
+        if not m:
+            break
+        name, plus, val = m.group(1), m.group(2), m.group(3)
+        if plus or state.vars_disabled:
+            state.vars[name] = None
+        else:
+            val = expand_vars(val, state)
+            state.vars[name] = None if not val or unresolvable_cd_target(val) else val
+        bound.append(name)
+    return bound
+
+
+def _scan_git_stage(subcmd, rest, state):
+    """0 or 1: whether one `git` stage is a `reset-hard` occurrence, its words
+    read resolved from `state` (TASK-603 — the same reading `judge_git` gives
+    the walk's state, so the count stays the walker's denominator). A stage
+    with no subcommand runs nothing. A subcommand that resolves to another
+    verb counts nothing (`git log $REF`). A subcommand or rest word that does
+    not resolve may be `reset` or `--hard` (a rest word after `reset` can be
+    either: `reset HEAD --hard`), so it counts: over-counting asks, and the
+    allowance must never under-count a second reset."""
+    if subcmd is None:
+        return 0
+    verb = expand_judged_word(subcmd, state)
+    if verb is None:
+        return 1
+    if verb != "reset":
+        return 0
+    expanded = []
+    for w in rest:
+        x = expand_judged_word(w, state)
+        if x is None:
+            return 1
+        expanded.append(x)
+    return 1 if destructive(verb, expanded) == "reset-hard" else 0
+
+
+def _scan_reset_hard(text, shell_fed=None, state=None):
     """The `reset-hard` git occurrences `text` carries, counted occurrence-
     exactly over the same decomposition the judgment walk applies (its
     `_tokens_of` tokenizer, per-stage commands, `wrapped_command_strings`
@@ -688,25 +744,42 @@ def _scan_reset_hard(text, shell_fed=None):
     leftover replay judges spans past MAX_WRAPPER_DEPTH too, so capping here
     would under-count and could excuse a deeply wrapped second reset).
     `shell_fed` (None: decided here by `names_shell(text)`) is carried down
-    the recursion, so a span nested in text a shell runs is counted too."""
+    the recursion, so a span nested in text a shell runs is counted too.
+    `state` (None: fresh) carries the assignments the scanned text binds, in
+    stage order: a stage's git words read resolved from the assignments
+    before it and from its own leading `NAME=value` words (TASK-603, so a
+    variable-carried `reset --hard` counts). A wrapper's text gets a copy of
+    the state at its stage; a substitution span, whose place in the order is
+    not known here, gets the state this text STARTED with minus every name
+    this text assigns — never a later value, which could read a real reset
+    as another verb."""
     if shell_fed is None:
         shell_fed = names_shell(text)
+    if state is None:
+        state = State("", payload_cwd="")
+    entry = state.copy()
+    rebound = set()
     total = 0
     pipelines, scan_text = pipelines_of(text)
     stage_words = []
     for stages in pipelines:
         for argv in stages:
             stage_words.append((argv, " ".join(argv)))
+            rebound.update(_bind_assignments(argv, state))
             unwrapped, _ = unwrap_runners(argv)
             if not unwrapped:
                 continue
             args = strip_redirections(unwrapped[1:])
             _, subcmd, rest = commit_diff.parse_git(args, "")
-            if subcmd is not None and destructive(subcmd, rest) == "reset-hard":
+            if unwrapped[0].rsplit("/", 1)[-1].lower() == "git":
+                total += _scan_git_stage(subcmd, rest, state)
+            elif subcmd is not None and destructive(subcmd, rest) == "reset-hard":
                 total += 1
             joined = shlex.join(argv)
             for inner in wrapped_command_strings(joined):
-                total += _scan_reset_hard(inner, shell_fed)
+                total += _scan_reset_hard(inner, shell_fed, state.copy())
+    for name in rebound:
+        entry.vars[name] = None
     for span in executed_spans(scan_text, shell_fed):
         # A span glued into a stage word (`X="$(git reset --hard)"`) is judged
         # through its content, like the walk's matched-span recursion; a span
@@ -720,7 +793,7 @@ def _scan_reset_hard(text, shell_fed=None):
             for w in argv + [joined]
         )
         if glued:
-            total += _scan_reset_hard(span, shell_fed)
+            total += _scan_reset_hard(span, shell_fed, entry.copy())
     return total
 
 
@@ -956,8 +1029,9 @@ def _single_is_path(eff_dir, word):
     `@{-1}`, `HEAD@{1}` and `X^{}` are literal revisions bash never expands,
     and they answer False (excused); an unresolved refused word (the comma
     brace `e/{a,b}`) answers True (hit — fail closed, consistent with
-    `paths_verdict`'s literalism). A `$`/backtick word still excuses (the
-    documented `$`/backtick boundary, unchanged)."""
+    `paths_verdict`'s literalism). Called with a word `judge_git` already
+    read resolved (TASK-603); a word that did not resolve never reaches
+    here — it asks."""
     if "$" in word or "`" in word:
         return False
     if _LITERAL_BAD.search(word) or _PATH_LEADING_TILDE.search(word):
@@ -991,16 +1065,42 @@ def judge_git(unwrapped, state, payload_cwd, session_id, raw="", fanout=False, r
     restore passes as clean on its written path words alone.
     `repointed` (`env_repointed`), like --git-dir or --work-tree on the
     command: git acts on another tree than `eff_dir`, so neither a temp-root
-    `eff_dir` nor paths that are clean there excuse it."""
+    `eff_dir` nor paths that are clean there excuse it.
+    TASK-603: the subcommand word, and — once it names a `JUDGED_VERBS` verb —
+    every rest word, is read resolved from the walk state
+    (`shell_state.expand_judged_word`: one word, never split). A word that
+    does not resolve asks and names it: the guard cannot read what git runs.
+    A path word that was variable-carried and resolves to a CLEAN path keeps
+    the ask it always had (nothing that asks today goes silent); one that
+    resolves to a dirty path denies like the unrolled form."""
     args = strip_redirections(unwrapped[1:])
     base = payload_cwd if state.unknown else state.cwd
     eff_dir, subcmd, rest = commit_diff.parse_git(args, base)
     if subcmd is None:
         return None
-    form = destructive(subcmd, rest)
-    if fanout and subcmd == "checkout":
+    global_args = args[: len(args) - len(rest) - 1]
+    verb = expand_judged_word(subcmd, state)
+    form = None
+    dropped = None
+    carried = False
+    if verb is None:
+        dropped = subcmd
+    elif verb in JUDGED_VERBS:
+        expanded = []
+        for w in rest:
+            resolved = expand_judged_word(w, state)
+            if resolved is None:
+                # the first raw word that did not resolve names the ask
+                dropped = dropped if dropped is not None else w
+            else:
+                expanded.append(resolved)
+            carried = carried or "$" in w or "`" in w
+        if dropped is None:
+            rest = expanded
+            form = destructive(verb, rest)
+    if fanout and verb == "checkout":
         form = "checkout"
-    if form is None:
+    if form is None and dropped is None:
         return None
     eff_dir = expand_home(expand_vars(eff_dir, state))
     if unresolvable_cd_target(eff_dir):
@@ -1008,20 +1108,23 @@ def judge_git(unwrapped, state, payload_cwd, session_id, raw="", fanout=False, r
     info = git_info(eff_dir)
     if info is None:
         return None
-    if form == "checkout-single" and not _single_is_path(eff_dir, _checkout(rest)[1]):
-        return None
-    global_args = args[: len(args) - len(rest) - 1]
     repointed = repointed or any(w.partition("=")[0] in REPO_OPTS for w in global_args)
     if not repointed and under_temp(info[1], session_id):
         return None
-    if step0_heal(form, eff_dir, info):
-        return None
-    wt_v, wt_cause = wt_literal_verdict(raw, form, info, payload_cwd)
-    if wt_v == "allow":
-        return None
-    pv, porcelain = _paths_porcelain(eff_dir, rest, form)
-    if pv == "clean" and (fanout or repointed):
-        pv = "opaque"
+    if dropped is not None:
+        # an unreadable word gets no step-0 allowance and no path verdict
+        wt_v, wt_cause, pv, porcelain = "ask", None, "opaque", None
+    else:
+        if form == "checkout-single" and not _single_is_path(eff_dir, _checkout(rest)[1]):
+            return None
+        if step0_heal(form, eff_dir, info):
+            return None
+        wt_v, wt_cause = wt_literal_verdict(raw, form, info, payload_cwd)
+        if wt_v == "allow":
+            return None
+        pv, porcelain = _paths_porcelain(eff_dir, rest, form)
+        if pv == "clean" and (fanout or repointed or carried):
+            pv = "opaque"
     if pv == "clean":
         return None
     words = " ".join(["git"] + args)
@@ -1046,6 +1149,8 @@ def judge_git(unwrapped, state, payload_cwd, session_id, raw="", fanout=False, r
     ]
     if wt_v == "deny" and wt_cause:
         sentences.append(wt_cause)
+    if dropped is not None:
+        sentences.append(f"Cause: the judged word '{dropped}' does not resolve, so the git words it carries cannot be read.")
     sentences.append("Off switch: SYG_DISABLE=discard.")
     reason = " ".join(sentences)
     if wt_v == "deny":
