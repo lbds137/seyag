@@ -864,6 +864,57 @@ check_bash 2 "TASK-561: DIRSTACK as the bound name blocks" \
 check_bash 2 "TASK-561: an upper-case bound name is refused (allow-list needs a lowercase letter)" \
   "SCRATCH=\$(mktemp -d); git -C \$SCRATCH commit -q --allow-empty -m x" "$LIVE"
 
+# --- 10. TASK-603 family 5: variable-carried words in a judged subcommand ---------
+# A judged subcommand's words arrive expanded from the walk state
+# (shell_state.expand_judged_word: a resolution replaces the word as ONE word, never
+# split). An unresolvable or IFS-bearing `$`-word denies the command: this judge
+# passes an emptied positional list (checkout, pull, update-ref, symbolic-ref,
+# sparse-checkout, bisect), so a silent drop would fail open. Non-judged verbs such
+# as `log` keep their silence. Red-first at c7739191: rows 1, 2, 5, 5b, 6 and 7 exited 0;
+# rows 9 and 10 exited 2 (raw-word false positives the rule restores); rows 3 and 4
+# blocked at base too (a single non-default positional blocks raw or resolved) and
+# pin that the resolution keeps them blocking.
+# 1. The card's family-5 row: the same checkout that blocks as a literal passes
+#    inside a loop when the word is judged raw. The one-item list binds, the word
+#    resolves to `other`, and the literal reading blocks.
+check_bash 2 "TASK-603: for b in other; git checkout \$b in the live checkout blocks" \
+  'for b in other; do git checkout $b; done' "$LIVE"
+# 2. Resolved to the literal reading (`git checkout other`), which blocks.
+check_bash 2 "TASK-603: B=other; git checkout \$B blocks (resolved to the literal reading)" \
+  'B=other; git checkout $B' "$LIVE"
+check_bash 2 "TASK-603 pin: B=other; git switch \$B blocks (raw or resolved)" \
+  'B=other; git switch $B' "$LIVE"
+check_bash 2 "TASK-603 pin: S=experiment; git pull --ff-only origin \$S blocks (raw or resolved)" \
+  'S=experiment; git pull --ff-only origin $S' "$LIVE"
+# 5. Deny-on-drop on a two-positional form: the raw `$X` is neither a commit nor a
+#    remote branch, so the word drops and the command denies.
+check_bash 2 "TASK-603: git checkout \$T603_UNSET other blocks (unset word drops, then denies)" \
+  'git checkout $T603_UNSET other' "$LIVE"
+# 5b. Sole-positional deny-on-drop: checkout's lone `$` word is not a commit or a
+#     known branch, so at base it passes as a path form; a silent drop would keep
+#     it passing, so the unresolvable word denies.
+check_bash 2 "TASK-603: git checkout \$T603_UNSET blocks (sole positional drops, then denies)" \
+  'git checkout $T603_UNSET' "$LIVE"
+# 6. An IFS-bearing resolution cannot be one word or several: drop, then deny.
+check_bash 2 "TASK-603: B=\"other main\"; git checkout \$B blocks (IFS-bearing resolution drops, then denies)" \
+  'B="other main"; git checkout $B' "$LIVE"
+# 7. A command substitution resolves to nothing the walk knows: drop, then deny.
+check_bash 2 "TASK-603: git checkout \$(git branch --show-current) blocks (command substitution drops, then denies)" \
+  'git checkout $(git branch --show-current)' "$LIVE"
+check_bash 0 "TASK-603 pin: B=main; git checkout \$B allows (resolved default branch, as the literal)" \
+  'B=main; git checkout $B' "$LIVE"
+# 9. Loosening class: at base the raw `--source=$S` is neither `main` nor `HEAD`, a
+#    false-positive block; the resolution restores `--source=HEAD`, which allows.
+check_bash 0 "TASK-603: S=HEAD; git restore --source=\$S allows (resolved value restores --source=HEAD)" \
+  'S=HEAD; git restore --source=$S tracked.txt' "$LIVE"
+# 10. Loosening class: at base the raw `$F` is not a flag, so a legitimate dry-run
+#     clean was a false-positive block; the resolution restores `git clean -n`.
+check_bash 0 "TASK-603: F=-n; git clean \$F allows (resolved flag value restores git clean -n)" \
+  'F=-n; git clean $F' "$LIVE"
+# 11. Anti-over-block pin: an unjudged verb stays silent with a `$` word in its rest.
+check_bash 0 "TASK-603 pin: git log \$R with R unset allows (unjudged verb stays silent)" \
+  'git log $R' "$LIVE"
+
 echo "---"
 echo "$count cases"
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }
