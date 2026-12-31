@@ -191,7 +191,13 @@ run 2 'for s in 1/1; do long-job run j -- bash -c "tests/run --shard $s"; done'
 run 0 'for s in 2/8; do long-job run j -- bash -c "tests/run --shard $s"; done'
 run_env 0 'tests/run $P' "$rep" 'P=probe-a'
                                           # a name resolved from the environment stays a canary
+run_env 2 'tests/run --shard $S' "$rep" 'S=1/1'
+                                          # its deny twin: an env-resolved 1/1 still reads as the full suite (regression pin)
 run 2 "tests/run '\$x'"                   # a single-quoted $x probe name over-blocks: it reads as the full suite
+run 2 "P=' '; tests/run \$P"              # bash drops a $ word that expands to IFS whitespace: the bare runner, deny
+run 2 "S='1/1 2/8'; tests/run --shard \$S"  # a --shard value that word-splits is not one subset slice: deny
+run 2 'tests/run -j $SYG_T603_UNSET probe-a'  # bash drops the unset $N, so probe-a becomes -j's value: deny
+run 0 'J=4; tests/run -j $J probe-a'     # a bound -j value is consumed and the probe name stays a canary (regression pin)
 # Allowed: the local single-probe canary (names, globs, subset selections).
 run 0 'tests/run probe-a'
 run 0 'tests/run probe-a.probe.sh'

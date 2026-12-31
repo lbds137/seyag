@@ -104,6 +104,19 @@ def shard_full(v):
     return bool(m) and int(m.group(2)) == 1
 
 
+def _judged_word(word, state):
+    """The word the runner would see, or None when the word must be judged
+    as the full suite: expand_or_none (the walk state's bound variables),
+    plus the word-split rule of shell_state._loop_item_value — a `$` word
+    whose expansion holds IFS whitespace is dropped or split by bash
+    (`P=' '; tests/run $P` runs the bare runner), so it is not a probe-name
+    canary."""
+    w = expand_or_none(word, state)
+    if w is None or ("$" in word and any(c in w for c in " \t\n")):
+        return None
+    return w
+
+
 def _segments(tokens):
     """A token stream cut at shell control operators into segments; a
     trailing operator glued onto a word (`4;`) cuts too. Redirections stay
@@ -181,13 +194,15 @@ def full_run(words, state):
     walk `state` first (a `--shard $s` whose loop bound s is judged as its
     value); a word still holding `$` or a backtick could spell anything,
     including no selection at all, so it reads as the full suite (fail
-    closed). Leading VAR=val assignments are skipped unexpanded, as before."""
+    closed), as does a `--shard` or value-flag word bash would drop or split
+    (an unset `$N` before a probe name makes it the flag's value). Leading
+    VAR=val assignments are skipped unexpanded, as before."""
     i = 0
     while i < len(words):
         if _ASSIGN.match(words[i]):
             i += 1
             continue
-        w = expand_or_none(words[i], state)
+        w = _judged_word(words[i], state)
         if w is None:
             return True, ""
         if w in NOOPS:
@@ -198,7 +213,7 @@ def full_run(words, state):
                 # A --shard value naming one shard of one is the full suite:
                 # keep judging (a later probe name still makes it a canary).
                 if base == "--shard":
-                    v = val if eq else expand_or_none(words[i + 1] if i + 1 < len(words) else "", state)
+                    v = val if eq else _judged_word(words[i + 1] if i + 1 < len(words) else "", state)
                     if v is None:
                         return True, ""
                     if not shard_full(v):
@@ -208,6 +223,11 @@ def full_run(words, state):
                 else:
                     return False, ""
             elif base in VALUE_FLAGS and not eq:
+                # The value word is consumed only when it is a word bash
+                # passes: an unset `$N` is dropped and the next word (a probe
+                # name) becomes this flag's value, so the runner goes bare.
+                if i + 1 >= len(words) or _judged_word(words[i + 1], state) is None:
+                    return True, ""
                 i += 1  # consume the value word
             i += 1
             continue

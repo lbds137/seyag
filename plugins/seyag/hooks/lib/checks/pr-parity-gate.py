@@ -7,7 +7,9 @@ jq field reads, the gh/pr/create|edit prefilters, the candidate walk
 loop (repo toplevel, docs/harness-parity.md, lint execution under the budget,
 the `pr-parity-gate: skipped (<reason>)` stderr notes and the block text).
 Fail-open (exit 0, one skip note) on any lint result but 1, per the old
-wrapper; a repo without docs/harness-parity.md is untouched.
+wrapper; a repo without docs/harness-parity.md is untouched. A --body-file,
+--base or --head value the walk cannot expand is judged as a block (exit 2)
+rather than read as raw text, which could only reach a skip note.
 """
 
 import json
@@ -65,7 +67,7 @@ def check(payload_text):
         # hooks/lib is already on sys.path (the one-loader contract).
         from prose_skip import prose_skip_safe
         from shell_quotes import strip_redirections, unwrap_runners
-        from shell_state import State, apply_dir_builtin, walk
+        from shell_state import State, apply_dir_builtin, expand_or_none, walk
         from written_files import WriteLog
     except Exception:
         return allow
@@ -80,6 +82,11 @@ def check(payload_text):
         "--remove-assignee", "--remove-label", "--remove-project", "--remove-reviewer",
         "-b", "--body", "-F", "--body-file",
     ))
+    # The flags the verdict reads: their value is judged as the word the shell
+    # passes (expand_or_none from the walk state). A value the walk cannot
+    # expand could name any file or branch, so it blocks (fail closed) rather
+    # than linting the raw `$f` text, which only reaches a skip note.
+    TARGET_FLAGS = frozenset(("-B", "--base", "-H", "--head", "-F", "--body-file"))
     log = WriteLog(cmd)
     payload_cwd = cwd
 
@@ -110,6 +117,7 @@ def check(payload_text):
         body_file = None
         base = ""
         head = ""
+        unresolved = ""
         positional = False
         other_repo = False
         i = 3
@@ -137,6 +145,13 @@ def check(payload_text):
                         return
                     val = a[i]
                     i += 1
+                if name in TARGET_FLAGS:
+                    # The same value in its `-F F`, `--body-file=F` and
+                    # `-FF` spellings: the word the shell will pass.
+                    expanded = expand_or_none(val, state)
+                    if expanded is None:
+                        unresolved = val
+                    val = expanded
                 if name in ("--body-file", "-F"):
                     body_file = val
                 elif name in ("--base", "-B"):
@@ -144,6 +159,9 @@ def check(payload_text):
                 elif name in ("--head", "-H"):
                     head = val
         if other_repo or (verb == "edit" and positional):
+            return
+        if unresolved:
+            ctx.add(f"#unresolved\t{state.cwd}\t-\t{unresolved}")
             return
         if not body_file or body_file == "-":
             return
@@ -187,6 +205,7 @@ def check(payload_text):
 
     err = []
     blocked = ""
+    unresolved = []
     budget = os.environ.get("SYG_PR_PARITY_BUDGET_S", "")
     if not budget or any(c not in "0123456789" for c in budget) or budget == "0":
         budget = 25
@@ -198,6 +217,12 @@ def check(payload_text):
         # missing fields read as empty.
         fields = line.split("\t", 3)
         directory = fields[0]
+        if directory == "#unresolved":
+            # `#unresolved\tdir\t-\traw word`: a --body-file/--base/--head
+            # value the walk could not expand. The shell could pass anything,
+            # so it blocks (never skips) where a readable body file would be
+            # linted: the adoption checks below run on dir.
+            directory = fields[1] if len(fields) > 1 else ""
         base = fields[1] if len(fields) > 1 else ""
         head = fields[2] if len(fields) > 2 else ""
         file = fields[3] if len(fields) > 3 else ""
@@ -217,6 +242,9 @@ def check(payload_text):
             continue
         top = top.stdout.decode("utf-8", "replace").rstrip("\n")
         if not os.path.isfile(os.path.join(top, "docs", "harness-parity.md")):
+            continue
+        if fields[0] == "#unresolved":
+            unresolved.append(file)
             continue
         if head:
             head_branch = head.partition(":")[2] if ":" in head else head
@@ -280,15 +308,24 @@ def check(payload_text):
         else:
             err.append(f"pr-parity-gate: skipped (parity-matrix-lint exited {rc})")
 
-    if not blocked:
+    if not blocked and not unresolved:
         return (0, "", "\n".join(err) + "\n" if err else "")
 
-    stderr = (
-        "PR PARITY GATE — parity-matrix-lint failed on this PR (a missing row citation or a matrix error)\n"
-        + blocked + "\n"
-        "Fix: cite each missing row ID above in the PR body, or fix the docs/harness-parity.md error it names, then retry.\n"
-        "Off switch: SYG_DISABLE=pr-parity\n"
-    )
+    stderr = ""
+    if unresolved:
+        stderr += (
+            "PR PARITY GATE — a --body-file, --base or --head value cannot be resolved (blocked, not skipped)\n"
+            + "".join("  raw word: " + word + "\n" for word in unresolved)
+            + "Fix: name the body file, base and head as literal words (a value the shell builds from a loop item, a command's output or an unset name could be anything, so it is blocked here), then retry.\n"
+            "Off switch: SYG_DISABLE=pr-parity\n"
+        )
+    if blocked:
+        stderr += (
+            "PR PARITY GATE — parity-matrix-lint failed on this PR (a missing row citation or a matrix error)\n"
+            + blocked + "\n"
+            "Fix: cite each missing row ID above in the PR body, or fix the docs/harness-parity.md error it names, then retry.\n"
+            "Off switch: SYG_DISABLE=pr-parity\n"
+        )
     if err:
         stderr = "\n".join(err) + "\n" + stderr
     return (2, "", stderr)
