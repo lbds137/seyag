@@ -22,5 +22,7 @@ From session mining (~17 items across ~7 sessions in one week). Owner ruling: on
 - an ETA cites a measured rate;
 - a small deferred defect is fixed in the same session when the owner has asked for it;
 - a live-served checkout stays on the default branch (likely covered by live-checkout-guard: confirm and mark);
-- tell the machine owner about settings the harness will consume.
+- tell the machine owner about settings the harness will consume;
+- restate what a one-word yes authorizes, and mark it spent once used (from TASK-112);
+- before an irreversible bulk run, inject one fault and see the check catch it (from TASK-112).
 <!-- SECTION:DESCRIPTION:END -->

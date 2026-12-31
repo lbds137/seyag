@@ -41,12 +41,13 @@ It also fires at the **first** fix of a bug on one of several parallel flows (a 
 
 - The test must fail on the pre-fix code. State which tier and why: a bug at a boundary between components needs a test that asserts what crosses that boundary, not a unit test that mocks the very seam it should verify.
 - If the bug survived because coverage was green but blind, say so and fix the blind spot rather than adding one more green test beside it.
+- When the fix is deployed, the check against the live system must be one that fails on the old build (run it before the deploy, or against a copy of the old build). A check that passes on both builds does not show the deploy took.
 
 ## 6. Structural guard
 
 - Pick the form by fit, per core rules § Fix recurring failures structurally: a hook or CI check when the trigger is mechanical, a skill step for a procedure, a rule only for a hard constraint neither can carry. For code classes, prefer an invariant the build enforces (a manifest test, a budget constant, a lint or guard check, a parity test) over documentation.
 - A remediation with no recurrence blocker is incomplete. If nothing structural fits, record why in the PR or commit body.
-- A new or changed hook is replayed against local session logs (`tests/replay-hook.sh <hook> [--since N]` for a Bash-matching hook, `tests/replay-stop-hook.sh` for a Stop hook) and the blocked set sampled before it ships; a false-positive rate you can't state is one you haven't measured.
+- A new or changed hook is replayed against local session logs (`tests/replay-hook.sh <hook> [--since N]` for a Bash-matching hook, `tests/replay-stop-hook.sh` for a Stop hook) and the blocked set sampled before it ships; a false-positive rate you can't state is one you haven't measured. A PR that adds or changes a blocking hook states the replay counts: calls replayed, calls blocked, and false blocks in the sample.
 
 ## Closing checklist
 
