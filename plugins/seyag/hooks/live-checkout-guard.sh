@@ -65,7 +65,12 @@
 #         `--numstat` / `--summary`;
 #       - `clean` without `-n` / `--dry-run`;
 #       - `sparse-checkout` with `set`, `add`, `reapply`, `init`, or `disable`;
-#       - `bisect start`.
+#       - `bisect start`;
+#       - any of the subcommands above carrying a `$`-word (TASK-603): each word
+#         is read resolved from the walk state, as one word, never split, and one
+#         that is unresolvable or holds IFS whitespace denies the command (this
+#         judge passes an emptied positional list, so a word is never dropped
+#         silently).
 #     ALLOW everything else, including:
 #       - `checkout [--] <paths>` and plain `restore` (or with `--source` / `-s`
 #         naming the default branch or HEAD);
@@ -106,6 +111,10 @@
 #     run from inside a live root: git uses the cwd as that repository's work
 #     tree, so its checkout writes into live files; judged by the repository
 #     only, so allowed.
+#   - A multi-item `for` list binds nothing, so the loop-carried `$`-word of a
+#     judged subcommand is unresolvable and denies (TASK-603); verbs this hook
+#     does not judge, such as `log`, keep their silence with a `$`-word; and
+#     declared-repos mode (repo-declaration-guard) is unchanged by the rule.
 #
 # FAIL-OPEN:
 #   Malformed JSON, missing jq/python3/git, or any internal error -> exit 0

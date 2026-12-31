@@ -27,6 +27,9 @@ Contract:
     module exits 0 by sys.exit(0) when there is nothing to judge.
   - fail-open is the caller's job: any exception here exits non-zero with
     stdout empty, and the caller treats that as allow.
+  - live mode (TASK-603): a judged subcommand's words arrive expanded from the
+    walk state, never split; an unresolvable or IFS-bearing one denies the
+    command instead of being dropped.
 """
 
 import os
@@ -47,6 +50,7 @@ from shell_state import (
     TRACKED_ENV,
     apply_dir_builtin,
     expand_home,
+    expand_judged_word,
     expand_vars,
     unresolvable_cd_target,
     walk,
@@ -142,6 +146,34 @@ ABORTABLE_SUBCMDS = {
 }
 APPLY_SAFE_FLAGS = {"--check", "--stat", "--numstat", "--summary"}
 SPARSE_CHECKOUT_BLOCK_SUBCMDS = {"set", "add", "reapply", "init", "disable"}
+# Every subcommand judge_subcommand judges, kept in step with it: only these get
+# their words expanded from the walk state in live mode (TASK-603). Any other verb
+# keeps its rest exactly as the walk handed it over.
+JUDGED_SUBCMDS = frozenset(
+    {
+        "switch",
+        "checkout",
+        "restore",
+        "stash",
+        "commit",
+        "reset",
+        "rm",
+        "mv",
+        "merge",
+        "rebase",
+        "cherry-pick",
+        "revert",
+        "am",
+        "read-tree",
+        "update-ref",
+        "symbolic-ref",
+        "pull",
+        "apply",
+        "clean",
+        "sparse-checkout",
+        "bisect",
+    }
+)
 
 _WT_MEMO = {}
 _DEF_BRANCH_MEMO = {}
@@ -1288,11 +1320,28 @@ def judge_git(argv, unwrapped, info, state, ctx):
     # repository was discovered from there and no other work tree is named.
     eff_dir = start_dir if (repo_live_root and not has_git_dir and not has_work_tree) else live_root
     def_br = default_branch(live_root)
+    # TASK-603: a judged subcommand's `$`-words are read resolved from the walk
+    # state (a resolution replaces the word as ONE word, never split). This judge
+    # passes an emptied positional list (checkout, pull, update-ref, ...), so a
+    # word the helper cannot resolve is never dropped silently: it denies instead.
+    dropped = False
+    if subcmd in JUDGED_SUBCMDS:
+        expanded = []
+        for w in rest:
+            resolved = expand_judged_word(w, state)
+            if resolved is None:
+                dropped = True
+            else:
+                expanded.append(resolved)
+        rest = expanded
     if subcmd in ("pull", "merge") and not hold_exempt(subcmd, rest):
         hold = os.path.join(live_root, ".git", HOLD_FILE)
         if os.path.exists(hold):
             ctx.blocking.append((live_root, def_br, f"git {subcmd} in a held live checkout", hold_reason(hold)))
             return
+    if dropped:
+        ctx.blocking.append((live_root, def_br, f"git {subcmd} with an unresolvable word in live checkout"))
+        return
     reason = judge_subcommand(subcmd, rest, def_br, eff_dir)
     if reason:
         ctx.blocking.append((live_root, def_br, reason))
