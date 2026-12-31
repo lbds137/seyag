@@ -41,6 +41,9 @@
 #     basename of SYG_LONG_JOB_CMD's first word (the alias lossy-pipe-guard
 #     and long-job-chain-guard already refuse); extend with
 #     SYG_LOCAL_SUITE_JOB_WRAPPERS (project scope for a repo's runner).
+#   - a shard/selection or probe-name word the hook cannot expand from the
+#     walk state (`--shard $s` with s unbound or set by a command
+#     substitution): judged as the full suite, fail closed.
 #
 # ALLOWED: the runner WITH probe names or globs (`tests/run probe-a`,
 # `tests/run 'probe-*'`) — the local single-probe canary; a SUBSET selection —

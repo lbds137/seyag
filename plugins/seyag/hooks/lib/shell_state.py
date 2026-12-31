@@ -8,8 +8,10 @@ execution order across a list of possible states ("worlds", capped at
 MAX_WORLDS = 64; past it, the first MAX_WORLDS - 1 and the last are kept),
 branching at conditional and uncertain directory moves, background lists,
 pipelines and compound commands, and tracks the directory (with OLDPWD, the
-pushd stack and unknown moves), shell variables for expansion (`expand_vars`),
-and exported values; each caller passes its own `run_command(argv, state, ctx)`.
+pushd stack and unknown moves), shell variables for expansion (`expand_vars`;
+a one-item `for`/`select` list binds its name to the item, other lists leave
+it unknown), and exported values; each caller passes its own
+`run_command(argv, state, ctx)`.
 Known gap: directory moves inside `eval` (walked on a state copy), `source`/`.`
 scripts, and same-text function calls are not tracked in the outer state.
 After `eval`, `source`, `.`, or a same-text function call (including via
@@ -1227,8 +1229,27 @@ def walk(
             if w in ("for", "select"):
                 if idx + 1 < len(piece) and not isinstance(piece[idx + 1], _Op):
                     vname = piece[idx + 1]
+                    # The list items: the piece's plain tokens after `in`, up to
+                    # a bare `do` (no `;` before it). Nothing for the positional
+                    # form (`for NAME; do`) or the arithmetic form.
+                    items = []
+                    if idx + 2 < len(piece) and piece[idx + 2] == "in":
+                        for t in piece[idx + 3:]:
+                            if t == "do":
+                                break
+                            if isinstance(t, str):
+                                items.append(t)
                     for st in worlds + S + F + list_entry:
-                        st.vars[vname] = None
+                        # A one-item list binds the name to its item when that
+                        # expands to a plain word (no `$`, backtick or glob —
+                        # the unresolvable_cd_target test); every other list
+                        # leaves it unknown.
+                        bound = None
+                        if len(items) == 1:
+                            exp = expand_vars(items[0], st)
+                            if not unresolvable_cd_target(exp):
+                                bound = exp
+                        st.vars[vname] = bound
                         if w == "select":  # select also rewrites REPLY
                             st.vars["REPLY"] = None
                 body = _loop_body_tokens(pieces, piece_index, idx)

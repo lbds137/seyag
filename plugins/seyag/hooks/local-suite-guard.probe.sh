@@ -171,6 +171,15 @@ run 0 'tests/run --shard 2/2'
 run 0 'tests/run --shard 1/8'
 run 0 'tests/run --shard 2/8'
 run 0 'tests/run --shard=2/8'
+# A selection or probe-name word carried through a variable is judged as its
+# expanded value (the walker binds assignments and one-item for lists); a word
+# it cannot expand is judged as the full suite — fail closed.
+run 2 'for s in 1/1; do tests/run --shard $s; done'
+run 2 's=1/1; tests/run --shard $s'
+run 2 'for s in $(cat shards); do tests/run --shard $s; done'   # unresolvable item: deny
+run 2 'tests/run --shard $SYG_T603_UNSET'                       # unset variable: deny
+run 0 'for s in 2/8; do tests/run --shard $s; done'             # a bound subset stays allowed
+run 0 'for p in some-probe; do tests/run $p; done'              # a bound probe name stays a canary
 # Allowed: the local single-probe canary (names, globs, subset selections).
 run 0 'tests/run probe-a'
 run 0 'tests/run probe-a.probe.sh'
