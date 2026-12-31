@@ -430,7 +430,7 @@ clear_and_allow() {
 # `| tail` or `| head` with a line count.
 record_call() {
     local cmd=$1 verb='--(stamp|need|need-done|size)' flag bare sq dq re
-    flag='--(stamp|need|need-done|size|in-person|deck|due|holds|file)'
+    flag='--(stamp|need|need-done|size|in-person|deck|due|holds|file|create)'
     bare='-|-?[A-Za-z0-9_./:=@%+,~][A-Za-z0-9_./:=@%+,~-]*'
     sq="'(-|-?[^'-][^']*)?'"
     dq='"(-|-?[^-"$`\][^"$`\]*)?"'

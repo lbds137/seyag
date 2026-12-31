@@ -972,7 +972,7 @@ assert_allow "pick (exact), a marker with no id never waits"
 pending_state rec ""
 bash_json() { jq -nc --arg c "$1" '{command: $c}'; }
 # shellcheck disable=SC2088 # command text under test, never expanded here
-for cmd in 'claude-role --stamp' 'claude-role --stamp 2>&1' 'claude-role --stamp 2>&1 | tail -3' \
+for cmd in 'claude-role --stamp' 'claude-role --stamp 2>&1' 'claude-role --stamp --create' 'claude-role --stamp 2>&1 | tail -3' \
     'claude-role --stamp | tail -n 3' 'claude-role --stamp | head -1' 'claude-role --stamp | head -n 1' \
     'claude-role --need "free prose; with (punctuation) & more"' "claude-role --need 'single \$quoted; prose'" \
     'claude-role --need-done "TASK-903"' 'claude-role --size' '  claude-role --stamp ' \

@@ -1515,14 +1515,14 @@ out=$("$CR" --set --holds "the holds text" --file "$roles/stamp-seth.md"); rc=$?
 rm "$roles/stamp-seth.md"
 
 # 14. Positive frontmatter marker (`syg_role: true`) on write paths and `--migrate`:
-# write-path stamping (top-level and nested, stray/wrong-value normalization, over-cap malformed
+# --create stamping (top-level and nested, stray/wrong-value normalization, over-cap malformed
 # normalization, non-role untouched, --set refusal, already-marked no-op), --migrate dry-run/real/
 # idempotency/CRLF/no-trailing-nl/over-cap/skips/errors/single-file/flags, read-verb shape, --help.
 mtime_ns() {
     python3 -c 'import os, sys; print(os.stat(sys.argv[1]).st_mtime_ns)' "$1"
 }
 
-# 14.1 Every write verb stamps top-level bare `syg_role: true` on a confirmed role file.
+# 14.1 Every write verb, given --create, stamps top-level bare `syg_role: true` on an unmarked role file.
 for verb in set stamp handoff need need-done note next; do
     f="$roles/mark-$verb.md"
     printf -- '---\nrole: "Mark %s"\nstatus: "old"\n---\n\n## Handoff\n- start\n\n## Next\n- live task\n\n## Needs Owner\n- open item (added 2026-10-01)\n' "$verb" > "$f"
@@ -1537,7 +1537,7 @@ for verb in set stamp handoff need need-done note next; do
     esac
     rc=$?
     [ $rc = 0 ] && grep -qx 'syg_role: true' "$f" && [ "$(grep -c '^syg_role:' "$f")" = 1 ] \
-      && ok "write path --$verb stamps bare top-level syg_role: true" \
+      && ok "write path --create --$verb stamps bare top-level syg_role: true" \
       || bad "write path --$verb marker: rc=$rc $(sed -n '1,12p' "$f")"
     rm -f "$f"
 done
