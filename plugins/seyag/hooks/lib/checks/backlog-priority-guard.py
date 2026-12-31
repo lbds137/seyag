@@ -14,8 +14,9 @@ Fail-open, as the wrapper header lists: no jq/python3 (the wrapper's
 checks), unparsable JSON or an empty command, a lib import failure, any
 python exception, no store, or an unresolvable (None/relative) cwd. A judged
 word that is a whole-word expansion (starts with `$`) is resolved from the
-walk's state and split bash-style before judging; only one the walk cannot
-resolve leaves a task create/edit unjudged. The
+walk's state before judging when it resolves to one word; one the walk
+cannot resolve, or whose value holds IFS whitespace, leaves the command
+unjudged (the shared shell_state.expand_judged_word rule). The
 wrapper's sys.path.insert(HOOK_LIB) line died: both loaders put hooks/lib
 on sys.path before importing this module, so the shell_quotes/shell_state
 imports here resolve directly; they sit inside check()'s own try so an
@@ -215,17 +216,18 @@ class Context:
 
 
 def expand_cli_words(cli, state):
-    """`cli` with each whole-word expansion (a word starting with `$`) resolved
-    from the walk's `state` and split the way bash splits an unquoted expansion
-    (IFS whitespace; a whitespace-only value yields no word). A word the walk
-    cannot resolve keeps its raw text, so the caller's `$`-word rule still sees
+    """`cli` with each whole-word expansion (a word starting with `$`) replaced
+    by the single word shell_state.expand_judged_word resolves it to. A word
+    the walk cannot resolve, or whose value holds IFS whitespace (one quoted
+    word or several split ones — indistinguishable after dequoting, never
+    split here), keeps its raw text, so the caller's `$`-word rule still sees
     it; a word with `$` later in it, not at its start, is judged raw."""
     out = []
     for w in cli:
         if w.startswith("$"):
-            resolved = expand_or_none(w, state)
+            resolved = expand_judged_word(w, state)
             if resolved is not None:
-                out.extend(resolved.split())
+                out.append(resolved)
                 continue
         out.append(w)
     return out
@@ -342,13 +344,13 @@ def check(payload_text):
     # allow exactly as the old non-zero exit did. The global declaration
     # binds the module-level names the helpers above resolve at call time.
     global prose_skip_safe, strip_redirections, unwrap_runners
-    global State, apply_dir_builtin, expand_or_none, expand_vars, resolve_cd
-    global walk
+    global State, apply_dir_builtin, expand_judged_word, expand_vars
+    global resolve_cd, walk
     try:
         from approval_token import pipeline_approved
         from prose_skip import prose_skip_safe
         from shell_quotes import strip_redirections, unwrap_runners
-        from shell_state import (State, apply_dir_builtin, expand_or_none,
+        from shell_state import (State, apply_dir_builtin, expand_judged_word,
                                  expand_vars, resolve_cd, walk)
     except Exception:
         return allow

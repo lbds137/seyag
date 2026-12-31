@@ -160,11 +160,14 @@ run 2 'npx -p backlog.md backlog task create x'
 run 2 'npx backlog task edit 2 -s"To Do"'
 run 0 'git commit -m "npx backlog task create x"'
 run 2 'npx backlog task edit 4 -s "To Do"'
-# expansion-carried arguments: a whole-word expansion the walk can resolve (a bound
-# one-item for-list item, an assignment) is judged after bash-style IFS splitting,
-# exactly like its literal form (TASK-603 rows below); only an unresolvable
-# expansion ("$@", "${args[@]}", an unset or multi-item-bound name) leaves the
-# command unjudged, and a $ later in a word ("costs $5") is judged raw as before.
+# expansion-carried arguments: a whole-word expansion the walk can resolve to ONE
+# word (a bound one-item for-list item, an assignment) is judged like its literal
+# form (TASK-603 rows below; the rule is shell_state.expand_judged_word, the
+# same one local-suite-guard judges by); an expansion the walk cannot resolve
+# ("$@", "${args[@]}", an unset or multi-item-bound name) or whose value holds
+# IFS whitespace (quoted and unquoted uses are indistinguishable once the walk
+# removed the quotes: never split, treated as unresolvable) leaves the command
+# unjudged, and a $ later in a word ("costs $5") is judged raw as before.
 run 0 'c(){ npx backlog task create "$@" --plain; }; c "x" --priority high'
 run 0 'A="--priority high"; npx backlog task create x $A'
 run 0 'npx backlog task create x "${args[@]}"'
@@ -172,25 +175,25 @@ run 0 'npx backlog task edit 2 -s "To Do" "$@"'
 run 2 'npx backlog task create x -d "costs $5"'
 run 2 'c(){ npx backlog task create --plain; }; c'
 # TASK-603: a variable-carried target (bound one-item for-list item, assignment)
-# judges exactly like the literal: the word is resolved and split before judging.
+# resolving to one word judges exactly like the literal.
 run 2 'for t in 2; do npx backlog task edit $t -s "To Do"; done'
 run 2 't=2; npx backlog task edit $t -s "To Do"'
 run 2 't=TASK-2; npx backlog task edit $t -s "to do"'
 run 2 'x=foo; npx backlog task create $x'
 run 2 'v=edit; npx backlog task $v 2 -s "To Do"'
 run 2 'd=1; npx backlog draft promote $d'
-# the split is bash's own: a resolution holding IFS whitespace becomes several
-# words, so a smuggled ID and flag are judged as the two words bash runs...
-run 2 't="2 --status"; npx backlog task edit $t "To Do"'
-# ...and a whitespace-only resolution becomes no word at all (here $e stays a
-# literal $e in the judged command)...
-run 2 "e=' '; npx backlog task edit 2 -s 'To Do' \$e"
-# ...so the option before it takes the next word as its value, as in bash.
-run 2 "e=' '; npx backlog task edit 2 -s \$e 'To Do'"
-# pins (green before the fix too): the split drops a non-required status and its
-# stray positional, matching what bash runs (the quoted literal still blocks above)...
+# an IFS-bearing value (a smuggled ID and flag, or whitespace only) is
+# unresolvable: the command is unjudged (documented gap, never split)...
+run 0 't="2 --status"; npx backlog task edit $t "To Do"'
+run 0 "e=' '; npx backlog task edit 2 -s 'To Do' \$e"
+run 0 "e=' '; npx backlog task edit 2 -s \$e 'To Do'"
+run 0 'd="1 2"; npx backlog draft promote $d'
+# ...so is a multi-word status: the quoted literal `edit 2 -s "To Do"` still
+# blocks (above), while `$s` and `"$s"` reach the guard as the same word...
 run 0 's="To Do"; npx backlog task edit 2 -s $s'
-# ...and split positionals with a non-required status stay allowed...
+run 0 's="To Do"; npx backlog task edit 2 -s "$s"'
+run 0 't="2 --status"; npx backlog task edit "$t" "To Do"'
+# ...and so are split positionals...
 run 0 't="2 3"; npx backlog task edit $t -s Done'
 # ...while a multi-item for-list is not bound by the walk: the word stays
 # unresolvable and the command unjudged (documented remaining gap).

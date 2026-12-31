@@ -162,6 +162,21 @@ def expand_or_none(word, state):
     return None if "$" in w or "`" in w else w
 
 
+def expand_judged_word(word, state):
+    """`expand_or_none(word, state)`, or None when the RAW word contains `$`
+    and the resolution holds IFS whitespace (space, tab, newline): the rule
+    `_loop_item_value` binds loop items by. The walk has already removed
+    quotes, so `"$s"` and `$s` reach a guard as the same word, and a
+    whitespace-bearing value may be one quoted word or several split ones;
+    a guard cannot say which bash runs, so the conservative reading is
+    unresolvable (never split). A literal word without `$` that holds a tab
+    or space stays resolvable."""
+    w = expand_or_none(word, state)
+    if w is None or ("$" in word and any(c in w for c in " \t\n")):
+        return None
+    return w
+
+
 def expand_home(word):
     home = os.environ.get("HOME", "")
     if word == "~":
