@@ -73,6 +73,8 @@ if [ -r "$bin_dir/../hooks/lib/config-env.sh" ] \
   && declare -F syg_config_env >/dev/null; then
   syg_config_env "$(readlink -f "$bin_dir/..")"
 fi
+# shellcheck source=/dev/null
+. "$bin_dir/../lib/psi.sh" || { echo "resource-profile: cannot load $bin_dir/../lib/psi.sh" >&2; exit 2; }
 
 raw_profile=${SYG_RESOURCE_PROFILE:-}
 prof_src="unset"
@@ -133,16 +135,7 @@ if [ "$raw_profile" = auto ]; then
   fi
 
   if [ -r "$psi_file" ]; then
-    cpu_avg60=$(LC_ALL=C awk '
-      /^some[[:space:]]/ {
-        for (i = 2; i <= NF; i++) {
-          if ($i ~ /^avg60=[0-9]+(\.[0-9]+)?$/) {
-            print substr($i, 7)
-            exit
-          }
-        }
-      }
-    ' "$psi_file" 2>/dev/null || true)
+    cpu_avg60=$(psi_avg60 "$psi_file" some)
   fi
   if [ -n "$cpu_avg60" ]; then
     if LC_ALL=C awk -v a="$cpu_avg60" -v m="$cpu_psi_max" 'BEGIN { exit !((a + 0) >= (m + 0)) }'; then

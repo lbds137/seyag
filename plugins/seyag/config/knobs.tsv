@@ -236,10 +236,10 @@ SYG_LIVE_CHECKOUTS	user	guards	unset	Colon-separated absolute paths whose main g
 SYG_LIVE_CHECKOUT_AUTO	user	guards	1	Set to 0 to disable auto-detecting the plugin's own marketplace checkout as a protected live root.	-
 SYG_LOAD_GATE_1M	user	misc	prose:2x the CPU count	1-minute load average ceiling for load-gate --ok/--wait; a decimal.	host
 SYG_LOAD_GATE_5M	user	misc	prose:2.5x the CPU count	5-minute load average ceiling for load-gate --ok/--wait; a decimal.	host
-SYG_LOAD_GATE_CPU_PSI_MAX	user	misc	50	CPU pressure ceiling for load-gate --ok/--wait: `some` avg60 in percent; `off` disables this check.	host
+SYG_LOAD_GATE_CPU_PSI_MAX	user	misc	prose:SYG_RESOURCE_CPU_PSI_MAX, else 50	load-gate --ok/--wait stops at or above this CPU `some` avg60 percentage; `off` disables this check.	host
 SYG_LOAD_GATE_LOADAVG	internal	misc	/proc/loadavg	Test seam overriding the loadavg file load-gate reads.	-
 SYG_LOAD_GATE_MEM_PSI	internal	misc	/proc/pressure/memory	Test seam overriding the memory pressure file load-gate reads.	-
-SYG_LOAD_GATE_MEM_PSI_MAX	user	misc	5	Memory stall ceiling for load-gate --ok/--wait: memory pressure `full` avg60 in percent; `off` disables this check.	host
+SYG_LOAD_GATE_MEM_PSI_MAX	user	misc	5	load-gate --ok/--wait stops at or above this memory `full` avg60 percentage; `off` disables this check.	host
 SYG_LOAD_GATE_NPROC	internal	misc	nproc	Test seam overriding the CPU count load-gate scales its default ceilings by.	-
 SYG_LOAD_GATE_PSI	internal	misc	/proc/pressure/cpu	Test seam overriding the CPU pressure file load-gate reads.	-
 SYG_LOCAL_SUITE_JOB_WRAPPERS	user	guards	unset	Whitespace-, colon- or comma-separated extra job-runner names whose `run` payload local-suite-guard judges like a direct run (full vs named); long-job is always judged. Set repo-specific runners at project scope.	-
@@ -251,7 +251,7 @@ SYG_LOCAL_SUITE_SELECTION_FLAGS	user	guards	unset	Extra selector flags local-sui
 SYG_LONG_JOB_AS	user	misc	unset	Set by an exec wrapper over long-job to its runner name or absolute path: messages and the wait sentinel use the basename, command hints the whole value; unset, long-job. Environment only (not config.toml).	envonly path
 SYG_LONG_JOB_CMD	user	session	unset	Runner prefix SessionStart advertises for >10-min jobs (`long-job run`); long-job-chain-check, long-job-chain-guard, lossy-pipe-guard and local-suite-guard match its first word; long-job's own alias: SYG_LONG_JOB_AS.	-
 SYG_LONG_JOB_LOAD_GATE	internal	misc	prose:load-gate beside long-job	Test seam: the load-gate long-job run --heavy calls inside the unit (a path); empty skips the load wait, with a warning.	-
-SYG_LONG_JOB_LOAD_WAIT	user	misc	1	Set to 0 to skip the load-gate wait of long-job run --heavy.	host
+SYG_LONG_JOB_LOAD_WAIT	user	misc	1	Set to 0 or off to skip the load-gate wait of long-job run --heavy.	host
 SYG_LONG_JOB_PARENT_CMD	internal	misc	unset	Test seam giving long-job the parent shell's command text in place of /proc/PPID/cmdline; setting it (even empty) replaces the parent-command read and so disables long-job's own && refusal (for tests only).	-
 SYG_LONG_JOB_STATE_DIR	user	misc	prose:XDG_STATE_HOME/long-job (XDG_STATE_HOME has its XDG default)	Directory holding long-job's per-job NAME.cmd, NAME.owner, NAME.unit, NAME.log and NAME.exit files.	path
 SYG_LONG_JOB_UNIT_PREFIX	user	misc	long-job	Prefix of the transient systemd user unit long-job starts (PREFIX-NAME.service); must start with a letter or digit and hold only letters, digits, '.', '_' and '-'.	host

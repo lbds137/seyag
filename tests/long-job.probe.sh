@@ -257,9 +257,9 @@ err=$(timeout 60 env SYG_GATE_LOCK_FILE="$tmp/gl" SYG_LONG_JOB_LOAD_GATE='' PATH
 
 # S3b: SYG_LONG_JOB_LOAD_WAIT=0 skips the load wait without the "not available" warning.
 rm -f "$tmp/argv"
-err=$(timeout 60 env SYG_GATE_LOCK_FILE="$tmp/gl" SYG_LONG_JOB_LOAD_WAIT=0 SYG_LONG_JOB_LOAD_GATE="$tmp/load-gate-stub" PATH="$tmp/stub-rec:$PATH" "$LJ" run hv-nowait --heavy --min-mb 0 -- true 2>&1 >/dev/null); rc=$?
+err=$(timeout 60 env SYG_GATE_LOCK_FILE="$tmp/gl" SYG_LONG_JOB_LOAD_WAIT=off SYG_LONG_JOB_LOAD_GATE="$tmp/load-gate-stub" PATH="$tmp/stub-rec:$PATH" "$LJ" run hv-nowait --heavy --min-mb 0 -- true 2>&1 >/dev/null); rc=$?
 [ "$rc" = 0 ] && grep -qxF -- "--no-load" "$tmp/argv" && ! grep -qF "load-gate" <<<"$err" \
-  && ok "SYG_LONG_JOB_LOAD_WAIT=0 passes --no-load and warns nothing about load-gate" \
+  && ok "SYG_LONG_JOB_LOAD_WAIT=off passes --no-load and warns nothing about load-gate" \
   || bad "load wait off (rc=$rc, err=[$err], argv=$(av))"
 
 # S3c: the pressure ceilings are forwarded into the unit like the load ceilings.

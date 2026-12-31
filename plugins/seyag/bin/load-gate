@@ -28,7 +28,9 @@ because a gate that blocks forever on a busy machine stalls the session.
 
   Load limits default to $SYG_LOAD_GATE_1M (else 2x CPU count) and $SYG_LOAD_GATE_5M (else 2.5x CPU count).
   Pressure limits are avg60 percentages: CPU `some` $SYG_LOAD_GATE_CPU_PSI_MAX (else 50) and memory
-  `full` $SYG_LOAD_GATE_MEM_PSI_MAX (else 5); `off` switches one off; unreadable pressure passes.
+  `full` $SYG_LOAD_GATE_MEM_PSI_MAX (else 5). The gate stops at or above a pressure limit; unset CPU
+  follows $SYG_RESOURCE_CPU_PSI_MAX; `off` switches one off; unreadable pressure passes. A stop lists
+  the top CPU users, or the top resident-memory users on a memory stall.
   --timeout S               seconds to wait before timing out (default 1800, 0 = forever)
   --on-timeout proceed|fail action when --wait times out (default proceed; accepted and
                             ignored when given with --ok)
@@ -43,6 +45,8 @@ for a in "$@"; do case "$a" in -h|--help) usage; exit 0 ;; esac; done
 lib="$(dirname "$(readlink -f "$0")")/../lib/owner.sh"
 # shellcheck source=/dev/null
 . "$lib" || { echo "load-gate: cannot load $lib" >&2; exit 2; }
+# shellcheck source=/dev/null
+. "${lib%/*}/psi.sh" || { echo "load-gate: cannot load ${lib%/*}/psi.sh" >&2; exit 2; }
 
 # SYG_LOAD_GATE_LOADAVG, _PSI (CPU) and _MEM_PSI point the probe at fixture files.
 loadavg=${SYG_LOAD_GATE_LOADAVG:-/proc/loadavg}
@@ -108,9 +112,14 @@ if [ -n "${SYG_LOAD_GATE_5M+x}" ]; then
 else
   raw_lim5=$(LC_ALL=C awk -v c="$cpus" 'BEGIN { printf "%.2f", 2.5 * c }')
 fi
-cpu_max=${SYG_LOAD_GATE_CPU_PSI_MAX-50}
+# Unset or empty: the CPU ceiling follows resource-profile's, so the two agree unless told apart.
+cpu_max=${SYG_LOAD_GATE_CPU_PSI_MAX:-}
+if [ -z "$cpu_max" ]; then
+  cpu_max=${SYG_RESOURCE_CPU_PSI_MAX:-50}
+  [[ $cpu_max =~ ^[0-9]+(\.[0-9]+)?$ ]] || cpu_max=50
+fi
 [ "$cpu_max" = off ] || dec SYG_LOAD_GATE_CPU_PSI_MAX "$cpu_max"
-mem_max=${SYG_LOAD_GATE_MEM_PSI_MAX-5}
+mem_max=${SYG_LOAD_GATE_MEM_PSI_MAX:-5}
 [ "$mem_max" = off ] || dec SYG_LOAD_GATE_MEM_PSI_MAX "$mem_max"
 lim1=$(fmt_lim "$raw_lim1")
 lim5=$(fmt_lim "$raw_lim5")
@@ -134,32 +143,17 @@ read_load() {
   fi
 }
 
-# psi_avg60 FILE some|full: that line's avg60, or nothing when unreadable, missing or outside 0-100.
-psi_avg60() {
-  [ -r "$1" ] && [ ! -d "$1" ] || return 0
-  LC_ALL=C awk -v want="$2" '
-    $1 == want {
-      for (i = 2; i <= NF; i++)
-        if ($i ~ /^avg60=[0-9]+(\.[0-9]+)?$/) {
-          v = substr($i, 7)
-          if (v + 0 <= 100) print v
-          exit
-        }
-    }
-  ' "$1" 2>/dev/null || true
-}
-
 # pressure LABEL FILE some|full MAX: sets seg to the report segment; returns 1 when over MAX.
 pressure() {
   local v
   v=$(psi_avg60 "$2" "$3")
   if [ -z "$v" ]; then seg="$1 n/a"; return 0; fi
   if [ "$4" = off ]; then seg="$1 avg60 $v% (off)"; return 0; fi
-  if LC_ALL=C awk -v a="$v" -v l="$4" 'BEGIN { exit !((a + 0) <= (l + 0)) }'; then
-    seg="$1 avg60 $v% <= $(fmt_lim "$4")%"
+  if LC_ALL=C awk -v a="$v" -v l="$4" 'BEGIN { exit !((a + 0) < (l + 0)) }'; then
+    seg="$1 avg60 $v% < $(fmt_lim "$4")%"
     return 0
   fi
-  seg="$1 avg60 $v% > $(fmt_lim "$4")%"
+  seg="$1 avg60 $v% >= $(fmt_lim "$4")%"
   return 1
 }
 
@@ -167,6 +161,16 @@ top3() {
   # comm goes last and is rebuilt from $3..NF, so a space in it ("Web Content") can't shift pcpu.
   ps -eo pid,pcpu,comm --sort=-pcpu | sed -n '2,4p' |
     awk '{c=$3; for (i=4;i<=NF;i++) c=c " " $i; printf "%s%s %s %s%%", (NR > 1 ? ", " : ""), $1, c, $2}'
+}
+
+# the processes worth looking at for what tripped: resident memory on a memory stall, else CPU.
+top_note() {
+  if [ "$mem_over" = 1 ]; then
+    printf 'top 3 RSS: %s' "$(ps -eo pid,rss,comm --sort=-rss | sed -n '2,4p' |
+      awk '{c=$3; for (i=4;i<=NF;i++) c=c " " $i; printf "%s%s %s %d MB", (NR > 1 ? ", " : ""), $1, c, $2 / 1024}')"
+  else
+    printf 'top 3 CPU: %s' "$(top3)"
+  fi
 }
 
 check_load() {
@@ -182,7 +186,8 @@ check_load() {
   fi
   pressure "cpu pressure" "$psi" some "$cpu_max" || over=1
   cpu_seg=$seg
-  pressure "memory stall" "$mem_psi" full "$mem_max" || over=1
+  mem_over=0
+  pressure "memory stall" "$mem_psi" full "$mem_max" || { over=1; mem_over=1; }
   numbers="load 1m $load1 $op1 $lim1, 5m $load5 $op5 $lim5 on $cpus cpus; $cpu_seg; $seg"
   [ "$over" -eq 0 ]
 }
@@ -192,7 +197,7 @@ if check_load; then
   exit 0
 fi
 if [ "$mode" = ok ]; then
-  echo "load-gate: high: $numbers; top 3 CPU: $(top3)"
+  echo "load-gate: high: $numbers; $(top_note)"
   exit 1
 fi
 
@@ -217,7 +222,7 @@ while :; do
       echo "load-gate: timed out after $((SECONDS - start)) s, proceeding: $numbers"
       exit 0
     fi
-    echo "load-gate: timed out after $((SECONDS - start)) s: $numbers; top 3 CPU: $(top3)"
+    echo "load-gate: timed out after $((SECONDS - start)) s: $numbers; $(top_note)"
     exit 1
   fi
 done
