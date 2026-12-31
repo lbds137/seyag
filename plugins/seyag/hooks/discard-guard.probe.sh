@@ -354,7 +354,7 @@ ask  "checkout f (tracked file, not a ref)" "$REPO" "git checkout f"
 pass "checkout -b nb main passes"   "$REPO" "git checkout -b nb main"
 pass "checkout d (branch named like a dir) passes" "$REPO" "git checkout d"
 pass "checkout nosuchthing passes"  "$REPO" "git checkout nosuchthing"
-pass "checkout \$X (unexpanded var) passes" "$REPO" "git checkout \$X"
+ask  "checkout \$X (unexpanded var) asks" "$REPO" "git checkout \$X"   # TASK-603: was a pass; an unresolvable positional now asks
 
 # --- switch ---
 ask  "switch --discard-changes x"   "$REPO" "git switch --discard-changes x"
@@ -1080,6 +1080,59 @@ for p in lost unstored; do
 done
 deny "R54: unchanged tagged file whose blob was lost denies" "$L44" "git checkout HEAD -- lost"
 deny "R54b: unchanged tagged file whose blob was never stored denies" "$L44" "git checkout HEAD -- unstored"
+
+# --- TASK-603: the words the verdict depends on are read resolved from the
+# --- walk state (a resolution replaces the word as ONE word, never split).
+# --- A subcommand, flag or checkout positional carried by a variable used to
+# --- pass SILENTLY where the unrolled word asks or denies, and a one-item
+# --- for-loop path word landed the weaker ask where the unrolled form
+# --- denies. Now a word that does not resolve asks and names it, and a
+# --- resolved word judges exactly as the unrolled one (each row sits beside
+# --- its unrolled reference). The step-0 allowance's reset count expands the
+# --- same way, so a second, variable-carried reset keeps the ask. A
+# --- non-destructive verb carried by a variable (`git log $NOPE`) stays
+# --- silent. ---
+
+# T1: a subcommand carried by a variable, chained after the verbatim block
+# (base: silent — `destructive()` read the raw `$V`).
+ask  "T1: block then git \$V with V=restore, asks" "$REPO" "V=restore; $(skill_cmd "$WT_AGENT")
+git \$V"
+# T2: the same with a dirty tracked path named: judged as the unrolled
+# `git restore e/a`, which denies.
+deny "T2: block then git \$V e/a with V=restore, dirty path denies" "$REPO" "V=restore; $(skill_cmd "$WT_AGENT")
+git \$V e/a"
+# T3: the carried value would split into `reset --hard`: unresolvable (never
+# split), and the allowance's count sees a second reset form of any shape.
+ask  "T3: block then git \$V with V='reset --hard', asks" "$REPO" "V='reset --hard'; $(skill_cmd "$WT_AGENT")
+git \$V"
+# T4: a one-item for loop binds the loop variable; the positional judges as
+# the unrolled checkout of a tracked path (not a ref), which asks.
+ask  "T4: for w in e/a; do git checkout \$w; done judges as the unrolled checkout, asks" "$REPO" 'for w in e/a; do git checkout $w; done'
+ask  "T4 ref: unrolled git checkout e/a (tracked file, not a ref) asks" "$REPO" "git checkout e/a"
+# T5: an unresolvable single positional asks instead of passing on the old
+# `$`/backtick excuse.
+ask  "T5: checkout \$NOPE (unresolvable single positional) asks" "$REPO" 'git checkout $NOPE'
+# T6: a one-item for loop and an assignment both bind the path; the restore
+# denies like the unrolled form instead of landing the weaker ask.
+deny "T6: for f in e/a; do git restore \$f; done judges as the unrolled restore, denies" "$REPO" 'for f in e/a; do git restore $f; done'
+deny "T6 ref: unrolled git restore e/a (dirty tracked) denies" "$REPO" "git restore e/a"
+deny "T6b: T603_DIRTY=e/a; git restore \$T603_DIRTY judges as the unrolled restore, denies" "$REPO" 'T603_DIRTY=e/a; git restore $T603_DIRTY'
+# T7: an unresolvable word after `reset` may be `--hard`; it asks instead of
+# classifying as a bare reset.
+ask  "T7: reset \$NOPE (unresolvable flag-or-target word) asks" "$REPO" 'git reset $NOPE'
+# Pins (base-green, must stay): a non-destructive verb carried by a variable
+# is silent, with and without the block; a loop-carried branch is silent; the
+# unstage-only form passes literally and asks when its path word does not
+# resolve; a variable path word bound to a CLEAN path keeps the ask it has
+# today (nothing that asks today goes silent).
+pass "pin: block then git log \$NOPE passes" "$REPO" "$(skill_cmd "$WT_AGENT")
+git log \$NOPE"
+pass "pin: git log \$NOPE passes" "$REPO" 'git log $NOPE'
+pass "pin: for b in main; do git checkout \$b; done passes" "$REPO" 'for b in main; do git checkout $b; done'
+pass "pin: restore --staged f passes" "$REPO" "git restore --staged f"
+ask  "pin: restore --staged \$NOPE asks" "$REPO" 'git restore --staged $NOPE'
+ask  "pin: checkout HEAD -- \$T603_CLEAN with T603_CLEAN=f (clean path) keeps the ask" "$REPO" 'T603_CLEAN=f; git checkout HEAD -- $T603_CLEAN'
+ask  "pin: restore \$P (variable path) with P bound to a clean path keeps the ask" "$REPO" 'P=e/b; git restore $P'
 
 # --- non-Bash, malformed, empty ---
 count=$((count + 1))
