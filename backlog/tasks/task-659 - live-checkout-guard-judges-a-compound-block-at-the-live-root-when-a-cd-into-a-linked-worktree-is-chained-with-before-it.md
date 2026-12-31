@@ -1,0 +1,32 @@
+---
+id: TASK-659
+title: >-
+  live-checkout-guard judges a compound block at the live root when a cd into a
+  linked worktree is chained with || before it
+status: To Do
+assignee: []
+created_date: '2026-12-31T22:31:00Z'
+labels:
+  - guard
+dependencies: []
+priority: medium
+ordinal: 659000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+A command whose first statement is `cd <repo>/.claude/worktrees/<wt> || exit 1`, followed by the delegation skill's step-0 base-check block (an if/then compound containing `git reset --hard "$REQ"`), is refused with `git reset in live checkout` (rc 2) when the session's cwd is the live plugin checkout. The same prefix followed by a bare `git reset --hard HEAD` instead of the compound is allowed (rc 0).
+
+The walk carries the cd into a following simple command but loses it once the next statement is a compound block, so the reset is judged at the live root instead of the linked worktree. This blocks the delegation skill's sanctioned step-0 self-heal for any session driving from the live checkout, while the same command from a non-live cwd passes.
+
+Runtime evidence (hook-JSON probes on the current main, matching across two independent sessions): compound step-0 payload gives rc 2 with `git reset in live checkout`; the bare-reset control on the identical prefix gives rc 0.
+
+Fix direction: the walk carries a `||`-chained cd into the following compound block, so block bodies are judged at the walked directory the way a simple command after the cd is. Related: TASK-23 (Deferred, trigger: next live-checkout-guard touch) holds review leftovers for this guard.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Red-first probe rows in plugins/seyag/hooks/live-checkout-guard.probe.sh: a compound block after a ||-chained cd into a linked worktree is judged at the walked worktree (allowed), with the bare-command control row, from a live-root cwd
+- [ ] #2 The delegation skill step-0 base check passes when the session cwd is the live checkout: replaying the reported shape no longer blocks
+<!-- AC:END -->
