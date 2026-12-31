@@ -6,7 +6,7 @@ Usage: agy-extract [--since ISO-TS] [--thinking] OUTDIR [DB...]
 With no DB arguments, reads every *.db in ${SYG_AGY_CONVERSATIONS_DIR:-$HOME/.gemini/antigravity-cli/conversations}.
 Each DB is opened read-only and never written (immutable unless a -wal exists; see open_db). For each one writes, into OUTDIR (named by the DB basename):
   <id>.txt        owner lens: the prompts sent to agy (the dispatching driver's, not a human's),
-                  inbound notifications ([mid-turn]) and compaction summaries ([summary]), raw
+                  inbound notifications ([mid-turn], background task results excluded) and compaction summaries ([summary]), raw
   <id>.agent.txt  agent lens: visible model text in full, one stub per tool call, and tool
                   errors and content-safety blocks
 Model thinking is dropped unless --thinking (then written as [thinking] blocks: mine such an
@@ -98,6 +98,14 @@ def sub(b, *path):
 def text(b, *path):
     v = sub(b, *path)
     return v.decode("utf-8", "replace") if v else ""
+
+
+# A finished, canceled or still-running background command, injected as a mid-turn message from <conversation>/task-N.
+# Anything else from that sender (a timer prompt) and any other wording stays in the owner lens.
+TASK_RESULT_RE = re.compile(
+    r"\[Message\] timestamp=\S+ sender=\S+/(task-\d+) priority=\S+ content="
+    r'(?:Task id "[^"\n]*" (finished|was canceled) with result:|Background command is (still running) after )'
+)
 
 
 def one_line(s):
@@ -198,7 +206,7 @@ def extract(path, out, since, thinking):
         mods = mods or (["?"] if rows else [])
         header = f"# agy conversation {cid[:8]} models: {', '.join(mods)} workspace: {ws}\n\n"
         owner, agent = [header], [header]
-        n = dict(user=0, mid=0, agent=0, calls=0, errs=0)
+        n = dict(user=0, mid=0, agent=0, calls=0, errs=0, tasks=0)
         unstamped = 0
         for idx, st, blob in con.execute("SELECT idx, step_type, step_payload FROM steps ORDER BY idx"):
             ts = stamp(blob)
@@ -214,7 +222,14 @@ def extract(path, out, since, thinking):
                     n["user"] += 1
             elif st == 101:
                 t = text(blob, 114, 1)
-                if t:
+                done = TASK_RESULT_RE.match(t) if t else None
+                if done:
+                    state = (done.group(2) or done.group(3)).removeprefix("was ")
+                    code = re.search(r"^Command exited with code (\d+)\.", t, re.M)
+                    exit_note = f", exit code {code.group(1)}" if code and state == "finished" else ""
+                    agent.append(f"--- {ts} task-result {done.group(1)}: {state}{exit_note}\n")
+                    n["tasks"] += 1
+                elif t:
                     owner.append(f"=== {ts} [mid-turn] ===\n{t}\n\n")
                     n["mid"] += 1
             elif st == 23:
@@ -260,7 +275,7 @@ def extract(path, out, since, thinking):
         fh.write("".join(agent))
     print(
         f"{cid[:8]}…: {n['user']} user blocks, {n['mid']} mid-turn, {n['agent']} agent blocks, "
-        f"{n['calls']} tool calls, {n['errs']} tool errors, models {','.join(mods)}, workspace {ws}"
+        f"{n['calls']} tool calls, {n['errs']} tool errors, {n['tasks']} task results, models {','.join(mods)}, workspace {ws}"
     )
 
 

@@ -180,6 +180,24 @@ out=$("$MC" --extracts "$tmp/list-sess" --shown "$tmp/sweep/subagents" "$tmp/r13
 expected=$(printf '%s\n' "UNSEEN $tmp/sess2.agent.txt 1-2 0/2" "mining-coverage: 2 extracts, 0 holes" \
   "mining-coverage: 2 ranges checked against 1 transcript, 1 unseen, 0 with no line long enough to check")
 [ $rc = 1 ] && [ "$out" = "$expected" ] && ok "another session's subagents folder is read" || bad "sweep subagents: rc $rc $out $(cat "$tmp/err")"
+
+# --auditing: the sweep's own extract is in LIST. It is skipped by id, and the sweep's miners stay readable.
+printf 'a sweep line long enough to be checked by the coverage run\n' > "$tmp/sweep.txt"
+printf '%s\n' "$tmp/sess1.txt" "$tmp/sess2.agent.txt" "$tmp/sweep.txt" > "$tmp/list-own"
+printf 'COVERED %s 1-1\n' "$tmp/sweep.txt" | cat "$tmp/r13" - > "$tmp/r-own"
+own_run() { out=$("$MC" --extracts "$tmp/list-own" "$@" "$tmp/r-own" 2>"$tmp/err"); rc=$?; }
+own_run --shown "$tmp/sweep/subagents"
+[ $rc = 2 ] && grep -q -- '--auditing' "$tmp/err" && ok "without --auditing the sweep's own extract blocks, and the message names the flag" || bad "own without flag: rc $rc $(cat "$tmp/err")"
+own_run --shown "$tmp/sweep/subagents" --auditing sweep
+[ $rc = 1 ] && grep -q 'skipped 1 extract of the auditing session sweep, unchecked' <<<"$out" && grep -q '2 extracts, ' <<<"$out" \
+  && ! grep -q 'sweep.txt' <<<"$out" && ok "--auditing skips that session's extract and says so" || bad "auditing: rc $rc $out $(cat "$tmp/err")"
+result_jsonl "$tmp/sweep.jsonl" "$tmp/sess1.txt" 2
+own_run --shown "$tmp/sweep.jsonl" --auditing sweep
+[ $rc = 2 ] && ok "--auditing still refuses the auditing session's main transcript" || bad "own transcript: rc $rc $out"
+own_run --shown "$tmp/sess1/subagents" --auditing sweep
+[ $rc = 2 ] && ok "--auditing exempts only the named session" || bad "other mined session: rc $rc $out"
+own_run --auditing sweep
+[ $rc = 2 ] && ok "--auditing without --shown exits 2" || bad "no shown: rc $rc"
 cov "$tmp/c.txt" 1-2 "$tmp/r14"
 out=$("$MC" --extracts "$tmp/list-c" --shown "$tmp/t-other.jsonl" "$tmp/r14" 2>"$tmp/err"); rc=$?
 expected=$(printf '%s\n' "HOLE $tmp/c.txt 3-3" "UNSEEN $tmp/c.txt 1-2 0/2" "mining-coverage: 1 extract, 1 hole" \
