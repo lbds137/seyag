@@ -33,7 +33,7 @@ ok()  { pass=$((pass + 1)); echo "PASS  $1"; }
 bad() { fail=$((fail + 1)); echo "FAIL  $1"; }
 
 unset SYG_LONG_JOB_STATE_DIR SYG_LONG_JOB_UNIT_PREFIX SYG_LONG_JOB_PARENT_CMD SYG_LONG_JOB_CMD SYG_LONG_JOB_AS
-unset SYG_LONG_JOB_LOAD_GATE SYG_GATE_LOCK_FILE SYG_LOAD_GATE_1M SYG_LOAD_GATE_5M
+unset SYG_LONG_JOB_LOAD_GATE SYG_GATE_LOCK_FILE SYG_LOAD_GATE_1M SYG_LOAD_GATE_5M SYG_LOAD_GATE_CPU_PSI_MAX SYG_LOAD_GATE_MEM_PSI_MAX SYG_LONG_JOB_LOAD_WAIT
 unset SYG_MEM_GATE_MIN_MB SYG_MEM_GATE_MEMINFO SYG_CONFIG
 mkdir -p "$tmp/home"
 export XDG_STATE_HOME="$tmp/state"
@@ -254,6 +254,20 @@ err=$(timeout 60 env SYG_GATE_LOCK_FILE="$tmp/gl" SYG_LONG_JOB_LOAD_GATE='' PATH
 [ "$rc" = 0 ] && grep -qF "skips the CPU load wait" <<<"$err" && grep -qxF -- "--no-load" "$tmp/argv" && ! grep -qxF -- "--load" "$tmp/argv" \
   && ok "run --heavy with no load-gate warns and passes --no-load" \
   || bad "run --heavy no load-gate (rc=$rc, err=[$err], argv=$(av))"
+
+# S3b: SYG_LONG_JOB_LOAD_WAIT=0 skips the load wait without the "not available" warning.
+rm -f "$tmp/argv"
+err=$(timeout 60 env SYG_GATE_LOCK_FILE="$tmp/gl" SYG_LONG_JOB_LOAD_WAIT=0 SYG_LONG_JOB_LOAD_GATE="$tmp/load-gate-stub" PATH="$tmp/stub-rec:$PATH" "$LJ" run hv-nowait --heavy --min-mb 0 -- true 2>&1 >/dev/null); rc=$?
+[ "$rc" = 0 ] && grep -qxF -- "--no-load" "$tmp/argv" && ! grep -qF "load-gate" <<<"$err" \
+  && ok "SYG_LONG_JOB_LOAD_WAIT=0 passes --no-load and warns nothing about load-gate" \
+  || bad "load wait off (rc=$rc, err=[$err], argv=$(av))"
+
+# S3c: the pressure ceilings are forwarded into the unit like the load ceilings.
+rm -f "$tmp/argv"
+timeout 60 env SYG_GATE_LOCK_FILE="$tmp/gl" SYG_LOAD_GATE_CPU_PSI_MAX=off SYG_LOAD_GATE_MEM_PSI_MAX=9 SYG_LONG_JOB_LOAD_GATE="$tmp/load-gate-stub" PATH="$tmp/stub-rec:$PATH" "$LJ" run hv-psi --heavy --min-mb 0 -- true >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && grep -qxF -- "--setenv=SYG_LOAD_GATE_CPU_PSI_MAX=off" "$tmp/argv" && grep -qxF -- "--setenv=SYG_LOAD_GATE_MEM_PSI_MAX=9" "$tmp/argv" \
+  && ok "run --heavy forwards the pressure ceilings" \
+  || bad "pressure ceilings not forwarded (rc=$rc, argv=$(av))"
 
 # S4: a plain run neither locks nor forwards the lock file or the load limits.
 rm -f "$tmp/argv"

@@ -38,7 +38,8 @@ longer than ~10 minutes (a miner, a full suite, an extract, an OCR pass).
                        gate-lock takes), then wait for memory as --wait-mem does (default 900 s,
                        counted from taking the lock; --min-mb 0 skips it), then wait for the CPU
                        load with `load-gate --wait` (its limits and 1800 s timeout; a timeout or
-                       an unreadable load runs CMD anyway, saying so in the log), then run CMD.
+                       an unreadable load runs CMD anyway, saying so in the log; SYG_LONG_JOB_LOAD_WAIT=0
+                       skips this wait), then run CMD.
                        While queued, status shows the job running and its log says
                        "gate-lock: waiting". A gate-lock call inside CMD takes a per-job lock
                        instead (it would otherwise wait forever on the job's own lock): CMD gets
@@ -314,11 +315,12 @@ case "$cmd" in
       # The load wait runs inside the lock, after the memory wait: a reading taken before a long
       # queue is stale. SYG_LONG_JOB_LOAD_GATE (a path, or empty for none) is the probe's seam.
       lg=${SYG_LONG_JOB_LOAD_GATE-$here/load-gate}
+      [ "${SYG_LONG_JOB_LOAD_WAIT:-1}" = 0 ] && lg=""
       if [ -n "$lg" ] && [ -x "$lg" ]; then
         load_args=(--load "$lg")
-        for v in SYG_LOAD_GATE_1M SYG_LOAD_GATE_5M; do [ -n "${!v+x}" ] && envs+=("--setenv=$v=${!v}"); done
+        for v in SYG_LOAD_GATE_1M SYG_LOAD_GATE_5M SYG_LOAD_GATE_CPU_PSI_MAX SYG_LOAD_GATE_MEM_PSI_MAX; do [ -n "${!v+x}" ] && envs+=("--setenv=$v=${!v}"); done
       else
-        echo "$disp: load-gate is not available${lg:+ ($lg is not executable)}, so $name skips the CPU load wait" >&2
+        [ "${SYG_LONG_JOB_LOAD_WAIT:-1}" = 0 ] || echo "$disp: load-gate is not available${lg:+ ($lg is not executable)}, so $name skips the CPU load wait" >&2
         lg=""
       fi
     fi

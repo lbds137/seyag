@@ -36,12 +36,17 @@ mkload "$tmp/load-5-1" 5 1
 mkload "$tmp/load-124-1" 12.4 1
 echo "garbled not-a-load" > "$tmp/garbled"
 echo "some avg10=17.96 avg60=17.30 avg300=28.86 total=30095684746" > "$tmp/psi"
-echo "some avg10=1.00 total=5" > "$tmp/psi-no-300"
+echo "some avg10=1.00 total=5" > "$tmp/psi-no-60"
+printf 'some avg10=9.00 avg60=9.00 total=1\nfull avg10=0.10 avg60=0.50 total=1\n' > "$tmp/mem"
+echo "some avg10=99.00 avg60=99.00 total=1" > "$tmp/cpu-high"
+printf 'some avg10=9.00 avg60=9.00 total=1\nfull avg10=9.00 avg60=7.25 total=1\n' > "$tmp/mem-high"
+echo "full avg10=1.00 avg60=250 total=1" > "$tmp/mem-bogus"
 
 # Baseline hermetic environment: every run inherits LOADAVG, PSI, and NPROC seams.
-unset SYG_LOAD_GATE_1M SYG_LOAD_GATE_5M
+unset SYG_LOAD_GATE_1M SYG_LOAD_GATE_5M SYG_LOAD_GATE_CPU_PSI_MAX SYG_LOAD_GATE_MEM_PSI_MAX
 export SYG_LOAD_GATE_LOADAVG="$tmp/ok-load"
 export SYG_LOAD_GATE_PSI="$tmp/psi"
+export SYG_LOAD_GATE_MEM_PSI="$tmp/mem"
 export SYG_LOAD_GATE_NPROC=8
 
 # run SECONDS CMD...: stdout to $tmp/out, stderr to $tmp/err, exit code in $rc (124 = hung).
@@ -55,21 +60,21 @@ err() { cat "$tmp/err"; }
 
 # 1 & 20a. pass under defaults (NPROC=8, load 8.35 13.35): exit 0, exact ok line pinned.
 run 5 "$LG" --ok
-want_ok="load-gate: ok: load 1m 8.35 <= 16, 5m 13.35 <= 20 on 8 cpus; cpu pressure avg300 28.86%"
+want_ok="load-gate: ok: load 1m 8.35 <= 16, 5m 13.35 <= 20 on 8 cpus; cpu pressure avg60 17.30% <= 50%; memory stall avg60 0.50% <= 5%"
 [ "$rc" = 0 ] && [ "$(out)" = "$want_ok" ] \
   && ok "1. pass under defaults (NPROC=8, load 8.35 13.35) prints exact ok line" \
   || bad "1. pass defaults rc=$rc out=$(out) err=$(err)"
 
 # 2 & 20b. 1m over (load 17 10, NPROC 8): exit 1, exact prefix up to '; top 3 CPU:'.
 run 5 env SYG_LOAD_GATE_LOADAVG="$tmp/over1" "$LG" --ok
-want_high_1m="load-gate: high: load 1m 17 > 16, 5m 10 <= 20 on 8 cpus; cpu pressure avg300 28.86%; top 3 CPU: "
+want_high_1m="load-gate: high: load 1m 17 > 16, 5m 10 <= 20 on 8 cpus; cpu pressure avg60 17.30% <= 50%; memory stall avg60 0.50% <= 5%; top 3 CPU: "
 [ "$rc" = 1 ] && [[ $(out) == "$want_high_1m"* ]] \
   && ok "2. 1m over (load 17 10) exits 1 with pinned high line and top 3 CPU" \
   || bad "2. 1m over rc=$rc out=$(out) err=$(err)"
 
 # 3. 5m over only (load 10 21, NPROC 8): exit 1, 5m > 20 while 1m <= 16.
 run 5 env SYG_LOAD_GATE_LOADAVG="$tmp/over5" "$LG" --ok
-want_high_5m="load-gate: high: load 1m 10 <= 16, 5m 21 > 20 on 8 cpus; cpu pressure avg300 28.86%; top 3 CPU: "
+want_high_5m="load-gate: high: load 1m 10 <= 16, 5m 21 > 20 on 8 cpus; cpu pressure avg60 17.30% <= 50%; memory stall avg60 0.50% <= 5%; top 3 CPU: "
 [ "$rc" = 1 ] && [[ $(out) == "$want_high_5m"* ]] \
   && ok "3. 5m over only (load 10 21) exits 1 with 5m > 20 and 1m <= 16" \
   || bad "3. 5m over rc=$rc out=$(out) err=$(err)"
@@ -120,7 +125,7 @@ run 5 env SYG_LOAD_GATE_LOADAVG="$tmp/garbled" "$LG" --ok
 
 # 8. PSI missing file -> ok line ends 'cpu pressure n/a', exit 0.
 run 5 env SYG_LOAD_GATE_PSI="$tmp/no-such-psi" "$LG" --ok
-[ "$rc" = 0 ] && [[ $(out) == *"cpu pressure n/a" ]] \
+[ "$rc" = 0 ] && [[ $(out) == *"cpu pressure n/a; memory stall avg60 0.50% <= 5%" ]] \
   && ok "8. missing PSI file exits 0 ending with 'cpu pressure n/a'" \
   || bad "8. missing PSI rc=$rc out=$(out) err=$(err)"
 
@@ -142,19 +147,19 @@ mkload "$tmp/recover" 17 10
 swap_when_waiting "$tmp/recover" 8.35 13.35
 run 20 env SYG_LOAD_GATE_LOADAVG="$tmp/recover" "$LG" --wait --interval 1 --timeout 10 --owner ''
 wait "$bg" 2>/dev/null
-[ "$rc" = 0 ] && grep -q "load-gate: ok after [0-9]* s: load 1m 8.35 <= 16, 5m 13.35 <= 20 on 8 cpus; cpu pressure avg300 28.86%" "$tmp/out" \
+[ "$rc" = 0 ] && grep -q "load-gate: ok after [0-9]* s: load 1m 8.35 <= 16, 5m 13.35 <= 20 on 8 cpus; cpu pressure avg60 17.30% <= 50%; memory stall avg60 0.50% <= 5%" "$tmp/out" \
   && ok "9. --wait recovery exits 0 with 'ok after'" \
   || bad "9. --wait recovery rc=$rc out=$(out) err=$(err)"
 
 # 10. --wait timeout default proceed: always high, --interval 1 --timeout 2 -> exit 0, 'timed out after' and 'proceeding'.
 run 15 env SYG_LOAD_GATE_LOADAVG="$tmp/over1" "$LG" --wait --interval 1 --timeout 2 --owner ''
-[ "$rc" = 0 ] && grep -q "load-gate: timed out after [0-9]* s, proceeding: load 1m 17 > 16, 5m 10 <= 20 on 8 cpus; cpu pressure avg300 28.86%" "$tmp/out" \
+[ "$rc" = 0 ] && grep -q "load-gate: timed out after [0-9]* s, proceeding: load 1m 17 > 16, 5m 10 <= 20 on 8 cpus; cpu pressure avg60 17.30% <= 50%; memory stall avg60 0.50% <= 5%" "$tmp/out" \
   && ok "10. --wait timeout default proceed exits 0 with 'timed out after' and 'proceeding'" \
   || bad "10. --wait timeout proceed rc=$rc out=$(out) err=$(err)"
 
 # 11. --wait timeout --on-timeout fail -> exit 1.
 run 15 env SYG_LOAD_GATE_LOADAVG="$tmp/over1" "$LG" --wait --interval 1 --timeout 2 --on-timeout fail --owner ''
-[ "$rc" = 1 ] && grep -q "load-gate: timed out after [0-9]* s: load 1m 17 > 16, 5m 10 <= 20 on 8 cpus; cpu pressure avg300 28.86%; top 3 CPU:" "$tmp/out" \
+[ "$rc" = 1 ] && grep -q "load-gate: timed out after [0-9]* s: load 1m 17 > 16, 5m 10 <= 20 on 8 cpus; cpu pressure avg60 17.30% <= 50%; memory stall avg60 0.50% <= 5%; top 3 CPU:" "$tmp/out" \
   && ok "11. --wait timeout --on-timeout fail exits 1 with top 3 CPU" \
   || bad "11. --wait timeout fail rc=$rc out=$(out) err=$(err)"
 
@@ -200,11 +205,11 @@ run 5 env SYG_LOAD_GATE_LOADAVG="$tmp/both-over" "$LG" --ok
   && ok "17. both over (load 17 21) exits 1 with '1m 17 > 16, 5m 21 > 20'" \
   || bad "17. both over rc=$rc out=$(out) err=$(err)"
 
-# 18. PSI file present but no avg300 ('some avg10=1.00 total=5') -> exit 0, line ends 'cpu pressure n/a'.
-run 5 env SYG_LOAD_GATE_PSI="$tmp/psi-no-300" "$LG" --ok
-[ "$rc" = 0 ] && [[ $(out) == *"cpu pressure n/a" ]] \
-  && ok "18. PSI file without avg300 exits 0 ending with 'cpu pressure n/a'" \
-  || bad "18. PSI no avg300 rc=$rc out=$(out) err=$(err)"
+# 18. PSI file present but no avg60 ('some avg10=1.00 total=5') -> exit 0, line ends 'cpu pressure n/a'.
+run 5 env SYG_LOAD_GATE_PSI="$tmp/psi-no-60" "$LG" --ok
+[ "$rc" = 0 ] && [[ $(out) == *"cpu pressure n/a; memory stall avg60 0.50% <= 5%" ]] \
+  && ok "18. PSI file without avg60 exits 0 ending with 'cpu pressure n/a'" \
+  || bad "18. PSI no avg60 rc=$rc out=$(out) err=$(err)"
 
 # 19. decimal env with exact format: SYG_LOAD_GATE_5M=12.50 -> limit printed 12.5.
 run 5 env SYG_LOAD_GATE_5M=12.50 "$LG" --ok
@@ -220,7 +225,7 @@ run 5 "$LG"
 
 run 5 env SYG_LOAD_GATE_LOADAVG="$tmp/over1" "$LG" --ok
 high_prefix=$(out | sed 's/; top 3 CPU: .*/; top 3 CPU:/')
-want_high_exact="load-gate: high: load 1m 17 > 16, 5m 10 <= 20 on 8 cpus; cpu pressure avg300 28.86%; top 3 CPU:"
+want_high_exact="load-gate: high: load 1m 17 > 16, 5m 10 <= 20 on 8 cpus; cpu pressure avg60 17.30% <= 50%; memory stall avg60 0.50% <= 5%; top 3 CPU:"
 [ "$rc" = 1 ] && [ "$high_prefix" = "$want_high_exact" ] \
   && ok "20b. fail-case line pinned exactly up to '; top 3 CPU:'" \
   || bad "20b. fail pin rc=$rc got='$high_prefix' want='$want_high_exact'"
@@ -340,6 +345,43 @@ env_rc=$rc; env_out=$(out); env_err=$(err)
 [ "$cfg_rc" = 1 ] && [ "$env_rc" = 0 ] \
   && ok "28f. config.toml sets SYG_LOAD_GATE_1M and env overrides it" \
   || bad "28f. config.toml SYG_LOAD_GATE_1M cfg(rc=$cfg_rc out=[$cfg_out] err=[$cfg_err]) env(rc=$env_rc out=[$env_out] err=[$env_err])"
+
+# 29. CPU pressure over its ceiling stops the gate with the load under its limits.
+run 5 env SYG_LOAD_GATE_PSI="$tmp/cpu-high" "$LG" --ok
+[ "$rc" = 1 ] && [[ $(out) == "load-gate: high: "*"cpu pressure avg60 99.00% > 50%; memory stall avg60 0.50% <= 5%; top 3 CPU: "* ]] \
+  && ok "29. CPU pressure 99 over the default 50 exits 1" \
+  || bad "29. cpu pressure rc=$rc out=$(out) err=$(err)"
+
+# 30. memory stall (the full line, not some) over its ceiling stops the gate.
+run 5 env SYG_LOAD_GATE_MEM_PSI="$tmp/mem-high" "$LG" --ok
+[ "$rc" = 1 ] && [[ $(out) == "load-gate: high: "*"memory stall avg60 7.25% > 5%; top 3 CPU: "* ]] \
+  && ok "30. memory full avg60 7.25 over the default 5 exits 1" \
+  || bad "30. memory stall rc=$rc out=$(out) err=$(err)"
+
+# 31. each ceiling is settable, inclusive, and `off` switches that gate off alone.
+run 5 env SYG_LOAD_GATE_PSI="$tmp/cpu-high" SYG_LOAD_GATE_CPU_PSI_MAX=99 "$LG" --ok; a=$rc
+run 5 env SYG_LOAD_GATE_PSI="$tmp/cpu-high" SYG_LOAD_GATE_CPU_PSI_MAX=off "$LG" --ok; b=$rc; bo=$(out)
+run 5 env SYG_LOAD_GATE_MEM_PSI="$tmp/mem-high" SYG_LOAD_GATE_MEM_PSI_MAX=7.25 "$LG" --ok; c=$rc
+run 5 env SYG_LOAD_GATE_MEM_PSI="$tmp/mem-high" SYG_LOAD_GATE_MEM_PSI_MAX=off "$LG" --ok; e=$rc
+run 5 env SYG_LOAD_GATE_MEM_PSI="$tmp/mem-high" SYG_LOAD_GATE_CPU_PSI_MAX=off "$LG" --ok; f=$rc
+[ "$a$b$c$e$f" = 00001 ] && [[ $bo == *"cpu pressure avg60 99.00% (off)"* ]] \
+  && ok "31. ceilings are inclusive and settable; off switches one gate off" \
+  || bad "31. ceilings a=$a b=$b c=$c e=$e f=$f out=$bo"
+
+# 32. unreadable or out-of-range memory pressure prints n/a and passes.
+run 5 env SYG_LOAD_GATE_MEM_PSI="$tmp/no-such" "$LG" --ok; a=$rc; ao=$(out)
+run 5 env SYG_LOAD_GATE_MEM_PSI="$tmp/mem-bogus" "$LG" --ok; b=$rc; bo=$(out)
+[ "$a$b" = 00 ] && [[ $ao == *"; memory stall n/a" ]] && [[ $bo == *"; memory stall n/a" ]] \
+  && ok "32. missing or out-of-range memory pressure passes as n/a" \
+  || bad "32. mem n/a a=$a ($ao) b=$b ($bo)"
+
+# 33. a bad ceiling exits 2 naming the variable.
+for v in SYG_LOAD_GATE_CPU_PSI_MAX SYG_LOAD_GATE_MEM_PSI_MAX; do
+  run 5 env "$v=abc" "$LG" --ok
+  [ "$rc" = 2 ] && grep -qF "$v needs a number, got 'abc'" "$tmp/err" \
+    && ok "33. $v=abc exits 2 naming it" \
+    || bad "33. $v=abc rc=$rc err=$(err)"
+done
 
 echo "load-gate probe: $pass passed, $fail failed"
 [ "$fail" = 0 ]
