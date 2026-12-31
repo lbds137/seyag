@@ -203,6 +203,64 @@ hook 0 "x2 commit A" "$WT_A" "git commit -m x" c17
 hook 2 "x2b git push -u origin in B blocks" "$WT_B" "git push -u origin" c17
 hook 0 "x3 commit A" "$WT_A" "git commit -m x" c18
 hook 0 "x3b git push --tags in B passes" "$WT_B" "git push --tags" c18
+# Literal controls: the var-carried rows below (v3, v4) must not change these.
+hook 0 "x4 commit A" "$WT_A" "git commit -m x" c21
+hook 2 "x4b git push origin +HEAD in B blocks" "$WT_B" "git push origin +HEAD" c21
+hook 0 "x5 commit A" "$WT_A" "git commit -m x" c22
+hook 2 "x5b git push origin HEAD:refs/heads/wt in B blocks" "$WT_B" "git push origin HEAD:refs/heads/wt" c22
+
+# v. TASK-603: a refspec or flag word carried by a variable is resolved from the
+# walk's state before judging (shell_state.expand_judged_word: one word, never
+# split; an assignment or a one-item for-list binds it). A word the walk cannot
+# resolve, or whose value holds IFS whitespace, drops out; a push that loses
+# its refspec that way is refless, so tree-dependent. Each deny row gets its own
+# session: commit A, a branch-naming push passes, the var-carried push blocks,
+# and the literal re-run passes on the acknowledged pair. Red-first at base
+# (every deny row passed there: the raw `$X` was judged, not HEAD-shaped).
+hook 0 "v1a commit A" "$WT_A" "git commit -m x" v1
+hook 0 "v1b control: git push origin some-branch in B passes" "$WT_B" "git push origin some-branch" v1
+hook 2 "v1c for X in HEAD; do git push origin \$X; done in B blocks" "$WT_B" 'for X in HEAD; do git push origin $X; done' v1
+hook 0 "v1d literal git push origin HEAD re-run passes (pair acknowledged)" "$WT_B" "git push origin HEAD" v1
+hook 0 "v2a commit A" "$WT_A" "git commit -m x" v2
+hook 0 "v2b control: git push origin some-branch in B passes" "$WT_B" "git push origin some-branch" v2
+hook 2 "v2c R=HEAD; git push origin \$R in B blocks" "$WT_B" 'R=HEAD; git push origin $R' v2
+hook 0 "v2d literal git push origin HEAD re-run passes (pair acknowledged)" "$WT_B" "git push origin HEAD" v2
+hook 0 "v3a commit A" "$WT_A" "git commit -m x" v3
+hook 0 "v3b control: git push origin some-branch in B passes" "$WT_B" "git push origin some-branch" v3
+hook 2 "v3c R=+HEAD; git push origin \$R in B blocks" "$WT_B" 'R=+HEAD; git push origin $R' v3
+hook 0 "v4a commit A" "$WT_A" "git commit -m x" v4
+hook 0 "v4b control: git push origin some-branch in B passes" "$WT_B" "git push origin some-branch" v4
+hook 2 "v4c R=HEAD:refs/heads/wt; git push origin \$R in B blocks" "$WT_B" 'R=HEAD:refs/heads/wt; git push origin $R' v4
+# The loop may carry HEAD: one iteration pushes HEAD, so the shape blocks.
+hook 0 "v5a commit A" "$WT_A" "git commit -m x" v5
+hook 0 "v5b control: git push origin some-branch in B passes" "$WT_B" "git push origin some-branch" v5
+hook 2 "v5c for b in main HEAD; do git push origin \$b; done in B blocks" "$WT_B" 'for b in main HEAD; do git push origin $b; done' v5
+# Accepted tightening: the walk does not bind multi-item lists, so the word
+# drops and the push judges refless/dependent, where the literal multi-ref
+# push (v6b) passes.
+hook 0 "v6a commit A" "$WT_A" "git commit -m x" v6
+hook 0 "v6b control: literal git push origin main feature in B passes" "$WT_B" "git push origin main feature" v6
+hook 2 "v6c for b in main feature; do git push origin \$b; done in B blocks" "$WT_B" 'for b in main feature; do git push origin $b; done' v6
+# Pins: a resolvable non-HEAD refspec, and a resolved value-opt value, pass.
+hook 0 "v7a commit A" "$WT_A" "git commit -m x" v7
+hook 0 "v7b R=main; git push origin \$R in B passes" "$WT_B" 'R=main; git push origin $R' v7
+hook 0 "v8a commit A" "$WT_A" "git commit -m x" v8
+hook 0 "v8b X=run.id; git push -o \$X origin main in B passes" "$WT_B" 'X=run.id; git push -o $X origin main' v8
+# An unresolvable value-opt argument drops: -o consumes `origin`, `main` is the
+# only positional, the push judges refless (documented mis-parse, toward more
+# dependence).
+hook 0 "v9a commit A" "$WT_A" "git commit -m x" v9
+hook 2 "v9b git push -o \$X origin main (X unset) in B blocks" "$WT_B" 'git push -o $X origin main' v9
+
+# dr. A var-carried --dry-run commit records no commit: bash runs none. Without
+# the expansion the dry-run commit in C was recorded, moving the record to C
+# and re-creating an unacked (C, B) pair for a push whose pair was acknowledged.
+# (In tree A it would only re-record A: the acked pair survives either way.)
+hook 0 "dr1 commit A" "$WT_A" "git commit -m x" dr1
+hook 2 "dr1 git push origin HEAD in B blocks" "$WT_B" "git push origin HEAD" dr1
+hook 0 "dr1 ack re-run passes" "$WT_B" "git push origin HEAD" dr1
+hook 0 "dr1 D=--dry-run; git commit \$D in C passes" "$WT_C" 'D=--dry-run; git commit $D' dr1
+hook 0 "dr1 git push origin HEAD in B passes: bash ran no commit, the pair is acked" "$WT_B" "git push origin HEAD" dr1
 
 # r1. Two hits in one command (two commit trees, one pushed tree) are both
 # acknowledged: the command blocks once and its re-run passes.
