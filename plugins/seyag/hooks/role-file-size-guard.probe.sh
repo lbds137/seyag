@@ -644,7 +644,8 @@ for c in \
   "find '$TMP' -name '*.log' -exec gzip -9 {} \\;" \
   "find '$TMP' -iname '*.JPG' -exec cp {} /tmp/pics \\;" \
   "find '$TMP' -name '*.tmp' -exec mv -f {} /tmp/trash/ \\;" \
-  "find '$TMP' -type f -name '*.py' -exec sed -i 's/a/b/' {} +"; do
+  "find '$TMP' -type f -name '*.py' -exec sed -i 's/a/b/' {} +" \
+  "find '$TMP' -name '*.log' -ok gzip {} \\;"; do
   run_hook "$(bash_payload "$c")"
   expect_allow "L4: $c"
 done
@@ -660,7 +661,16 @@ for c in \
   "find '$TMP' -name '*.bak' -exec cp {} {}.md \\;" \
   "find '$TMP' -name '*.log' -execdir cp {} alpha.md \\;" \
   "find '$TMP' -name '*.log' -exec cp {} '$ROLES/alpha.md' \\;" \
-  "find '$TMP' -name '*.log' -exec sh -c 'cat \"\$1\"' _ {} \\;"; do
+  "find '$TMP' -name '*.log' -exec sh -c 'cat \"\$1\"' _ {} \\;" \
+  "find '$TMP' -name '*.log' -exec sed -i -n '1,\$w $ROLES/alpha.md' {} \\;" \
+  "find '$TMP' -name '*.log' -exec sed -i '1e cat big >> $ROLES/alpha.md' {} \\;" \
+  "find '$TMP' -name '*.log' -exec gzip \$X {} \\;" \
+  "X='-S .md'; find '$TMP' -name '*.log' -exec gzip \$X {} \\;" \
+  "find '$TMP' -name '*.log' -exec cp {} \"\$DEST\" \\;" \
+  "find '$TMP' -name '*.log' -exec cp -a {} /tmp/pics \\;" \
+  "find '$TMP' -not -name '*.log' -exec gzip {} \\;" \
+  "find '$TMP' \\( -name '*.log' \\) -exec gzip {} \\;" \
+  "find '$TMP' -name *.log -exec gzip {} \\;"; do
   run_hook "$(bash_payload "$c")"
   expect_block "L4: $c" "unverifiable"
 done

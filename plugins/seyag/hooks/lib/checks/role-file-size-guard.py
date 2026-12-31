@@ -22,7 +22,8 @@ Rules:
   is judged too when bash could split it into more arguments.
 - A `find` over a role folder or its ancestor allows `-exec cp|mv|gzip|sed`
   when a `-name`/`-iname` suffix rules out `.md`, the tests are a plain AND,
-  and no option or `{}` affix could derive a `.md` name.
+  every argument is resolved, no option or `{}` affix could derive a `.md`
+  name, and `sed --sandbox` accepts a `sed` script.
 - Fail open (exit 0) on malformed JSON, missing payload fields, unmatched Edit
   old_string, disabled limit, or internal errors.
 
@@ -830,7 +831,7 @@ def _stage_writes_to_role(stage, state, ctx, loop_vars):
 
 _FIND_WIDENERS = frozenset({"-o", "-or", "!", "-not", ",", "(", ")", "\\(", "\\)"})
 _EXEC_PLAIN_FLAG_RES = {
-    "cp": re.compile(r"-[afinpuv]+"),
+    "cp": re.compile(r"-[finpuv]+"),
     "mv": re.compile(r"-[finuv]+"),
     "gzip": re.compile(r"-[1-9fkqvn]+|--(?:best|fast|keep|force|quiet|verbose|no-name)"),
     "sed": re.compile(r"-[Einr]+"),
@@ -857,9 +858,16 @@ def _exec_keeps_names(prog, args, state):
         if str(word) == "{}":
             continue
         val, ok = _resolve_word(word, state)
-        if "{}" in str(word) or (ok and val.startswith("-") and not flag_re.fullmatch(val)):
+        # An unknown word, or an unquoted expansion bash can split, may hide an option or a role path.
+        if not ok or "{}" in str(word) or ("$" in str(word) and not _is_one_quoted_word(word)):
             return False
-    return True
+        if val.startswith("-") and not flag_re.fullmatch(val):
+            return False
+    if prog != "sed":
+        return True
+    # A sed script can write (w), read (r) or run (e); --sandbox rejects all three.
+    sandbox_args = _parse_sed_inplace([_resolve_word(w, state) for w in args])[1]
+    return _run_sed_sandbox(sandbox_args, b"", state.cwd) is not None
 
 
 def _check_find_exec(args_words, state, ctx, loop_vars):
