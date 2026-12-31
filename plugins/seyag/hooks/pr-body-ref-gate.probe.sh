@@ -617,9 +617,15 @@ assert_blocks "T487_F set on two if-branches (states disagree) blocks naming the
 # shellcheck disable=SC2016
 run_hook "$T487REPO" 'read T487_F; gh pr create --base develop --body-file "$T487_F"'
 assert_blocks "read T487_F (value unknown) blocks naming the raw word" '"$T487_F"'
+# A one-item for list binds its variable (the walk reads the item), so the
+# gate judges the file like the literal-assignment rows above; an item it
+# cannot resolve leaves the word raw, which still blocks.
 # shellcheck disable=SC2016
 run_hook "$T487REPO" 'for T487_F in t487/clean.txt; do gh pr edit 5 --body-file "$T487_F"; done'
-assert_blocks "for-loop variable blocks naming the raw word" '"$T487_F"'
+assert_pass "for-loop variable reads its one-item list like the literal assignment (passes)"
+# shellcheck disable=SC2016
+run_hook "$T487REPO" 'for T487_F in $(printf x); do gh pr edit 5 --body-file "$T487_F"; done'
+assert_blocks "unresolvable for-loop item blocks naming the raw word" '"$T487_F"'
 # shellcheck disable=SC2016
 run_hook "$T487REPO" "T487_F=t487/clean.txt; gh pr create --base develop --body-file '\$T487_F'"
 assert_blocks "single-quoted '\$T487_F' stays literal (unresolved, blocks naming the raw word)" "'\$T487_F'"

@@ -174,13 +174,29 @@ def runner_word(word):
     return any(word == r or word.endswith("/" + r) for r in RUNNERS)
 
 
-def full_run(words):
+def _expanded(word, state):
+    """`word` with its `$NAME` references resolved from the walk `state`, or
+    None when a `$` or backtick survives (unresolvable)."""
+    w = expand_vars(word, state)
+    return None if "$" in w or "`" in w else w
+
+
+def full_run(words, state):
     """(is_full, detail) for the words after the runner: a subset selection,
     a no-op flag, or probe names make it not-full; words running out with
-    none of those is the full suite."""
+    none of those is the full suite. Each judged word is expanded from the
+    walk `state` first (a `--shard $s` whose loop bound s is judged as its
+    value); a word still holding `$` or a backtick could spell anything,
+    including no selection at all, so it reads as the full suite (fail
+    closed). Leading VAR=val assignments are skipped unexpanded, as before."""
     i = 0
     while i < len(words):
-        w = words[i]
+        if _ASSIGN.match(words[i]):
+            i += 1
+            continue
+        w = _expanded(words[i], state)
+        if w is None:
+            return True, ""
         if w in NOOPS:
             return False, ""
         if w.startswith("-") and w != "-":
@@ -189,7 +205,9 @@ def full_run(words):
                 # A --shard value naming one shard of one is the full suite:
                 # keep judging (a later probe name still makes it a canary).
                 if base == "--shard":
-                    v = val if eq else (words[i + 1] if i + 1 < len(words) else "")
+                    v = val if eq else _expanded(words[i + 1] if i + 1 < len(words) else "", state)
+                    if v is None:
+                        return True, ""
                     if not shard_full(v):
                         return False, ""
                     if not eq:
@@ -198,9 +216,6 @@ def full_run(words):
                     return False, ""
             elif base in VALUE_FLAGS and not eq:
                 i += 1  # consume the value word
-            i += 1
-            continue
-        if _ASSIGN.match(w):
             i += 1
             continue
         return False, w[:40]  # a probe name: the local canary
@@ -311,7 +326,7 @@ def judge(argv, state, ctx):
                 root = runner_root(w, pcwd)
                 if root is None or not adopted(root):
                     return
-                is_full, _detail = full_run(pargv[j + 1:])
+                is_full, _detail = full_run(pargv[j + 1:], state)
                 if is_full:
                     ctx.add(f"{name} run … -- {w[:40]}…: "
                             "the payload runs the full suite locally")
@@ -331,7 +346,7 @@ def judge(argv, state, ctx):
                 a2 = strip_redirections(seg)
                 for j, t in enumerate(a2):
                     if runner_word(t):
-                        is_full, _detail = full_run(a2[j + 1:])
+                        is_full, _detail = full_run(a2[j + 1:], state)
                         if is_full:
                             why = ("the payload mentions the runner"
                                    if not a2[j + 1:]
@@ -357,7 +372,7 @@ def judge(argv, state, ctx):
         return
     if not adopted(runner_root(a[0], cwd)):
         return
-    is_full, _detail = full_run(a[1:])
+    is_full, _detail = full_run(a[1:], state)
     if not is_full:
         return
     ctx.add(f"full suite: {a[0]} with no probe names")
@@ -411,11 +426,11 @@ def check(payload_text):
     # allow exactly as the old non-zero exit did. The global declaration
     # binds the module-level names the helpers above resolve at call time.
     global prose_skip_safe, strip_redirections, unwrap_runners
-    global State, apply_dir_builtin, walk
+    global State, apply_dir_builtin, expand_vars, walk
     try:
         from prose_skip import prose_skip_safe
         from shell_quotes import strip_redirections, unwrap_runners
-        from shell_state import State, apply_dir_builtin, walk
+        from shell_state import State, apply_dir_builtin, expand_vars, walk
     except Exception:
         return allow
 
