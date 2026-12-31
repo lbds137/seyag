@@ -327,6 +327,18 @@ else
   echo "FAIL [held-banner]: held banner missing its reason or lift command: $LAST_ERR"
   fail=1
 fi
+# TASK-603: expansion precedes the hold check, so the hold sees
+# the emptied rest (never a dropped word's `--abort`) and the hold banner wins over
+# the drop reason; the harness asserts the banner text, not only rc 2.
+check_bash 2 "held: git merge with an unresolvable word blocks (hold banner wins over the drop reason)" \
+  'git merge $T603_UNSET' "$LIVE"
+count=$((count + 1))
+if grep -qxF 'Hold: freeze for release review' <<<"$LAST_ERR" && ! grep -qF 'unresolvable word' <<<"$LAST_ERR"; then
+  echo "ok   [2]: held merge with an unresolvable word prints the hold banner, not the drop reason"
+else
+  echo "FAIL [held-drop-order]: held merge with an unresolvable word must print the hold banner alone: $LAST_ERR"
+  fail=1
+fi
 check_bash 2 "held: git pull --ff-only -n blocks" "git pull --ff-only -n" "$LIVE"
 check_bash 2 "held: git pull --ff-only origin main blocks" "git pull --ff-only origin main" "$LIVE"
 check_bash 2 "held: git -C <live> pull --ff-only from an unrelated cwd blocks" "git -C $LIVE pull --ff-only" "$NOREPO"
@@ -895,6 +907,13 @@ check_bash 2 "TASK-603: git checkout \$T603_UNSET other blocks (unset word drops
 #     it passing, so the unresolvable word denies.
 check_bash 2 "TASK-603: git checkout \$T603_UNSET blocks (sole positional drops, then denies)" \
   'git checkout $T603_UNSET' "$LIVE"
+count=$((count + 1))
+if grep -qF "git checkout with an unresolvable word in live checkout ('\$T603_UNSET')" <<<"$LAST_ERR"; then
+  echo "ok   [drop-reason]: the deny names the first raw word that did not resolve"
+else
+  echo "FAIL [drop-reason]: deny reason does not name the raw dropped word: $LAST_ERR"
+  fail=1
+fi
 # 6. An IFS-bearing resolution cannot be one word or several: drop, then deny.
 check_bash 2 "TASK-603: B=\"other main\"; git checkout \$B blocks (IFS-bearing resolution drops, then denies)" \
   'B="other main"; git checkout $B' "$LIVE"
@@ -914,6 +933,57 @@ check_bash 0 "TASK-603: F=-n; git clean \$F allows (resolved flag value restores
 # 11. Anti-over-block pin: an unjudged verb stays silent with a `$` word in its rest.
 check_bash 0 "TASK-603 pin: git log \$R with R unset allows (unjudged verb stays silent)" \
   'git log $R' "$LIVE"
+# Over-block pins: the deny is blanket, not scoped to the words a
+# verdict turns on. Each form below is on the ALLOW list once its word resolves
+# (`checkout -- <paths>`, plain `restore`, `apply --check`); with a word the walk
+# cannot resolve (multi-item loop variable, unset name, command-substitution
+# assignment, a literal `$` left after quote removal) it denies instead. Each
+# exited 0 at c7739191 and under a silent drop.
+check_bash 2 "TASK-603 over-block: for f in a.txt b.txt; git checkout -- \$f blocks (paths after --)" \
+  'for f in a.txt b.txt; do git checkout -- $f; done' "$LIVE"
+check_bash 2 "TASK-603 over-block: git restore \$f with f unset blocks (plain restore)" \
+  'git restore $f' "$LIVE"
+check_bash 2 "TASK-603 over-block: P=\$(git rev-parse HEAD); git apply --check \$P blocks (command-substitution assignment)" \
+  'P=$(git rev-parse HEAD); git apply --check $P' "$LIVE"
+check_bash 2 "TASK-603 over-block: git checkout -- 'a\$b' blocks (literal dollar after quote removal)" \
+  "git checkout -- 'a\$b'" "$LIVE"
+
+# Drift check: JUDGED_SUBCMDS must equal the set judge_subcommand
+# dispatches on (the literals it compares `subcmd` to plus the sets it tests
+# membership in), so a verb added to the judge without JUDGED_SUBCMDS fails here.
+count=$((count + 1))
+if python3 -I - "$SCRIPT_DIR/lib/live_checkout.py" <<'PY'
+import ast, sys
+tree = ast.parse(open(sys.argv[1]).read())
+sets = {}
+judged = None
+for node in tree.body:
+    if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+        name = node.targets[0].id
+        if name in ("ALWAYS_BLOCK_SUBCMDS", "ABORTABLE_SUBCMDS"):
+            sets[name] = set(ast.literal_eval(node.value))
+        elif name == "JUDGED_SUBCMDS":
+            judged = set(eval(compile(ast.Expression(node.value), "<judged>", "eval"), sets))
+fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "judge_subcommand")
+dispatch = set()
+for c in ast.walk(fn):
+    if isinstance(c, ast.Compare) and isinstance(c.left, ast.Name) and c.left.id == "subcmd":
+        for op, comp in zip(c.ops, c.comparators):
+            if isinstance(op, ast.Eq) and isinstance(comp, ast.Constant):
+                dispatch.add(comp.value)
+            elif isinstance(op, ast.In) and isinstance(comp, ast.Name):
+                dispatch |= sets[comp.id]
+if judged == dispatch:
+    sys.exit(0)
+print("JUDGED_SUBCMDS drift: judged-only=%s dispatch-only=%s" % (sorted(judged - dispatch), sorted(dispatch - judged)), file=sys.stderr)
+sys.exit(1)
+PY
+then
+  echo "ok   [drift]: JUDGED_SUBCMDS equals the set judge_subcommand dispatches on"
+else
+  echo "FAIL [drift]: JUDGED_SUBCMDS differs from judge_subcommand's dispatch set (python3 exit $?)"
+  fail=1
+fi
 
 echo "---"
 echo "$count cases"

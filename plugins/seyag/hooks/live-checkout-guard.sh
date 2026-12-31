@@ -71,7 +71,9 @@
 #         that is unresolvable or holds IFS whitespace denies the command (this
 #         judge passes an emptied positional list, so a word is never dropped
 #         silently).
-#     ALLOW everything else, including:
+#     ALLOW everything else, including — except that a judged subcommand whose
+#     `$`-word does not resolve denies regardless of this allow list (the BLOCK
+#     rule above):
 #       - `checkout [--] <paths>` and plain `restore` (or with `--source` / `-s`
 #         naming the default branch or HEAD);
 #       - `checkout <default>` / `switch <default>`;
@@ -111,10 +113,14 @@
 #     run from inside a live root: git uses the cwd as that repository's work
 #     tree, so its checkout writes into live files; judged by the repository
 #     only, so allowed.
-#   - A multi-item `for` list binds nothing, so the loop-carried `$`-word of a
-#     judged subcommand is unresolvable and denies (TASK-603); verbs this hook
-#     does not judge, such as `log`, keep their silence with a `$`-word; and
-#     declared-repos mode (repo-declaration-guard) is unchanged by the rule.
+#   - Every unresolvable word of a judged subcommand denies (TASK-603): a
+#     loop-carried word of a multi-item `for` list, a path operand after `--`,
+#     a command substitution (standalone or through an assignment), or a literal
+#     `$` left after quote removal — even where the allow list would admit the
+#     resolved form (`checkout -- <paths>`, plain `restore`, `apply --check`).
+#     Verbs this hook does not judge, such as `log`, keep their silence with a
+#     `$`-word; declared-repos mode (repo-declaration-guard) is unchanged by the
+#     rule.
 #
 # FAIL-OPEN:
 #   Malformed JSON, missing jq/python3/git, or any internal error -> exit 0

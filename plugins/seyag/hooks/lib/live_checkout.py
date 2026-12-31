@@ -146,24 +146,19 @@ ABORTABLE_SUBCMDS = {
 }
 APPLY_SAFE_FLAGS = {"--check", "--stat", "--numstat", "--summary"}
 SPARSE_CHECKOUT_BLOCK_SUBCMDS = {"set", "add", "reapply", "init", "disable"}
-# Every subcommand judge_subcommand judges, kept in step with it: only these get
-# their words expanded from the walk state in live mode (TASK-603). Any other verb
-# keeps its rest exactly as the walk handed it over.
+# Every subcommand judge_subcommand judges: the two sets it tests membership in
+# plus the verbs it names itself. Only these get their words expanded from the
+# walk state in live mode (TASK-603); any other verb keeps its rest exactly as the
+# walk handed it over. The probe's drift check asserts equality with what
+# judge_subcommand dispatches on.
 JUDGED_SUBCMDS = frozenset(
-    {
+    ALWAYS_BLOCK_SUBCMDS
+    | ABORTABLE_SUBCMDS
+    | {
         "switch",
         "checkout",
         "restore",
         "stash",
-        "commit",
-        "reset",
-        "rm",
-        "mv",
-        "merge",
-        "rebase",
-        "cherry-pick",
-        "revert",
-        "am",
         "read-tree",
         "update-ref",
         "symbolic-ref",
@@ -1324,13 +1319,14 @@ def judge_git(argv, unwrapped, info, state, ctx):
     # state (a resolution replaces the word as ONE word, never split). This judge
     # passes an emptied positional list (checkout, pull, update-ref, ...), so a
     # word the helper cannot resolve is never dropped silently: it denies instead.
-    dropped = False
+    dropped = None
     if subcmd in JUDGED_SUBCMDS:
         expanded = []
         for w in rest:
             resolved = expand_judged_word(w, state)
             if resolved is None:
-                dropped = True
+                # The first raw word that did not resolve names the deny.
+                dropped = w if dropped is None else dropped
             else:
                 expanded.append(resolved)
         rest = expanded
@@ -1339,8 +1335,8 @@ def judge_git(argv, unwrapped, info, state, ctx):
         if os.path.exists(hold):
             ctx.blocking.append((live_root, def_br, f"git {subcmd} in a held live checkout", hold_reason(hold)))
             return
-    if dropped:
-        ctx.blocking.append((live_root, def_br, f"git {subcmd} with an unresolvable word in live checkout"))
+    if dropped is not None:
+        ctx.blocking.append((live_root, def_br, f"git {subcmd} with an unresolvable word in live checkout ('{dropped}')"))
         return
     reason = judge_subcommand(subcmd, rest, def_br, eff_dir)
     if reason:
