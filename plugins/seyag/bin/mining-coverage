@@ -3,7 +3,7 @@
 
 Each miner's report ends with one line per range it read:
     COVERED <extract path> <first line>-<last line>
-Usage: mining-coverage --extracts LIST [--shown PATH]... REPORT...
+Usage: mining-coverage --extracts LIST [--shown PATH]... [--auditing ID] REPORT...
   LIST is a file naming one extract path per line. Prints HOLE <path> <from>-<to> for every
   unread range, and a summary line. Exit 0 = complete, 1 = holes or unseen ranges, 2 = bad usage or unreadable
   input. A range past the end of a file, or naming a file not in LIST, counts as unreadable
@@ -22,6 +22,9 @@ Usage: mining-coverage --extracts LIST [--shown PATH]... REPORT...
   out of those transcripts; text the sweep's own session printed counts as shown if its transcript is
   passed under another name. The no-tool-result check is over all PATHs together. The check compares text
   only, so a line repeated in another extract counts as shown, and transcripts from other tools are not read.
+  --auditing ID (with --shown) names the session running the check. Its extracts in LIST are left unchecked,
+  because its own transcripts are their source, and a `skipped` line says so; COVERED lines naming them are
+  ignored, its subagents/ folder may be passed, and its <ID>.jsonl is still refused.
 """
 import argparse
 import json
@@ -135,11 +138,11 @@ def in_mined_subagents(path, sessions):
     return any(a in sessions and b == "subagents" for a, b in zip(parts, parts[1:]))
 
 
-def mined_session_transcripts(paths, extracts):
+def mined_session_transcripts(paths, extracts, auditing=None):
     """The transcripts, among paths, of an extract's own <session>: <session>.jsonl, or under <session>/subagents/."""
     sessions = {s for s in map(session_name, extracts) if s}
     return [t for t in paths
-            if (t.endswith(".jsonl") and os.path.basename(t)[:-len(".jsonl")] in sessions)
+            if (t.endswith(".jsonl") and os.path.basename(t)[:-len(".jsonl")] in sessions | {auditing})
             or in_mined_subagents(t, sessions)]
 
 
@@ -170,14 +173,19 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--extracts", required=True)
     parser.add_argument("--shown", action="append", default=[], metavar="PATH")
+    parser.add_argument("--auditing", metavar="ID")
     parser.add_argument("reports", nargs="*")
     args = parser.parse_args()
     unseen, skipped, transcripts = [], 0, 0
     try:
+        if args.auditing is not None and not (args.auditing and args.shown):
+            raise ValueError("--auditing takes a session id and needs --shown")
         with open(args.extracts, encoding="utf-8") as fh:
-            totals = {p: line_count(p) for p in (l.strip() for l in fh) if p}
+            listed = [p for p in (l.strip() for l in fh) if p]
+        own = {p for p in listed if args.auditing and session_name(p) == args.auditing}
+        totals = {p: line_count(p) for p in listed if p not in own}
         if not totals:
-            raise ValueError(f"{args.extracts} names no extracts")
+            raise ValueError(f"{args.extracts} names no extracts" + (" besides the auditing session's" if own else ""))
         read = {p: [] for p in totals}
         ranges = []
         for report in args.reports:
@@ -187,6 +195,8 @@ def main():
                     if not m:
                         continue
                     path, first, last = m.group(1), int(m.group(2)), int(m.group(3))
+                    if path in own:
+                        continue
                     if path not in totals:
                         raise ValueError(f"{report}: ledger names a file not in the list: {path}")
                     if first < 1 or last < first or last > totals[path]:
@@ -195,11 +205,11 @@ def main():
                     ranges.append((path, first, last))
         if args.shown:
             paths = [t for p in args.shown for t in transcript_paths(p)]
-            named = mined_session_transcripts(paths, totals)
+            named = mined_session_transcripts(paths, totals, args.auditing)
             if named:
                 raise ValueError(f"{named[0]} belongs to a mined session in LIST ({counted(len(named), 'such transcript')}); "
                                  "pass the miners' own transcripts instead (for subagent miners, "
-                                 "the sweep session's subagents/ folder)")
+                                 "the sweep session's subagents/ folder, with --auditing <sweep session id>)")
             transcripts = len(paths)
             extracts, checkables = {}, []
             for path, first, last in ranges:
@@ -228,6 +238,8 @@ def main():
             count += 1
     for line in unseen:
         print(line)
+    if own:
+        print(f"mining-coverage: skipped {counted(len(own), 'extract')} of the auditing session {args.auditing}, unchecked")
     print(f"mining-coverage: {counted(len(totals), 'extract')}, {counted(count, 'hole')}")
     if args.shown:
         print(f"mining-coverage: {counted(len(ranges), 'range')} checked against {counted(transcripts, 'transcript')}, "

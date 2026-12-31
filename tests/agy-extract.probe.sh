@@ -61,6 +61,11 @@ steps = [
     step(132, (NEW + 2, 0), m(31, s(2, "sandbox said no"))),
     step(132, (NEW + 3, 0)),
     step(101, (NEW + 4, 0), m(114, s(1, "[Message] Task widget finished"))),
+    step(101, (NEW + 4, 1), m(114, s(1, "[Message] timestamp=2026-09-24T01:00:04Z sender=c0ffee00/task-7 priority=LOW content=Task id \"c0ffee00/task-7\" finished with result:\nnoisy build log\nCommand exited with code 3."))),
+    step(101, (NEW + 4, 2), m(114, s(1, "[Message] timestamp=2026-09-24T01:00:04Z sender=c0ffee00/task-8 priority=LOW content=Task id \"c0ffee00/task-8\" was canceled with result:\ncanceled log"))),
+    step(101, (NEW + 4, 3), m(114, s(1, "[Message] timestamp=2026-09-24T01:00:04Z sender=c0ffee00/task-9 priority=LOW content=Background command is still running after 600s: make widgets"))),
+    step(101, (NEW + 4, 4), m(114, s(1, "[Message] timestamp=2026-09-24T01:00:04Z sender=c0ffee00/task-10 priority=LOW content=Check the widget timer"))),
+    step(101, (NEW + 4, 5), m(114, s(1, "[Message] timestamp=2026-09-24T01:00:04Z sender=feedface priority=HIGH content=Please look: Task id \"x/task-1\" finished with result:"))),
     step(23, (NEW + 5, 0), m(30, s(5, "<summary>widgets so far</summary>"))),
     step(17, (NEW + 6, 0), m(24, m(3, s(2, "blocked by content safety filters")))),
 ]
@@ -129,6 +134,10 @@ O="$T/out/$ID.txt"; A="${O%.txt}.agent.txt"
 grep -q '^=== 2026-09-24T01:00:00.123Z ===$' "$O" && grep -q '^please fix the widget$' "$O" && ok "type 14 prompt block with ms timestamp" || bad "prompt block"
 grep -q "old prompt" "$O" && bad "--since let an old step through" || ok "--since drops the old step"
 grep -q '^=== 2026-09-24T01:00:04.000Z \[mid-turn\] ===$' "$O" && grep -q 'Task widget finished' "$O" && ok "type 101 mid-turn block" || bad "mid-turn"
+grep -Eq 'noisy build log|canceled log|still running after' "$O" && bad "background task result in the owner lens" || ok "background task results stay out of the owner lens"
+grep -q 'Check the widget timer' "$O" && grep -q 'Please look: Task id' "$O" && ok "a task timer prompt and a prompt quoting a result are kept" || bad "non-result messages"
+[ "$(grep -c ' task-result ' "$A")" = 3 ] && grep -q ' task-result task-7: finished, exit code 3$' "$A" && grep -q ' task-result task-8: canceled$' "$A" \
+  && grep -q ' task-result task-9: still running$' "$A" && ok "each dropped result leaves one agent stub" || bad "task-result stubs: $(grep task-result "$A")"
 grep -q '^=== 2026-09-24T01:00:05.000Z \[summary\] ===$' "$O" && grep -q '<summary>widgets so far</summary>' "$O" && ok "type 23 summary block" || bad "summary"
 grep -q '^# agy conversation aaaabbbb models: gemini-9.9-test, gemini-9.9-test-high workspace: file:///srv/widgets-ws$' "$O" \
   && grep -q '^# agy conversation aaaabbbb models:' "$A" && ok "header names models and workspace, in both files" || bad "header: $(head -1 "$O")"
@@ -140,7 +149,7 @@ grep -q '^--- 2026-09-24T01:00:02.000Z tool-error: sandbox said no$' "$A" && ok 
 [ "$(grep -c 'tool-error: sandbox' "$A")" = 1 ] && [ "$(grep -c '^--- .* tool-error:' "$A")" = 2 ] && ok "an error-free type 132 step emits nothing" || bad "error count in agent file"
 grep -q '^--- 2026-09-24T01:00:06.000Z tool-error: \[safety-block\] blocked by content safety filters$' "$A" && ok "type 17 safety-block line" || bad "safety block"
 grep -q "secret reasoning" "$A" && bad "thinking present by default" || ok "thinking dropped by default"
-grep -q '^aaaabbbb…: 1 user blocks, 1 mid-turn, 1 agent blocks, 2 tool calls, 2 tool errors, models gemini-9.9-test,gemini-9.9-test-high, workspace file:///srv/widgets-ws$' "$T/log" \
+grep -q '^aaaabbbb…: 1 user blocks, 3 mid-turn, 1 agent blocks, 2 tool calls, 2 tool errors, 3 task results, models gemini-9.9-test,gemini-9.9-test-high, workspace file:///srv/widgets-ws$' "$T/log" \
   && ok "count line" || bad "count line: $(cat "$T/log")"
 
 "$AE" --thinking "$T/out2" "$DB" > /dev/null
