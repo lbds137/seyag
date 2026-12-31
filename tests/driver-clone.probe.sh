@@ -203,7 +203,7 @@ out=$(SYG_PROJECT_NAMES_FILE='' "$DC" crlf b --name "Other Lane" 2>&1); rc=$?
 # With no seam the role bin is the sibling claude-role: run from a folder that has a role file, the
 # trust bullet lands in that role's own in-person section.
 unset SYG_DRIVER_CLONE_ROLE_BIN
-mkdir "$P/runner"; printf -- '---\nrole: "Runner"\n---\n\n## Charter\nc\n' > "$R/runner.md"
+mkdir "$P/runner"; printf -- '---\nrole: "Runner"\nsyg_role: true\n---\n\n## Charter\nc\n' > "$R/runner.md"
 git clone -q "$T/origin.git" "$P/sib" 2>/dev/null; printf -- '---\nrole: Sib\n---\n' > "$R/sib.md"
 out=$(cd "$P/runner" && SYG_PROJECT_NAMES_FILE='' "$DC" sib b --name "Sib B" 2>&1); rc=$?
 [ $rc = 0 ] && grep -qx '## In Person' "$R/runner.md" && grep -qF -- "- Run claude once in $P/sib-b and accept the folder-trust prompt" "$R/runner.md" \

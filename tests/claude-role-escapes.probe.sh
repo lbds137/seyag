@@ -16,7 +16,7 @@ CR_TMP_NAME=claude-role-esc
 # must come back byte-for-byte. 'a\\b' is two literal backslashes; '\n literal' is backslash then n;
 # the tab and the last value are the real characters.
 role="$roles/esc.md"
-printf -- '---\nmetadata:\n  role: "Esc role"\n  status: "start"\n---\n' > "$role"
+printf -- '---\nmetadata:\n  role: "Esc role"\n  syg_role: true\n  status: "start"\n---\n' > "$role"
 values=(
     'C:\path\to'
     'say "hi"'

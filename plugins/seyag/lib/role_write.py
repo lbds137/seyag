@@ -5,14 +5,14 @@
 #
 # It reads CR_HANDOFF, CR_HAS_NEED, CR_NEED, CR_HAS_DECK, CR_HAS_DUE, CR_DUE, CR_HAS_NEED_DONE,
 # CR_NEED_DONE, CR_HAS_NOTE, CR_NOTE, CR_HAS_NEXT, CR_NEXT, CR_HAS_STAMP, CR_HEAD, CR_LIB,
-# CR_CLOCK_LIB, CR_NEEDS_SEC and CR_INPERSON_SEC, plus SYG_ROLE_NOW_EPOCH,
+# CR_CLOCK_LIB, CR_NEEDS_SEC, CR_INPERSON_SEC and CR_CREATE, plus SYG_ROLE_NOW_EPOCH,
 # SYG_ROLE_NOTE_MAX_AGE_DAYS, SYG_ROLE_SOFT_TARGET and SYG_CLOCK_STAMP_PATHS_FILE.
-import atexit, contextlib, datetime, json, os, re, subprocess, sys, time
+import atexit, contextlib, datetime, json, os, re, shlex, subprocess, sys, time
 sys.path.insert(0, os.environ["CR_LIB"])
 from next_due import due_lines, fence_scan, ITEM_MARKER
 from role_lock import role_lock
 from role_text import (TAG_ADDED_FIND_RE, TAG_DUE_FIND_RE, TAG_RUN_RE, frontmatter_role_info,
-                       is_filler, tag_prose_tokens)
+                       is_filler, is_marked, tag_prose_tokens)
 
 def die2(msg):
     sys.stderr.write(msg + "\n")
@@ -148,6 +148,15 @@ lines = raw.split("\n")
 if not lines or lines[0] != "---" or "---" not in lines[1:]:
     sys.exit(f"claude-role --set: {path} has no leading --- frontmatter block")
 end = lines.index("---", 1)
+# Only a marked file is a role: a write to any other one (a notes file beside the roles) would make
+# it one. --create marks it, and needs the `role:` the read verbs need too.
+if not is_marked(lines[1:end]):
+    if os.environ.get("CR_CREATE") != "1":
+        sys.exit(f"claude-role: refused, nothing written: {path} is not marked as a role file (no `syg_role: true` "
+                 "in its frontmatter). If it is a role file, add --create to this command, or run "
+                 f"claude-role --migrate --file {shlex.quote(path)}")
+    if not frontmatter_role_info(lines[1:end])[2]:
+        sys.exit(f"claude-role: refused, nothing written: --create cannot mark {path}: its frontmatter has no role: value")
 values = dict(p.split("=", 1) for p in pairs)
 # A status that leads with today's date and a guessed clock time later than now misleads every
 # reader of the board; `updated` already carries the real time.

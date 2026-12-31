@@ -429,6 +429,7 @@ cat > "$roles/kappa.md" <<'EOF'
 ---
 metadata:
   role: "Kappa role"
+  syg_role: true
   status: "idle"
   updated: 2026-01-01 00:00
 ---
@@ -458,6 +459,7 @@ cat > "$roles/wkex.md" <<'EOF'
 ---
 metadata:
   role: "Wkex role"
+  syg_role: true
   status: "idle"
   updated: 2026-01-01 00:00
 ---
@@ -504,7 +506,7 @@ for v in maybe 1 0 TRUE True yes; do
         && ok "--set refuses week-exempt=$v (rc 2, names week-exempt and true/false, file untouched)" \
         || bad "week-exempt=$v: rc=$rc err=[$err]"
 done
-printf -- '---\nrole: "Wkex top"\nstatus: "idle"\nupdated: 2026-01-01 00:00\n---\n' > "$roles/wkex-top.md"
+printf -- '---\nrole: "Wkex top"\nsyg_role: true\nstatus: "idle"\nupdated: 2026-01-01 00:00\n---\n' > "$roles/wkex-top.md"
 "$CR" --set week-exempt=true --file "$roles/wkex-top.md" >/dev/null; rc=$?
 [ $rc = 0 ] && grep -qx 'week-exempt: true' "$roles/wkex-top.md" \
     && ok "top-level week-exempt=true writes bare week-exempt: true with no indent" \
@@ -520,6 +522,7 @@ cat > "$roles/wkex-stray.md" <<'EOF'
 week-exempt: false
 metadata:
   role: "Wkex stray"
+  syg_role: true
   status: "busy"
 ---
 
@@ -540,6 +543,7 @@ cat > "$roles/wkex-mixed.md" <<'EOF'
 week-exempt: true
 metadata:
   role: "Wkex mixed"
+  syg_role: true
   status: "idle"
   week-exempt: true
 ---
@@ -576,6 +580,7 @@ cat > "$roles/lam.md" <<'EOF'
 ---
 metadata:
   role: "Lam role"
+  syg_role: true
   status: "steady"
   updated: 2026-01-01 00:00
   status_at: 2026-01-01 00:00
@@ -598,10 +603,10 @@ grep -qx '  status_at: 2026-01-01 00:00' "$roles/lam.md" && ok "--next leaves st
 lam_at=$(sed -n 's/^  status_at: //p' "$roles/lam.md")
 json_at=$("$CR" --json | jq -r '.roles[] | select(.file == "lam.md") | .status_at')
 [ -n "$lam_at" ] && [ "$json_at" = "$lam_at" ] && ok "--json carries status_at" || bad "--json status_at '$json_at' vs file '$lam_at'"
-printf -- '---\nrole: "Mu"\n---\n\n## Next\n- none\n' > "$roles/mu.md"
+printf -- '---\nrole: "Mu"\nsyg_role: true\n---\n\n## Next\n- none\n' > "$roles/mu.md"
 mu_at=$("$CR" --json | jq -r '.roles[] | select(.file == "mu.md") | .status_at')
 [ "$mu_at" = "" ] && ok "--json status_at is empty for a role without it" || bad "--json status_at for mu: '$mu_at'"
-printf -- '---\nrole: "Nu role"\nstatus: "a"\nupdated: 2026-01-01 00:00\n---\n' > "$roles/nu.md"
+printf -- '---\nrole: "Nu role"\nsyg_role: true\nstatus: "a"\nupdated: 2026-01-01 00:00\n---\n' > "$roles/nu.md"
 "$CR" --set status="b" --file "$roles/nu.md" >/dev/null
 grep -qE '^status_at: [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$' "$roles/nu.md" && ok "top-level status= writes a bare status_at" || bad "top-level status_at: $(cat "$roles/nu.md")"
 cp "$roles/lam.md" "$home/lam.before"
@@ -706,59 +711,59 @@ out=$("$CR" --set --bogus --file "$roles/kappa.md" 2>&1); rc=$?
 [ "$rc" = 2 ] && [[ "$out" == *"unknown argument '--bogus'"* ]] \
     && ok "unknown --set argument keeps its message" || bad "--set --bogus (rc $rc): $out"
 # A line that merely opens with an inline code span is no fence: the sections after it survive.
-printf -- '---\nrole: "Xi"\n---\n\n## Handoff (old)\n- wrapped\n````span` then text\n\n## Next\n1. keep\n\n## Needs Owner\n- keep too\n' > "$roles/xi.md"
+printf -- '---\nrole: "Xi"\nsyg_role: true\n---\n\n## Handoff (old)\n- wrapped\n````span` then text\n\n## Next\n1. keep\n\n## Needs Owner\n- keep too\n' > "$roles/xi.md"
 "$CR" --set --handoff "$home/h.md" --file "$roles/xi.md" >/dev/null
 [ "$(sed -n '/^## Handoff/,$p' "$roles/xi.md")" = "$(printf '## Handoff (new)\n- new line\n\n## Next\n1. keep\n\n## Needs Owner\n- keep too')" ] \
     && ok "--handoff: an inline span at line start keeps later sections" || bad "--handoff ate sections: $(sed -n '/^## Handoff/,$p' "$roles/xi.md")"
 # A real fence still hides a heading inside it, including a shorter fence inside a longer one.
-printf -- '---\nrole: "Omi"\n---\n\n## Handoff (old)\n````sh\n```\n## not a section\n```\n````\n\n## Next\n1. keep\n' > "$roles/omi.md"
+printf -- '---\nrole: "Omi"\nsyg_role: true\n---\n\n## Handoff (old)\n````sh\n```\n## not a section\n```\n````\n\n## Next\n1. keep\n' > "$roles/omi.md"
 "$CR" --set --handoff "$home/h.md" --file "$roles/omi.md" >/dev/null
 [ "$(sed -n '/^## Handoff/,$p' "$roles/omi.md")" = "$(printf '## Handoff (new)\n- new line\n\n## Next\n1. keep')" ] \
     && ok "--handoff: a heading inside a fence doesn't count" || bad "--handoff fence: $(sed -n '/^## Handoff/,$p' "$roles/omi.md")"
 # An unclosed fence would hide every later section, so the write is refused and the file left alone.
-printf -- '---\nrole: "Pi"\n---\n\n## Handoff (old)\n```\nnever closed\n\n## Next\n1. keep\n' > "$roles/pi.md"
+printf -- '---\nrole: "Pi"\nsyg_role: true\n---\n\n## Handoff (old)\n```\nnever closed\n\n## Next\n1. keep\n' > "$roles/pi.md"
 before=$(cat "$roles/pi.md")
 out=$("$CR" --set --handoff "$home/h.md" --file "$roles/pi.md" 2>&1) && bad "--handoff wrote past an unclosed fence" || ok "--handoff exits nonzero on an unclosed fence"
 grep -q 'pi.md has an unclosed code fence' <<< "$out" && ok "--handoff names the unclosed fence" || bad "unclosed fence message: $out"
 [ "$(cat "$roles/pi.md")" = "$before" ] && ok "a refused unclosed fence leaves the file alone" || bad "unclosed fence changed the file"
 # A new handoff with an unclosed fence would hide the sections after it, so it's refused too.
 printf '## Handoff (new)\n```\nnever closed\n' > "$home/open.md"
-printf -- '---\nrole: "Rho"\n---\n\n## Handoff (old)\n- old\n\n## Next\n1. keep\n' > "$roles/rho.md"
+printf -- '---\nrole: "Rho"\nsyg_role: true\n---\n\n## Handoff (old)\n- old\n\n## Next\n1. keep\n' > "$roles/rho.md"
 before=$(cat "$roles/rho.md")
 out=$("$CR" --set --handoff "$home/open.md" --file "$roles/rho.md" 2>&1) && bad "--handoff took an unclosed fence in the new text" || ok "--handoff exits nonzero on an unclosed new fence"
 grep -q 'open.md has an unclosed code fence' <<< "$out" && ok "--handoff names the new file's fence" || bad "new fence message: $out"
 [ "$(cat "$roles/rho.md")" = "$before" ] && ok "a refused new fence leaves the file alone" || bad "new fence changed the file"
 # Tilde fences hide headings; an info-string line doesn't close a fence; a closer may have trailing
 # spaces; four-space-indented backticks are no fence, so they can't leave one open.
-printf -- '---\nrole: "Sigma"\n---\n\n## Handoff (old)\n~~~\n## tilde\n~~~\n```sh\n```sh\n## info\n```  \n    ```\n\n## Next\n1. keep\n' > "$roles/sigma.md"
+printf -- '---\nrole: "Sigma"\nsyg_role: true\n---\n\n## Handoff (old)\n~~~\n## tilde\n~~~\n```sh\n```sh\n## info\n```  \n    ```\n\n## Next\n1. keep\n' > "$roles/sigma.md"
 "$CR" --set --handoff "$home/h.md" --file "$roles/sigma.md" >/dev/null
 [ "$(sed -n '/^## Handoff/,$p' "$roles/sigma.md")" = "$(printf '## Handoff (new)\n- new line\n\n## Next\n1. keep')" ] \
     && ok "--handoff: tilde, info-string, trailing-space and indented cases" || bad "--handoff fence forms: $(sed -n '/^## Handoff/,$p' "$roles/sigma.md")"
 # no Handoff section yet: it goes in before ## Next
-printf -- '---\nrole: "Lambda"\n---\n\n## Charter\nc\n\n## Next\n1. n\n' > "$roles/lambda.md"
+printf -- '---\nrole: "Lambda"\nsyg_role: true\n---\n\n## Charter\nc\n\n## Next\n1. n\n' > "$roles/lambda.md"
 "$CR" --set --handoff "$home/h.md" --file "$roles/lambda.md" >/dev/null
 [ "$(sed -n '/^## Charter/,$p' "$roles/lambda.md")" = "$(printf '## Charter\nc\n\n## Handoff (new)\n- new line\n\n## Next\n1. n')" ] \
     && ok "--handoff inserts before ## Next" || bad "--handoff insert: $(sed -n '/^## Charter/,$p' "$roles/lambda.md")"
 # Handoff as the last section: the file's final newline survives (and a missing one stays missing)
-printf -- '---\nrole: "Mu"\n---\n\n## Next\n1. n\n\n## Handoff (old)\n- old\n' > "$roles/mu.md"
+printf -- '---\nrole: "Mu"\nsyg_role: true\n---\n\n## Next\n1. n\n\n## Handoff (old)\n- old\n' > "$roles/mu.md"
 "$CR" --set --handoff "$home/h.md" --file "$roles/mu.md" >/dev/null
 [ "$(tail -c 11 "$roles/mu.md")" = "- new line" ] && [ -z "$(tail -c 1 "$roles/mu.md")" ] && [ "$(tail -c 2 "$roles/mu.md" | wc -l)" = 1 ] \
     && ok "--handoff keeps the final newline when Handoff is last" || bad "--handoff last-section tail: $(tail -c 20 "$roles/mu.md" | od -An -c)"
-printf -- '---\nrole: "Mu"\n---\n\n## Handoff (old)\n- old' > "$roles/mu.md"
+printf -- '---\nrole: "Mu"\nsyg_role: true\n---\n\n## Handoff (old)\n- old' > "$roles/mu.md"
 "$CR" --set --handoff "$home/h.md" --file "$roles/mu.md" >/dev/null
 [ "$(tail -c 1 "$roles/mu.md")" = "e" ] && ok "--handoff adds no newline the file didn't have" || bad "--handoff no-newline tail: $(tail -c 5 "$roles/mu.md" | od -An -c)"
 # no Handoff and no Next: appended last, after a blank line
-printf -- '---\nrole: "Mu"\n---\n\n## Charter\nc\n' > "$roles/mu.md"
+printf -- '---\nrole: "Mu"\nsyg_role: true\n---\n\n## Charter\nc\n' > "$roles/mu.md"
 "$CR" --set --handoff "$home/h.md" --file "$roles/mu.md" >/dev/null
 [ "$(sed -n '/^## Charter/,$p' "$roles/mu.md")" = "$(printf '## Charter\nc\n\n## Handoff (new)\n- new line')" ] && [ -z "$(tail -c 1 "$roles/mu.md")" ] \
     && ok "--handoff appends after a blank line, newline kept" || bad "--handoff append: $(sed -n '/^## Charter/,$p' "$roles/mu.md" | od -c | tail -3)"
 # a `## Handoff` inside a code fence is not the section; `## Handoffs` is not a Handoff heading
-printf -- '---\nrole: "Mu"\n---\n\n## Charter\n```\n## Handoff\nexample\n```\n\n## Handoffs log\n- keep\n\n## Handoff (old)\n- old\n' > "$roles/mu.md"
+printf -- '---\nrole: "Mu"\nsyg_role: true\n---\n\n## Charter\n```\n## Handoff\nexample\n```\n\n## Handoffs log\n- keep\n\n## Handoff (old)\n- old\n' > "$roles/mu.md"
 "$CR" --set --handoff "$home/h.md" --file "$roles/mu.md" >/dev/null
 grep -q '^example$' "$roles/mu.md" && grep -q '^- keep$' "$roles/mu.md" && ! grep -q '^- old$' "$roles/mu.md" \
     && ok "--handoff skips fenced and look-alike headings" || bad "--handoff fence/look-alike: $(sed -n '/^## Charter/,$p' "$roles/mu.md")"
 # two Handoff sections: refused, file untouched
-printf -- '---\nrole: "Mu"\n---\n\n## Handoff (a)\n- a\n\n## Handoff (b)\n- b\n' > "$roles/mu.md"
+printf -- '---\nrole: "Mu"\nsyg_role: true\n---\n\n## Handoff (a)\n- a\n\n## Handoff (b)\n- b\n' > "$roles/mu.md"
 before=$(cat "$roles/mu.md")
 "$CR" --set --handoff "$home/h.md" --file "$roles/mu.md" 2>/dev/null && bad "--handoff took a file with two Handoff sections" || ok "--handoff refuses two Handoff sections"
 [ "$(cat "$roles/mu.md")" = "$before" ] && ok "two-Handoff refusal leaves the file alone" || bad "two-Handoff file changed"
@@ -767,7 +772,7 @@ before=$(cat "$roles/mu.md")
 # `## Next steps` is not `## Next`: with no Handoff section the handoff goes in before the exact
 # heading, and when the line above it is not blank a blank line goes in too, so `## Handoff` never
 # fuses with the previous section's last line.
-printf -- '---\nrole: "Nextsteps"\n---\n\n## Charter\nc\n\n## Next steps\n- step one\n## Next\n- real next\n' > "$roles/nextsteps.md"
+printf -- '---\nrole: "Nextsteps"\nsyg_role: true\n---\n\n## Charter\nc\n\n## Next steps\n- step one\n## Next\n- real next\n' > "$roles/nextsteps.md"
 "$CR" --set --handoff "$home/h.md" --file "$roles/nextsteps.md" >/dev/null
 [ "$(sed -n '/^## Next steps/,$p' "$roles/nextsteps.md")" = "$(printf '## Next steps\n- step one\n\n## Handoff (new)\n- new line\n\n## Next\n- real next')" ] \
     && ok "--handoff inserts before the exact ## Next, one blank line on each side" || bad "--handoff ## Next steps: $(sed -n '/^## Next steps/,$p' "$roles/nextsteps.md")"
@@ -837,7 +842,7 @@ grep -qF 'You are the "Alpha role" session' <<< "$out" && ! grep -qF 'task sessi
 # --set writes the calling session's role (its process cwd via CLAUDE_PID), not the shell's cwd: a
 # session that cd's into another repo must not overwrite that repo's role.
 mkdir -p "$home/Projects/mine" "$home/Projects/theirs"
-for r in mine theirs; do printf -- '---\nmetadata:\n  role: "%s"\n  status: "old"\n---\n' "$r" > "$roles/$r.md"; done
+for r in mine theirs; do printf -- '---\nmetadata:\n  role: "%s"\n  syg_role: true\n  status: "old"\n---\n' "$r" > "$roles/$r.md"; done
 (cd "$home/Projects/mine" && exec sleep 30) & sess=$!
 sleep 0.2
 (cd "$home/Projects/theirs" && CLAUDE_PID=$sess "$CR" --set status="from mine" >/dev/null)
@@ -853,7 +858,7 @@ grep -q 'status: "no session"' "$roles/theirs.md" && ok "--set without CLAUDE_PI
 # the user name, which can also be a role's name.
 uhome="$home/users/sam"
 mkdir -p "$uhome/sub"
-printf -- '---\nmetadata:\n  role: "Sam"\n  status: "old"\n---\n\n## Handoff\n- h\n\n## Next\n- step\n\n## Needs Owner\n- x (added 2026-10-01)\n' > "$roles/sam.md"
+printf -- '---\nmetadata:\n  role: "Sam"\n  syg_role: true\n  status: "old"\n---\n\n## Handoff\n- h\n\n## Next\n- step\n\n## Needs Owner\n- x (added 2026-10-01)\n' > "$roles/sam.md"
 cp "$roles/sam.md" "$home/sam.orig"
 printf 'new handoff\n' > "$home/handoff.txt"
 from_home() { (cd "$uhome" && HOME=$uhome CLAUDE_PID='' "$CR" "$@" 2>&1); }
@@ -906,7 +911,7 @@ body = "x" * 6700
 # The long role name counts twice (the preamble names it too), which is what carries the render past
 # the cap: a short name no longer gets there under 8000 bytes.
 name = "Under8k role " + "n" * 1100
-open(sys.argv[1], "w").write(f'---\nrole: "{name}"\n---\n\n## Charter\n{body}\nUNDER8K_BODY_MARKER\n')
+open(sys.argv[1], "w").write(f'---\nrole: "{name}"\nsyg_role: true\n---\n\n## Charter\n{body}\nUNDER8K_BODY_MARKER\n')
 PY
 [ "$(wc -c < "$roles/under8k.md")" -lt 8000 ] && ok "under8k fixture is under 8000 bytes" || bad "under8k bytes: $(wc -c < "$roles/under8k.md")"
 out=$(echo '{"source":"startup","cwd":"'"$home"'/Projects/under8k"}' | "$CR")
@@ -920,7 +925,7 @@ rm "$roles/under8k.md"
 python3 - "$roles/emdash.md" <<'PY'
 import sys
 dashes = ("—" * 70 + "\n") * 40   # 2800 em-dashes = 8400 bytes, ~2840 UTF-16 units
-open(sys.argv[1], "w").write(f'---\nrole: "Emdash role"\nstatus: "ok"\n---\n\n## Charter\n{dashes}EMDASH_MARKER\n')
+open(sys.argv[1], "w").write(f'---\nrole: "Emdash role"\nsyg_role: true\nstatus: "ok"\n---\n\n## Charter\n{dashes}EMDASH_MARKER\n')
 PY
 [ "$(wc -c < "$roles/emdash.md")" -gt 8000 ] && ok "emdash fixture is over 8000 bytes" || bad "emdash bytes: $(wc -c < "$roles/emdash.md")"
 out=$(echo '{"source":"startup","cwd":"'"$home"'/Projects/emdash"}' | "$CR")
@@ -932,7 +937,7 @@ hook_u16=$(echo '{"source":"startup","cwd":"'"$home"'/Projects/emdash"}' | "$CR"
 [ "$sz_line" = "emdash.md: $hook_u16/10000 chars at session start (rendered, not wc bytes)" ] \
   && ok "emdash size line matches hook stdout UTF-16 units" || bad "emdash size '$sz_line' vs $hook_u16"
 
-printf -- '---\nrole: "Emoji role"\nstatus: "base"\n---\n\n## Charter\nhi\n' > "$roles/emoji.md"
+printf -- '---\nrole: "Emoji role"\nsyg_role: true\nstatus: "base"\n---\n\n## Charter\nhi\n' > "$roles/emoji.md"
 s1=$("$CR" --set status="base" --file "$roles/emoji.md")
 s2=$("$CR" --set status="base 🙂🙂🙂🙂🙂" --file "$roles/emoji.md")
 n1=${s1#emoji.md: }; n1=${n1%/10000*}
@@ -952,7 +957,7 @@ charter = "c" * 400
 handoff = "```sh\n## Ignored fenced heading\n" + ("h" * 6000) + "\n```\n"
 nxt = "n" * 2100
 open(path, "w").write(
-    f'---\nrole: "Cap role"\nstatus: "busy"\nupdated: {stamp}\n---\n\n'
+    f'---\nrole: "Cap role"\nsyg_role: true\nstatus: "busy"\nupdated: {stamp}\n---\n\n'
     f'## Charter\n{charter}\n\n## Handoff\n{handoff}\n\n## Next\n{nxt}\n'
 )
 PY
@@ -968,7 +973,7 @@ python3 - "$roles/over.md" "$today_stamp" <<'PY'
 import sys
 path, stamp = sys.argv[1], sys.argv[2]
 open(path, "w").write(
-    f'---\nrole: "Over role"\nstatus: "busy"\nupdated: {stamp}\n---\n\n'
+    f'---\nrole: "Over role"\nsyg_role: true\nstatus: "busy"\nupdated: {stamp}\n---\n\n'
     f'## Charter\n{"c" * 500}\n\n## Handoff\n{"h" * 6300}\n\n## Next\n{"n" * 2200}\n'
 )
 PY
@@ -1008,11 +1013,11 @@ PY
 cp "$roles/over-noupd.md" "$roles/over-noupd.before"
 # The cap guard: one char of holds growth on this fixture refuses (so the fixture really is over cap).
 cp "$roles/over-noupd.md" "$roles/over-noupd1.md"
-out=$("$CR" --set holds="hh" --file "$roles/over-noupd1.md" 2>&1); rc=$?
+out=$("$CR" --create --set holds="hh" --file "$roles/over-noupd1.md" 2>&1); rc=$?
 [ $rc = 1 ] && cmp -s "$roles/over-noupd.md" "$roles/over-noupd1.md" \
   && ok "over-noupd fixture is over the cap: one char of holds growth refuses" || bad "over-noupd fixture not over cap: rc=$rc $out"
 rm "$roles/over-noupd1.md"
-out=$("$CR" --set holds="h" --file "$roles/over-noupd.md" 2>&1); rc=$?
+out=$("$CR" --create --set holds="h" --file "$roles/over-noupd.md" 2>&1); rc=$?
 # Byte-exact: the file minus the inserted updated: and syg_role: lines equals the pre-write file.
 [ $rc = 0 ] && grep -q '^updated: ' "$roles/over-noupd.md" \
   && grep -qx 'syg_role: true' "$roles/over-noupd.md" \
@@ -1026,7 +1031,7 @@ rm "$roles/cap.md" "$roles/over.md"
 # placeholder - (none), Nothing open. and _(nothing pending)_ replaced, section created in the
 # right place, duplicate not re-added, kept (added) date, --json reads back what/unblocks/added/due.
 today=$(date +%F)
-printf -- '---\nrole: "Need role"\nstatus: "working"\n---\n\n## Charter\nc\n\n## In Person\n- (none)\n' > "$roles/need.md"
+printf -- '---\nrole: "Need role"\nsyg_role: true\nstatus: "working"\n---\n\n## Charter\nc\n\n## In Person\n- (none)\n' > "$roles/need.md"
 # Missing ## Needs Owner is created before ## In Person.
 out=$("$CR" --need "Approve schema — unblocks migration" --due 2026-11-20 --file "$roles/need.md")
 grep -q "^- Approve schema — unblocks migration (due 2026-11-20) (added $today)$" "$roles/need.md" \
@@ -1052,7 +1057,7 @@ got=$("$CR" --json | jq -c '.roles[] | select(.file == "need.md") | [.needs[0], 
   && ok "--json reads back --need bullets with what/unblocks/added/due" || bad "--json need.md: $got"
 
 # Filler shapes `Nothing open.` and `_(nothing pending)_`, and section creation at end without final newline.
-printf -- '---\nrole: "Filler1"\n---\n\n## Needs Owner\nNothing open.\n\n## In Person\n_(nothing pending)_' > "$roles/filler.md"
+printf -- '---\nrole: "Filler1"\nsyg_role: true\n---\n\n## Needs Owner\nNothing open.\n\n## In Person\n_(nothing pending)_' > "$roles/filler.md"
 "$CR" --need "First need" --file "$roles/filler.md" >/dev/null
 "$CR" --need "First visit" --deck --file "$roles/filler.md" >/dev/null
 ! grep -qi 'nothing' "$roles/filler.md" && grep -q "^- First need (added $today)$" "$roles/filler.md" \
@@ -1060,7 +1065,7 @@ printf -- '---\nrole: "Filler1"\n---\n\n## Needs Owner\nNothing open.\n\n## In P
   && ok "--need replaces Nothing open. and _(nothing pending)_ and preserves no-final-newline" \
   || bad "filler replacement: $(cat "$roles/filler.md")"
 # Missing sections created at end when neither exists.
-printf -- '---\nrole: "NoSec"\n---\n\n## Charter\nc\n' > "$roles/filler.md"
+printf -- '---\nrole: "NoSec"\nsyg_role: true\n---\n\n## Charter\nc\n' > "$roles/filler.md"
 "$CR" --need "End need" --file "$roles/filler.md" >/dev/null
 "$CR" --need "End deck" --deck --file "$roles/filler.md" >/dev/null
 [ "$(grep '^## ' "$roles/filler.md" | paste -sd, -)" = "## Charter,## Needs Owner,## In Person" ] \
@@ -1072,6 +1077,7 @@ rm "$roles/need.md" "$roles/filler.md"
 cat > "$roles/done.md" <<'EOF'
 ---
 role: "Done role"
+syg_role: true
 status: "working"
 ---
 
@@ -1109,7 +1115,7 @@ rm "$roles/done.md"
 
 # 7. --note: appended inside Handoff not after Next, section created before Next, stamp format,
 # a two-Handoff file refused.
-printf -- '---\nrole: "Note role"\n---\n\n## Charter\nc\n\n## Next\n1. step\n' > "$roles/note.md"
+printf -- '---\nrole: "Note role"\nsyg_role: true\n---\n\n## Charter\nc\n\n## Next\n1. step\n' > "$roles/note.md"
 "$CR" --note "created handoff note" --file "$roles/note.md" >/dev/null
 [ "$(grep '^## ' "$roles/note.md" | paste -sd, -)" = "## Charter,## Handoff,## Next" ] \
   && grep -Eq '^- \*\*[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:\*\* created handoff note$' "$roles/note.md" \
@@ -1119,7 +1125,7 @@ printf -- '---\nrole: "Note role"\n---\n\n## Charter\nc\n\n## Next\n1. step\n' >
 [ "$(sed -n '/^## Next/,$p' "$roles/note.md")" = "$(printf '## Next\n1. step')" ] \
   && [ "$(grep -c 'handoff note' "$roles/note.md")" = 2 ] \
   && ok "--note appends inside Handoff before ## Next" || bad "--note append position: $(cat "$roles/note.md")"
-printf -- '---\nrole: "TwoH"\n---\n\n## Handoff (1)\n- a\n\n## Handoff (2)\n- b\n' > "$roles/note.md"
+printf -- '---\nrole: "TwoH"\nsyg_role: true\n---\n\n## Handoff (1)\n- a\n\n## Handoff (2)\n- b\n' > "$roles/note.md"
 before_note=$(cat "$roles/note.md")
 "$CR" --note "nope" --file "$roles/note.md" 2>/dev/null; rc=$?
 [ $rc = 1 ] && [ "$(cat "$roles/note.md")" = "$before_note" ] \
@@ -1127,7 +1133,7 @@ before_note=$(cat "$roles/note.md")
 rm "$roles/note.md"
 # --note with no Handoff section creates `## Handoff` before the exact `## Next` too: `## Next steps`
 # doesn't take it (and the blank-line rule above applies here as it does for --handoff).
-printf -- '---\nrole: "Note steps"\n---\n\n## Charter\nc\n\n## Next steps\n- step one\n\n## Next\n- real next\n' > "$roles/notesteps.md"
+printf -- '---\nrole: "Note steps"\nsyg_role: true\n---\n\n## Charter\nc\n\n## Next steps\n- step one\n\n## Next\n- real next\n' > "$roles/notesteps.md"
 "$CR" --note "steps note" --file "$roles/notesteps.md" >/dev/null
 note_line=$(grep -oE '^- \*\*[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:\*\* steps note$' "$roles/notesteps.md")
 [ "$(sed -n '/^## Next steps/,$p' "$roles/notesteps.md")" = "$(printf '## Next steps\n- step one\n\n## Handoff\n%s\n\n## Next\n- real next' "$note_line")" ] \
@@ -1135,7 +1141,7 @@ note_line=$(grep -oE '^- \*\*[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:\*\* steps note
 rm "$roles/notesteps.md"
 
 # 8. Combination: --set status= with --need and --note is one write; a refusal of any part writes nothing.
-printf -- '---\nrole: "Combo role"\nstatus: "old"\n---\n\n## Handoff\n- start\n\n## Next\n1. go\n' > "$roles/combo.md"
+printf -- '---\nrole: "Combo role"\nsyg_role: true\nstatus: "old"\n---\n\n## Handoff\n- start\n\n## Next\n1. go\n' > "$roles/combo.md"
 out=$("$CR" --set status="new status" --need "Combo ask — unblocks ship" --note "combo checkpoint" --file "$roles/combo.md"); rc=$?
 [ $rc = 0 ] && [ "$(wc -l <<< "$out")" = 1 ] \
   && grep -q '^status: "new status"$' "$roles/combo.md" \
@@ -1148,7 +1154,7 @@ before_combo=$(cat "$roles/combo.md")
 [ $rc = 1 ] && [ "$(cat "$roles/combo.md")" = "$before_combo" ] \
   && ok "combined write is atomic: refusal of one part writes nothing" || bad "combo partial write: rc=$rc $(cat "$roles/combo.md")"
 # The cap refuses the whole combined write too: the status and the note don't land without the need.
-{ printf -- '---\nrole: "Combo role"\nstatus: "old"\n---\n\n## Handoff\n- start\n'; head -c 8400 /dev/zero | tr '\0' 'x'; printf '\n'; } > "$roles/combo.md"
+{ printf -- '---\nrole: "Combo role"\nsyg_role: true\nstatus: "old"\n---\n\n## Handoff\n- start\n'; head -c 8400 /dev/zero | tr '\0' 'x'; printf '\n'; } > "$roles/combo.md"
 before_combo=$(cat "$roles/combo.md")
 out=$("$CR" --set status="should not land" --note "$(head -c 400 /dev/zero | tr '\0' 'y')" --need "should not land" --file "$roles/combo.md" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q 'refused, nothing written' <<< "$out" && [ "$(cat "$roles/combo.md")" = "$before_combo" ] \
@@ -1156,7 +1162,7 @@ out=$("$CR" --set status="should not land" --note "$(head -c 400 /dev/zero | tr 
 rm "$roles/combo.md"
 
 # An unclosed fence stops the writes that find a section; a checkpoint or a park still gets through.
-printf -- '---\nrole: "Open fence"\nstatus: "old"\n---\n\n## Charter\n```\nnever closed\n\n## Needs Owner\n- real ask\n' > "$roles/openf.md"
+printf -- '---\nrole: "Open fence"\nsyg_role: true\nstatus: "old"\n---\n\n## Charter\n```\nnever closed\n\n## Needs Owner\n- real ask\n' > "$roles/openf.md"
 before_fence=$(cat "$roles/openf.md")
 for args in '--need|x' '--need-done|real' '--note|x'; do
     out=$("$CR" "${args%|*}" "${args#*|}" --file "$roles/openf.md" 2>&1); rc=$?
@@ -1173,11 +1179,11 @@ rm "$roles/openf.md"
 
 # Filler set off by blank lines leaves one blank before the next section, not two; filler that is
 # the file's last line doesn't trip the removal.
-printf -- '---\nrole: "Filler"\n---\n\n## Needs Owner\n\nNothing open.\n\n## Handoff\n- h\n' > "$roles/fill.md"
+printf -- '---\nrole: "Filler"\nsyg_role: true\n---\n\n## Needs Owner\n\nNothing open.\n\n## Handoff\n- h\n' > "$roles/fill.md"
 "$CR" --need "Ask" --file "$roles/fill.md" >/dev/null; rc=$?
 [ $rc = 0 ] && [ "$(sed -n '/^## Needs Owner/,$p' "$roles/fill.md")" = "$(printf '## Needs Owner\n- Ask (added %s)\n\n## Handoff\n- h' "$today")" ] \
   && ok "--need: filler between blanks leaves a single blank" || bad "filler blanks: rc=$rc $(sed -n '/^## Needs Owner/,$p' "$roles/fill.md")"
-printf -- '---\nrole: "Filler"\n---\n\n## Needs Owner\n\n- (none)' > "$roles/fill.md"
+printf -- '---\nrole: "Filler"\nsyg_role: true\n---\n\n## Needs Owner\n\n- (none)' > "$roles/fill.md"
 "$CR" --need "Ask" --file "$roles/fill.md" >/dev/null; rc=$?
 [ $rc = 0 ] && [ "$(sed -n '/^## Needs Owner/,$p' "$roles/fill.md")" = "$(printf '## Needs Owner\n- Ask (added %s)' "$today")" ] \
   && ok "--need: filler as the file's last line" || bad "filler at EOF: rc=$rc $(sed -n '/^## Needs Owner/,$p' "$roles/fill.md")"
@@ -1186,7 +1192,7 @@ rm "$roles/fill.md"
 
 # 9. A repeated verb, --due without --need, multi-line text, a bad date, and an unknown flag each
 # exit 2 with the file unchanged; --help exits 0.
-printf -- '---\nrole: "Err role"\nstatus: "clean"\n---\n\n## Needs Owner\n- existing (added 2026-10-01)\n' > "$roles/err.md"
+printf -- '---\nrole: "Err role"\nsyg_role: true\nstatus: "clean"\n---\n\n## Needs Owner\n- existing (added 2026-10-01)\n' > "$roles/err.md"
 before_err=$(cat "$roles/err.md")
 check_exit2() {
     local label=$1; shift
@@ -1257,11 +1263,11 @@ rm "$roles/size.md"
 
 # 12. --next: appends into existing Next, creates Next before Needs Owner when absent, refuses multi-line
 # with exit 2, combines with --note in one call.
-printf -- '---\nrole: "Next role"\n---\n\n## Charter\nc\n\n## Next\n- first step\n\n## Needs Owner\n- ask\n' > "$roles/next.md"
+printf -- '---\nrole: "Next role"\nsyg_role: true\n---\n\n## Charter\nc\n\n## Next\n- first step\n\n## Needs Owner\n- ask\n' > "$roles/next.md"
 "$CR" --next "- second step" --file "$roles/next.md" >/dev/null; rc=$?
 [ $rc = 0 ] && [ "$(sed -n '/^## Next/,/^## Needs Owner/p' "$roles/next.md")" = "$(printf '## Next\n- first step\n- second step\n\n## Needs Owner')" ] \
   && ok "--next strips leading '- ' and appends into existing ## Next" || bad "--next append: $(cat "$roles/next.md")"
-printf -- '---\nrole: "Next role"\n---\n\n## Charter\nc\n\n## Needs Owner\n- ask\n' > "$roles/next.md"
+printf -- '---\nrole: "Next role"\nsyg_role: true\n---\n\n## Charter\nc\n\n## Needs Owner\n- ask\n' > "$roles/next.md"
 "$CR" --next "created step" --file "$roles/next.md" >/dev/null; rc=$?
 [ $rc = 0 ] && [ "$(grep '^## ' "$roles/next.md" | paste -sd, -)" = "## Charter,## Next,## Needs Owner" ] \
   && grep -q '^- created step$' "$roles/next.md" \
@@ -1277,7 +1283,7 @@ before_next=$(cat "$roles/next.md")
 rm "$roles/next.md"
 # (due diligence) prose is accepted with one stderr note; an inline (due YYYY-MM-DD) tag is still refused.
 next_note="$home/next-note.md"
-printf -- '---\nrole: "Next note role"\n---\n\n## Charter\nc\n\n## Next\n- first step\n\n## Needs Owner\n- ask\n' > "$next_note"
+printf -- '---\nrole: "Next note role"\nsyg_role: true\n---\n\n## Charter\nc\n\n## Next\n- first step\n\n## Needs Owner\n- ask\n' > "$next_note"
 cp "$next_note" "$home/next-note.before"
 "$CR" --next "Finish vendor review (due diligence)" --file "$next_note" >/dev/null 2>"$home/next-note.err"; rc=$?
 [ $rc = 0 ] && grep -qxF -- '- Finish vendor review (due diligence)' "$next_note" \
@@ -1291,7 +1297,7 @@ cp "$next_note" "$home/next-note.before"
 # 13. --stamp: status derived from the first ## Next bullet (verbatim, both stamps bumped, derived
 # text echoed); placeholder bullets skipped; 120-char whitespace-boundary truncation; refusals (no Next
 # bullet, status= on the same call) leave the file unchanged; --holds combines in one write.
-printf -- '---\nmetadata:\n  role: "Stamp role"\n  status: "old"\n  updated: 2026-01-01 00:00\n  status_at: 2026-01-01 00:00\n---\n\n## Charter\n- charter bit\n\n## Handoff\n- note\n\n## Next\n- **WIP:** finishing the parser (due 2026-12-05)\n- second, not first\n' > "$roles/stamp.md"
+printf -- '---\nmetadata:\n  role: "Stamp role"\n  syg_role: true\n  status: "old"\n  updated: 2026-01-01 00:00\n  status_at: 2026-01-01 00:00\n---\n\n## Charter\n- charter bit\n\n## Handoff\n- note\n\n## Next\n- **WIP:** finishing the parser (due 2026-12-05)\n- second, not first\n' > "$roles/stamp.md"
 out=$("$CR" --stamp --file "$roles/stamp.md"); rc=$?
 [ $rc = 0 ] && ok "--stamp exits 0" || bad "--stamp rc: $rc ($out)"
 grep -qxF '  status: "**WIP:** finishing the parser (due 2026-12-05)"' "$roles/stamp.md" \
@@ -1306,35 +1312,35 @@ stamp_upd=$(sed -n 's/^  updated: //p' "$roles/stamp.md"); stamp_at=$(sed -n 's/
 grep -q 'status set from Next: \*\*WIP:\*\* finishing the parser (due 2026-12-05)' <<< "$out" \
   && ok "--stamp echoes the derived text on the size line" || bad "--stamp output line: $out"
 # A placeholder first bullet is skipped, not derived ("(none)" is not a status).
-printf -- '---\nrole: "Stamp ph"\nstatus: "old"\n---\n\n## Next\n- (none)\n- the live task\n' > "$roles/stamp-ph.md"
+printf -- '---\nrole: "Stamp ph"\nsyg_role: true\nstatus: "old"\n---\n\n## Next\n- (none)\n- the live task\n' > "$roles/stamp-ph.md"
 "$CR" --stamp --file "$roles/stamp-ph.md" >/dev/null
 grep -qx 'status: "the live task"' "$roles/stamp-ph.md" \
   && ok "--stamp skips a placeholder first bullet" || bad "--stamp placeholder: $(grep '^status:' "$roles/stamp-ph.md")"
 rm "$roles/stamp-ph.md"
 # Numbered ("1. ", "2) ") and star ("* ") items count as Next items too (TASK-485), so a Next written
 # that way still derives its status. Each row uses its own small file.
-printf -- '---\nrole: "Stamp num"\n---\n\n## Next\n1. first numbered task\n2. second\n' > "$roles/stamp-num.md"
+printf -- '---\nrole: "Stamp num"\nsyg_role: true\n---\n\n## Next\n1. first numbered task\n2. second\n' > "$roles/stamp-num.md"
 "$CR" --stamp --file "$roles/stamp-num.md" >/dev/null
 grep -qx 'status: "first numbered task"' "$roles/stamp-num.md" \
   && ok "--stamp reads a numbered-only Next" || bad "--stamp numbered: $(grep '^status:' "$roles/stamp-num.md")"
 rm "$roles/stamp-num.md"
-printf -- '---\nrole: "Stamp mix"\n---\n\n## Next\n1. numbered first\n- dash second\n' > "$roles/stamp-mix.md"
+printf -- '---\nrole: "Stamp mix"\nsyg_role: true\n---\n\n## Next\n1. numbered first\n- dash second\n' > "$roles/stamp-mix.md"
 "$CR" --stamp --file "$roles/stamp-mix.md" >/dev/null
 grep -qx 'status: "numbered first"' "$roles/stamp-mix.md" \
   && ok "--stamp takes a numbered item before a later dash bullet" || bad "--stamp mixed: $(grep '^status:' "$roles/stamp-mix.md")"
 rm "$roles/stamp-mix.md"
-printf -- '---\nrole: "Stamp star"\n---\n\n## Next\n* star task (added 2026-01-02)\n' > "$roles/stamp-star.md"
+printf -- '---\nrole: "Stamp star"\nsyg_role: true\n---\n\n## Next\n* star task (added 2026-01-02)\n' > "$roles/stamp-star.md"
 "$CR" --stamp --file "$roles/stamp-star.md" >/dev/null
 grep -qx 'status: "star task"' "$roles/stamp-star.md" \
   && ok "--stamp reads a star bullet and drops its (added …) tag" || bad "--stamp star: $(grep '^status:' "$roles/stamp-star.md")"
 rm "$roles/stamp-star.md"
-printf -- '---\nrole: "Stamp numph"\n---\n\n## Next\n1. (none)\n2. the real one\n' > "$roles/stamp-numph.md"
+printf -- '---\nrole: "Stamp numph"\nsyg_role: true\n---\n\n## Next\n1. (none)\n2. the real one\n' > "$roles/stamp-numph.md"
 "$CR" --stamp --file "$roles/stamp-numph.md" >/dev/null
 grep -qx 'status: "the real one"' "$roles/stamp-numph.md" \
   && ok "--stamp skips a numbered placeholder" || bad "--stamp numbered placeholder: $(grep '^status:' "$roles/stamp-numph.md")"
 rm "$roles/stamp-numph.md"
 # Truncation: >120 chars cut on a whitespace boundary with `…` ("word " * 30 = 150 chars; 24 whole words fit).
-printf -- '---\nrole: "Stamp trunc"\n---\n\n## Next\n- %s\n' "$(printf 'word %.0s' $(seq 30))tail" > "$roles/stamp-trunc.md"
+printf -- '---\nrole: "Stamp trunc"\nsyg_role: true\n---\n\n## Next\n- %s\n' "$(printf 'word %.0s' $(seq 30))tail" > "$roles/stamp-trunc.md"
 out=$("$CR" --stamp --file "$roles/stamp-trunc.md")
 want_trunc="$(printf 'word %.0s' $(seq 24))"; want_trunc="${want_trunc% }…"
 grep -qx "status: \"$want_trunc\"" "$roles/stamp-trunc.md" \
@@ -1342,14 +1348,14 @@ grep -qx "status: \"$want_trunc\"" "$roles/stamp-trunc.md" \
 rm "$roles/stamp-trunc.md"
 # A padded 130-char first word: leading padding is stripped at derivation, so the cut keeps the
 # word and the ellipsis — never a bare "…" (the whitespace-boundary back-off finds only padding spaces).
-printf -- '---\nrole: "Stamp pad"\n---\n\n## Next\n-   %s\n' "$(printf 'x%.0s' $(seq 130))" > "$roles/stamp-pad.md"
+printf -- '---\nrole: "Stamp pad"\nsyg_role: true\n---\n\n## Next\n-   %s\n' "$(printf 'x%.0s' $(seq 130))" > "$roles/stamp-pad.md"
 "$CR" --stamp --file "$roles/stamp-pad.md" >/dev/null
 want_pad="$(printf 'x%.0s' $(seq 120))…"
 grep -qx "status: \"$want_pad\"" "$roles/stamp-pad.md" \
   && ok "--stamp strips leading padding before the whitespace-boundary cut (no bare-… status)" || bad "--stamp padding: $(grep '^status:' "$roles/stamp-pad.md")"
 rm "$roles/stamp-pad.md"
 # Trailing padding is stripped with the leading: the derived status is the trimmed text.
-printf -- '---\nrole: "Stamp trail"\n---\n\n## Next\n- the live task   \n' > "$roles/stamp-t.md"
+printf -- '---\nrole: "Stamp trail"\nsyg_role: true\n---\n\n## Next\n- the live task   \n' > "$roles/stamp-t.md"
 "$CR" --stamp --file "$roles/stamp-t.md" >/dev/null
 grep -qx 'status: "the live task"' "$roles/stamp-t.md" \
   && ok "--stamp strips trailing padding from the derived status" || bad "--stamp trailing: $(grep '^status:' "$roles/stamp-t.md")"
@@ -1357,38 +1363,38 @@ rm "$roles/stamp-t.md"
 # A tab counts as a boundary like a space: the 120-char cut keeps whole words on both sides of it
 # ("first " + 114 x's = 120 chars, tab at the cut, "more" is not partially kept).
 bullet_tab="first $(printf 'x%.0s' $(seq 114))"$'\t'"more"
-printf -- '---\nrole: "Stamp tab"\n---\n\n## Next\n- %s\n' "$bullet_tab" > "$roles/stamp-tab.md"
+printf -- '---\nrole: "Stamp tab"\nsyg_role: true\n---\n\n## Next\n- %s\n' "$bullet_tab" > "$roles/stamp-tab.md"
 "$CR" --stamp --file "$roles/stamp-tab.md" >/dev/null
 want_tab="first $(printf 'x%.0s' $(seq 114))"
 grep -qx "status: \"$want_tab…\"" "$roles/stamp-tab.md" \
   && ok "--stamp treats a tab as a truncation boundary (whole words both sides)" || bad "--stamp tab: $(grep '^status:' "$roles/stamp-tab.md")"
 rm "$roles/stamp-tab.md"
 # Refusals: no ## Next section, an empty Next, and a placeholder-only Next each exit 1 unchanged.
-printf -- '---\nrole: "Stamp none"\nstatus: "keep"\n---\n\n## Charter\nc\n' > "$roles/stamp-none.md"
+printf -- '---\nrole: "Stamp none"\nsyg_role: true\nstatus: "keep"\n---\n\n## Charter\nc\n' > "$roles/stamp-none.md"
 before_stamp=$(cat "$roles/stamp-none.md")
 err=$("$CR" --stamp --file "$roles/stamp-none.md" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q 'no Next bullet to derive status from' <<< "$err" && grep -q 'use claude-role --set status=' <<< "$err" \
   && [ "$(cat "$roles/stamp-none.md")" = "$before_stamp" ] \
   && ok "--stamp refuses a file with no ## Next section (exit 1, names --set status=, file unchanged)" \
   || bad "--stamp no-Next: rc=$rc err=[$err] file=$(cat "$roles/stamp-none.md")"
-printf -- '---\nrole: "Stamp empty"\n---\n\n## Next\n' > "$roles/stamp-empty.md"
+printf -- '---\nrole: "Stamp empty"\nsyg_role: true\n---\n\n## Next\n' > "$roles/stamp-empty.md"
 err=$("$CR" --stamp --file "$roles/stamp-empty.md" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q 'no Next bullet' <<< "$err" \
   && ok "--stamp refuses an empty ## Next" || bad "--stamp empty Next: rc=$rc err=[$err]"
 # An empty first ## Next refuses and leaves the file unchanged; `## Next steps` is not taken as ## Next.
-printf -- '---\nrole: "Stamp empty2"\n---\n\n## Next\n' > "$roles/stamp-empty2.md"
+printf -- '---\nrole: "Stamp empty2"\nsyg_role: true\n---\n\n## Next\n' > "$roles/stamp-empty2.md"
 before_empty2=$(cat "$roles/stamp-empty2.md")
 err=$("$CR" --stamp --file "$roles/stamp-empty2.md" 2>&1); rc=$?
 [ $rc = 1 ] && [ "$(cat "$roles/stamp-empty2.md")" = "$before_empty2" ] \
   && ok "--stamp refuses an empty ## Next and leaves the file unchanged" || bad "--stamp empty Next unchanged: rc=$rc err=[$err]"
 rm "$roles/stamp-empty2.md"
-printf -- '---\nrole: "Stamp steps"\n---\n\n## Next steps\n- step one\n' > "$roles/stamp-steps.md"
+printf -- '---\nrole: "Stamp steps"\nsyg_role: true\n---\n\n## Next steps\n- step one\n' > "$roles/stamp-steps.md"
 before_steps=$(cat "$roles/stamp-steps.md")
 err=$("$CR" --stamp --file "$roles/stamp-steps.md" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q 'no Next bullet' <<< "$err" && [ "$(cat "$roles/stamp-steps.md")" = "$before_steps" ] \
   && ok "--stamp does not take ## Next steps as ## Next (refuses, file unchanged)" || bad "--stamp Next steps: rc=$rc err=[$err]"
 rm "$roles/stamp-steps.md"
-printf -- '---\nrole: "Stamp fill"\n---\n\n## Next\n- (none)\n' > "$roles/stamp-fill.md"
+printf -- '---\nrole: "Stamp fill"\nsyg_role: true\n---\n\n## Next\n- (none)\n' > "$roles/stamp-fill.md"
 err=$("$CR" --stamp --file "$roles/stamp-fill.md" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q 'no Next bullet' <<< "$err" \
   && ok "--stamp refuses a placeholder-only ## Next" || bad "--stamp placeholder-only: rc=$rc err=[$err]"
@@ -1401,7 +1407,7 @@ err=$("$CR" --stamp status="x" --file "$roles/stamp.md" 2>&1); rc=$?
 rm "$roles/stamp.md"
 # Mutual exclusion is order-independent, and the conflict is refused before the file is resolved
 # (a missing file still names the conflict, not file-not-found).
-printf -- '---\nrole: "Stamp rev"\n---\n\n## Next\n- the live task\n' > "$roles/stamp-r.md"
+printf -- '---\nrole: "Stamp rev"\nsyg_role: true\n---\n\n## Next\n- the live task\n' > "$roles/stamp-r.md"
 err=$("$CR" --set status="x" --stamp --file "$roles/stamp-r.md" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q 'drop status=, or drop --stamp' <<< "$err" \
   && ok "--stamp + status= refuses in either argument order" || bad "--stamp reverse order: rc=$rc err=[$err]"
@@ -1410,14 +1416,14 @@ err=$("$CR" --stamp status="x" --file "$roles/absent-stamp.md" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q 'drop status=, or drop --stamp' <<< "$err" \
   && ok "--stamp + status= is refused before the file is resolved" || bad "--stamp conflict ordering: rc=$rc err=[$err]"
 # --holds combines atomically with --stamp in one write.
-printf -- '---\nrole: "Stamp holds"\nstatus: "old"\n---\n\n## Next\n- the live task\n' > "$roles/stamp-h.md"
+printf -- '---\nrole: "Stamp holds"\nsyg_role: true\nstatus: "old"\n---\n\n## Next\n- the live task\n' > "$roles/stamp-h.md"
 out=$("$CR" --stamp --holds "held thing" --file "$roles/stamp-h.md"); rc=$?
 [ $rc = 0 ] && grep -qx 'status: "the live task"' "$roles/stamp-h.md" && grep -qx 'holds: "held thing"' "$roles/stamp-h.md" \
   && ok "--stamp --holds writes status and holds in one pass" || bad "--stamp --holds: rc=$rc out=$out $(cat "$roles/stamp-h.md")"
 rm "$roles/stamp-h.md"
 # --stamp --next: derivation reads the on-disk Next (the bullet as it stands on disk), and the
 # --next edit still applies in the same write.
-printf -- '---\nrole: "Stamp nx"\n---\n\n## Next\n- the live task\n' > "$roles/stamp-nx.md"
+printf -- '---\nrole: "Stamp nx"\nsyg_role: true\n---\n\n## Next\n- the live task\n' > "$roles/stamp-nx.md"
 out=$("$CR" --stamp --next "newer task" --file "$roles/stamp-nx.md"); rc=$?
 grep -qx 'status: "the live task"' "$roles/stamp-nx.md" && grep -q -- '- newer task' "$roles/stamp-nx.md" \
   && ok "--stamp --next stamps the on-disk bullet and still appends the new one" \
@@ -1426,7 +1432,7 @@ rm "$roles/stamp-nx.md"
 # A truncating stamp still reports the true rendered size: the size line's N equals --size's N
 # (the truncation block must not clobber the module-global preamble `head` the accounting reads;
 # no due markers on the bullet, so the two measures agree exactly).
-printf -- '---\nrole: "Stamp size"\n---\n\n## Next\n- %s\n' "$(printf 'word %.0s' $(seq 30))tail" > "$roles/stamp-size.md"
+printf -- '---\nrole: "Stamp size"\nsyg_role: true\n---\n\n## Next\n- %s\n' "$(printf 'word %.0s' $(seq 30))tail" > "$roles/stamp-size.md"
 n_stamp=$(out=$("$CR" --stamp --file "$roles/stamp-size.md"); sed -E 's/^[^:]*: ([0-9]+)\/10000.*/\1/' <<< "$out")
 n_size=$("$CR" --size --file "$roles/stamp-size.md" | sed -E 's/^[^:]*: ([0-9]+)\/10000.*/\1/')
 [ -n "$n_stamp" ] && [ "$n_stamp" = "$n_size" ] \
@@ -1434,7 +1440,7 @@ n_size=$("$CR" --size --file "$roles/stamp-size.md" | sed -E 's/^[^:]*: ([0-9]+)
   || bad "--stamp size accounting: stamp=[$n_stamp] size=[$n_size]"
 rm "$roles/stamp-size.md"
 # An unclosed fence above ## Next is refused by name, not as a missing bullet.
-printf -- '---\nrole: "Stamp fence"\n---\n\n## Charter\n```\nunclosed\n\n## Next\n- the live task\n' > "$roles/stamp-fence.md"
+printf -- '---\nrole: "Stamp fence"\nsyg_role: true\n---\n\n## Charter\n```\nunclosed\n\n## Next\n- the live task\n' > "$roles/stamp-fence.md"
 err=$("$CR" --stamp --file "$roles/stamp-fence.md" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q 'unclosed code fence' <<< "$err" \
   && ok "--stamp names an unclosed fence instead of a missing bullet" || bad "--stamp fence: rc=$rc err=[$err]"
@@ -1461,27 +1467,27 @@ grep -qF 'Never commit role-file stamps yourself' <<< "$out" \
 grep -qF 'only what a fresh session needs to resume' <<< "$out" \
   && ok "preamble carries the handoff discipline bullet" || bad "preamble handoff-discipline bullet missing"
 # A fenced line that looks like a bullet is not a Next bullet; the real bullet after the fence is.
-printf -- '---\nrole: "Stamp fence2"\n---\n\n## Next\n```sh\n- fenced example\n```\n\n- the real live task\n' > "$roles/stamp-f2.md"
+printf -- '---\nrole: "Stamp fence2"\nsyg_role: true\n---\n\n## Next\n```sh\n- fenced example\n```\n\n- the real live task\n' > "$roles/stamp-f2.md"
 "$CR" --stamp --file "$roles/stamp-f2.md" >/dev/null
 grep -qx 'status: "the real live task"' "$roles/stamp-f2.md" \
   && ok "--stamp skips a fenced bullet-lookalike and takes the bullet after the fence" \
   || bad "--stamp fenced: $(grep '^status:' "$roles/stamp-f2.md")"
 rm "$roles/stamp-f2.md"
 # A trailing (added YYYY-MM-DD) tag is bookkeeping, dropped from the derived status; (due …) stays.
-printf -- '---\nrole: "Stamp added"\n---\n\n## Next\n- write the spec (added 2026-12-01)\n' > "$roles/stamp-add.md"
+printf -- '---\nrole: "Stamp added"\nsyg_role: true\n---\n\n## Next\n- write the spec (added 2026-12-01)\n' > "$roles/stamp-add.md"
 "$CR" --stamp --file "$roles/stamp-add.md" >/dev/null
 grep -qx 'status: "write the spec"' "$roles/stamp-add.md" \
   && ok "--stamp drops a trailing (added …) tag from the derived status" \
   || bad "--stamp added-tag: $(grep '^status:' "$roles/stamp-add.md")"
 rm "$roles/stamp-add.md"
-printf -- '---\nrole: "Stamp adddue"\n---\n\n## Next\n- review the draft (due 2026-12-05) (added 2026-12-01)\n' > "$roles/stamp-ad.md"
+printf -- '---\nrole: "Stamp adddue"\nsyg_role: true\n---\n\n## Next\n- review the draft (due 2026-12-05) (added 2026-12-01)\n' > "$roles/stamp-ad.md"
 "$CR" --stamp --file "$roles/stamp-ad.md" >/dev/null
 grep -qx 'status: "review the draft (due 2026-12-05)"' "$roles/stamp-ad.md" \
   && ok "--stamp keeps (due …) while dropping the (added …) tag" \
   || bad "--stamp add+due: $(grep '^status:' "$roles/stamp-ad.md")"
 rm "$roles/stamp-ad.md"
 # Duplicate write flags refuse with the file untouched (--stamp twice, --holds twice).
-printf -- '---\nrole: "Stamp dup"\n---\n\n## Next\n- the live task\n' > "$roles/stamp-dup.md"
+printf -- '---\nrole: "Stamp dup"\nsyg_role: true\n---\n\n## Next\n- the live task\n' > "$roles/stamp-dup.md"
 before_dup=$(cat "$roles/stamp-dup.md")
 err=$("$CR" --stamp --stamp --file "$roles/stamp-dup.md" 2>&1); rc=$?
 [ $rc = 2 ] && grep -q -- '--stamp given more than once' <<< "$err" && [ "$(cat "$roles/stamp-dup.md")" = "$before_dup" ] \
@@ -1494,7 +1500,7 @@ err=$("$CR" --stamp --holds 2>&1); rc=$?
   && ok "--holds without TEXT refuses (exit 2)" || bad "--holds no-operand: rc=$rc err=[$err]"
 rm "$roles/stamp-dup.md"
 # --holds TEXT and holds= on one call set the same field: contradiction, refused (exit 1), file untouched.
-printf -- '---\nrole: "Stamp clash"\nholds: "old"\n---\n\n## Next\n- the live task\n' > "$roles/stamp-clash.md"
+printf -- '---\nrole: "Stamp clash"\nsyg_role: true\nholds: "old"\n---\n\n## Next\n- the live task\n' > "$roles/stamp-clash.md"
 before_clash=$(cat "$roles/stamp-clash.md")
 err=$("$CR" --stamp holds="x" --holds "y" --file "$roles/stamp-clash.md" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q 'set the same field' <<< "$err" && [ "$(cat "$roles/stamp-clash.md")" = "$before_clash" ] \
@@ -1502,7 +1508,7 @@ err=$("$CR" --stamp holds="x" --holds "y" --file "$roles/stamp-clash.md" 2>&1); 
   || bad "--holds clash: rc=$rc err=[$err] file=$(cat "$roles/stamp-clash.md")"
 rm "$roles/stamp-clash.md"
 # --set --holds TEXT without --stamp is the documented combination: holds set, exit 0.
-printf -- '---\nrole: "Stamp seth"\n---\n\n## Charter\nbit\n' > "$roles/stamp-seth.md"
+printf -- '---\nrole: "Stamp seth"\nsyg_role: true\n---\n\n## Charter\nbit\n' > "$roles/stamp-seth.md"
 out=$("$CR" --set --holds "the holds text" --file "$roles/stamp-seth.md"); rc=$?
 [ $rc = 0 ] && grep -qx 'holds: "the holds text"' "$roles/stamp-seth.md" \
   && ok "--set --holds TEXT (no --stamp) writes holds alone" || bad "--set --holds: rc=$rc out=$out $(cat "$roles/stamp-seth.md")"
@@ -1521,13 +1527,13 @@ for verb in set stamp handoff need need-done note next; do
     f="$roles/mark-$verb.md"
     printf -- '---\nrole: "Mark %s"\nstatus: "old"\n---\n\n## Handoff\n- start\n\n## Next\n- live task\n\n## Needs Owner\n- open item (added 2026-10-01)\n' "$verb" > "$f"
     case "$verb" in
-        set)       "$CR" --set status="new" --file "$f" >/dev/null ;;
-        stamp)     "$CR" --stamp --file "$f" >/dev/null ;;
-        handoff)   printf '## Handoff\n- swapped\n' > "$home/mark-h.md"; "$CR" --set --handoff "$home/mark-h.md" --file "$f" >/dev/null ;;
-        need)      "$CR" --need "fresh ask" --file "$f" >/dev/null ;;
-        need-done) "$CR" --need-done "open item" --file "$f" >/dev/null ;;
-        note)      "$CR" --note "quick note" --file "$f" >/dev/null ;;
-        next)      "$CR" --next "follow-up" --file "$f" >/dev/null ;;
+        set)       "$CR" --create --set status="new" --file "$f" >/dev/null ;;
+        stamp)     "$CR" --create --stamp --file "$f" >/dev/null ;;
+        handoff)   printf '## Handoff\n- swapped\n' > "$home/mark-h.md"; "$CR" --create --set --handoff "$home/mark-h.md" --file "$f" >/dev/null ;;
+        need)      "$CR" --create --need "fresh ask" --file "$f" >/dev/null ;;
+        need-done) "$CR" --create --need-done "open item" --file "$f" >/dev/null ;;
+        note)      "$CR" --create --note "quick note" --file "$f" >/dev/null ;;
+        next)      "$CR" --create --next "follow-up" --file "$f" >/dev/null ;;
     esac
     rc=$?
     [ $rc = 0 ] && grep -qx 'syg_role: true' "$f" && [ "$(grep -c '^syg_role:' "$f")" = 1 ] \
@@ -1539,14 +1545,14 @@ rm -f "$home/mark-h.md"
 
 # 14.2 Nested metadata: indent, stray duplicate drop, and wrong-value normalization.
 printf -- '---\nmetadata:\n  role: "Nested Mark"\n  status: "idle"\n---\n\n## Charter\nc\n' > "$roles/mark-nest.md"
-"$CR" --set status="active" --file "$roles/mark-nest.md" >/dev/null; rc=$?
+"$CR" --create --set status="active" --file "$roles/mark-nest.md" >/dev/null; rc=$?
 [ $rc = 0 ] && grep -qx '  syg_role: true' "$roles/mark-nest.md" && ! grep -q '^syg_role:' "$roles/mark-nest.md" \
   && ok "write path stamps syg_role: true at nested role: indent" \
   || bad "nested marker: rc=$rc $(cat "$roles/mark-nest.md")"
 rm -f "$roles/mark-nest.md"
 
 printf -- '---\nmetadata:\n  role: "Sibling Set"\n  status: "idle"\ntags:\n  - a\n---\n\n## Charter\nc\n' > "$roles/mark-sib.md"
-"$CR" --set status="active" --file "$roles/mark-sib.md" >/dev/null; rc=$?
+"$CR" --create --set status="active" --file "$roles/mark-sib.md" >/dev/null; rc=$?
 sib_ln_role=$(awk '/^  role: "Sibling Set"$/{print NR; exit}' "$roles/mark-sib.md")
 sib_ln_mark=$(awk '/^  syg_role: true$/{print NR; exit}' "$roles/mark-sib.md")
 sib_ln_tags=$(awk '/^tags:$/{print NR; exit}' "$roles/mark-sib.md")
@@ -1557,7 +1563,7 @@ sib_ln_tags=$(awk '/^tags:$/{print NR; exit}' "$roles/mark-sib.md")
 rm -f "$roles/mark-sib.md"
 
 printf -- '---\nsyg_role: false\nmetadata:\n  role: "Stray Mark"\n  status: "idle"\n  syg_role: "true"\n---\n\n## Charter\nc\n' > "$roles/mark-stray.md"
-"$CR" --set status="clean" --file "$roles/mark-stray.md" >/dev/null; rc=$?
+"$CR" --create --set status="clean" --file "$roles/mark-stray.md" >/dev/null; rc=$?
 [ $rc = 0 ] && [ "$(grep -c 'syg_role:' "$roles/mark-stray.md")" = 1 ] \
   && grep -qx '  syg_role: true' "$roles/mark-stray.md" \
   && ok "write path drops stray syg_role: duplicate and normalizes wrong value to bare true" \
@@ -1574,24 +1580,54 @@ open(path, "w").write(
     f'## Charter\n{"c" * 500}\n\n## Handoff\n{"h" * 6300}\n\n## Next\n{"n" * 2200}\n'
 )
 PY
-out=$("$CR" --set holds="h" --file "$roles/mark-over.md" 2>&1); rc=$?
+out=$("$CR" --create --set holds="h" --file "$roles/mark-over.md" 2>&1); rc=$?
 [ $rc = 0 ] && grep -qx 'syg_role: true' "$roles/mark-over.md" && ! grep -qx 'syg_role: 1' "$roles/mark-over.md" \
   && ok "over-cap file with malformed syg_role: 1 normalizes to syg_role: true without cap refusal" \
   || bad "over-cap malformed syg_role: rc=$rc out=$out"
 rm -f "$roles/mark-over.md"
 
-# 14.3 Non-role files (absent role: or empty role: "") are NOT stamped on write.
-printf -- '---\ntitle: "Just notes"\nstatus: "draft"\n---\n\n## Notes\nhello\n' > "$roles/nonrole-abs.md"
-"$CR" --set status="updated" --file "$roles/nonrole-abs.md" >/dev/null; rc=$?
-[ $rc = 0 ] && ! grep -q 'syg_role' "$roles/nonrole-abs.md" \
-  && ok "write path does not stamp syg_role on frontmatter without role:" \
-  || bad "nonrole absent role:: rc=$rc $(cat "$roles/nonrole-abs.md")"
-printf -- '---\nrole: ""\nstatus: "draft"\n---\n\n## Notes\nhello\n' > "$roles/nonrole-emp.md"
-"$CR" --set status="updated" --file "$roles/nonrole-emp.md" >/dev/null; rc=$?
-[ $rc = 0 ] && ! grep -q 'syg_role' "$roles/nonrole-emp.md" \
-  && ok "write path does not stamp syg_role when role: is empty" \
-  || bad "nonrole empty role:: rc=$rc $(cat "$roles/nonrole-emp.md")"
-rm -f "$roles/nonrole-abs.md" "$roles/nonrole-emp.md"
+# 14.3 A write to a file not marked `syg_role: true` is refused, bytes unchanged; --create marks a file
+# that has a role: value and is refused for one that has none.
+mk_unmarked() {   # mk_unmarked KIND FILE
+    case "$1" in
+        absent)  printf -- '---\nrole: "Notes"\nstatus: "draft"\n---\n\n## Handoff\n- seed\n' > "$2" ;;
+        false)   printf -- '---\nrole: "Notes"\nsyg_role: false\n---\n\n## Handoff\n- seed\n' > "$2" ;;
+        quoted)  printf -- '---\nrole: "Notes"\nsyg_role: "true"\n---\n\n## Handoff\n- seed\n' > "$2" ;;
+        norole)  printf -- '---\ntitle: "Just notes"\nstatus: "draft"\n---\n\n## Handoff\n- seed\n' > "$2" ;;
+        emptyr)  printf -- '---\nrole: ""\nstatus: "draft"\n---\n\n## Handoff\n- seed\n' > "$2" ;;
+    esac
+}
+uf="$roles/unmarked.md"
+for kind in absent false quoted norole emptyr; do
+    for verb in set note; do
+        mk_unmarked "$kind" "$uf"; cp "$uf" "$home/unmarked.before"
+        if [ "$verb" = set ]; then args=(--set status=x); else args=(--note hi); fi
+        err=$("$CR" "${args[@]}" --file "$uf" 2>&1 >/dev/null); rc=$?
+        [ $rc = 1 ] && cmp -s "$uf" "$home/unmarked.before" \
+          && grep -qF "claude-role: refused, nothing written: $uf is not marked as a role file" <<< "$err" \
+          && grep -qF -- '--create' <<< "$err" && grep -qF -- '--migrate --file' <<< "$err" \
+          && ok "unmarked ($kind) --$verb is refused, bytes unchanged, both fixes named" \
+          || bad "unmarked $kind --$verb: rc=$rc err=[$err] $(cat "$uf")"
+    done
+done
+for kind in absent false quoted; do
+    mk_unmarked "$kind" "$uf"
+    "$CR" --set status=x --create --file "$uf" >/dev/null; rc=$?
+    [ $rc = 0 ] && [ "$(grep -c 'syg_role:' "$uf")" = 1 ] && grep -qx 'syg_role: true' "$uf" && grep -qx 'status: "x"' "$uf" \
+      && ok "--create marks a file ($kind) and writes it" \
+      || bad "--create $kind: rc=$rc $(cat "$uf")"
+done
+for kind in norole emptyr; do
+    mk_unmarked "$kind" "$uf"; cp "$uf" "$home/unmarked.before"
+    err=$("$CR" --create --set status=x --file "$uf" 2>&1 >/dev/null); rc=$?
+    [ $rc = 1 ] && cmp -s "$uf" "$home/unmarked.before" && grep -qF 'its frontmatter has no role: value' <<< "$err" \
+      && ok "--create without a role: value ($kind) is refused, bytes unchanged" \
+      || bad "--create $kind: rc=$rc err=[$err] $(cat "$uf")"
+done
+mk_unmarked absent "$uf"
+"$CR" --file "$uf" --create --note hi >/dev/null; rc=$?
+[ $rc = 0 ] && grep -qx 'syg_role: true' "$uf" && ok "--file before --create is accepted" || bad "--file-first --create: rc=$rc $(cat "$uf")"
+rm -f "$uf" "$home/unmarked.before"
 
 # 14.4 --set refuses syg_role=... with exit 2 and leaves the file untouched.
 printf -- '---\nrole: "Guard Mark"\nstatus: "ok"\nsyg_role: true\n---\n' > "$roles/mark-guard.md"
@@ -2106,7 +2142,7 @@ printf '%s\n' "$roles/*.md" > "$t45_paths"
 t45_now=$(date '+%F %H:%M')
 t45_future=$(date -d '+2 hours' '+%F %H:%M')
 t45_xstamp="$(date '+%F') 23:3x"
-t45_role() { printf -- '---\nrole: "Clock %s"\n---\n\n## Charter\nc\n\n## Next\n- step\n' "$1" > "$roles/$1.md"; }
+t45_role() { printf -- '---\nrole: "Clock %s"\nsyg_role: true\n---\n\n## Charter\nc\n\n## Next\n- step\n' "$1" > "$roles/$1.md"; }
 # 16.1 --note adding a future stamp is refused with the checker's banner; the file is unchanged.
 t45_role t45-r1; cp "$roles/t45-r1.md" "$home/t45-r1.before"
 err1=$(SYG_CLOCK_STAMP_PATHS_FILE="$t45_paths" "$CR" --note "$t45_future did X" --file "$roles/t45-r1.md" 2>&1 >/dev/null); rc1=$?
@@ -2147,7 +2183,7 @@ SYG_CLOCK_STAMP_PATHS_FILE="$home/t45-other-paths" "$CR" --note "$t45_future did
   && ok "--note with a non-matching clock glob writes the future stamp (inert)" \
   || bad "--note non-matching glob: rc=$rc6"
 # 16.7 A future stamp already on disk is not added by this write, so an unrelated --note lands.
-printf -- '---\nrole: "Clock t45-r7"\n---\n\n## Charter\nc\n\n## Handoff\n- %s pre-existing\n\n## Next\n- step\n' "$t45_future" > "$roles/t45-r7.md"
+printf -- '---\nrole: "Clock t45-r7"\nsyg_role: true\n---\n\n## Charter\nc\n\n## Handoff\n- %s pre-existing\n\n## Next\n- step\n' "$t45_future" > "$roles/t45-r7.md"
 SYG_CLOCK_STAMP_PATHS_FILE="$t45_paths" "$CR" --note "$t45_now y" --file "$roles/t45-r7.md" >/dev/null 2>&1; rc7=$?
 [ "$rc7" = 0 ] && grep -qF "$t45_now y" "$roles/t45-r7.md" \
   && ok "--note leaves an already-on-disk future stamp alone (only added stamps are judged)" \
@@ -2159,7 +2195,7 @@ t45_shim="$home/date-shim"; mkdir -p "$t45_shim"
 printf '#!/bin/sh\n[ "$1" = "+%%F %%H:%%M" ] && { echo "2031-03-05 10:00"; exit 0; }\nexec %s "$@"\n' "$(command -v date)" > "$t45_shim/date"
 chmod +x "$t45_shim/date"
 printf '%s\n' "$roles/*.md" 'section:Handoff' > "$home/t45-section-paths"
-printf -- '---\nrole: "Clock t45-r8"\n---\n\n## Charter\n- **03-05 10:00:** 2031-03-05 12:00 did X\n\n## Handoff\n- curated\n\n## Next\n- step\n' > "$roles/t45-r8.md"
+printf -- '---\nrole: "Clock t45-r8"\nsyg_role: true\n---\n\n## Charter\n- **03-05 10:00:** 2031-03-05 12:00 did X\n\n## Handoff\n- curated\n\n## Next\n- step\n' > "$roles/t45-r8.md"
 cp "$roles/t45-r8.md" "$home/t45-r8.before"
 err8=$(PATH="$t45_shim:$PATH" SYG_CLOCK_STAMP_PATHS_FILE="$home/t45-section-paths" SYG_CLOCK_STAMP_NOW="$(date -d '2031-03-05 10:01' +%s)" \
   "$CR" --note "2031-03-05 12:00 did X" --file "$roles/t45-r8.md" 2>&1 >/dev/null); rc8=$?
@@ -2275,12 +2311,12 @@ python3 - "$roles/cap17.md" "$roles/over17.md" "$stamp17" <<'PY'
 import sys
 cap, over, stamp = sys.argv[1:4]
 open(cap, "w").write(
-    f'---\nrole: "Cap17 role"\nstatus: "busy"\nupdated: {stamp}\n---\n\n'
+    f'---\nrole: "Cap17 role"\nsyg_role: true\nstatus: "busy"\nupdated: {stamp}\n---\n\n'
     f'## Charter\n{"c" * 400}\n\n## Handoff\n```sh\n## Ignored\n```\n'
     f'- curated handoff bullet {"h" * 6000}\n\n## Next\n{"n" * 2100}\n'
 )
 open(over, "w").write(
-    f'---\nrole: "Over17 role"\nstatus: "busy"\nupdated: {stamp}\n---\n\n'
+    f'---\nrole: "Over17 role"\nsyg_role: true\nstatus: "busy"\nupdated: {stamp}\n---\n\n'
     f'## Charter\n{"c" * 500}\n\n## Handoff\n{"h" * 6300}\n\n## Next\n{"n" * 2200}\n'
 )
 PY
@@ -2291,7 +2327,7 @@ err=$("$CR" --set route=lane-two --file "$roles/over17.md" 2>&1 >/dev/null); rc=
 [ "$rc" = 0 ] && [[ "$err" =~ warning:\ over17\.md\ renders\ [0-9]+/10000\ chars\ at\ session\ start\ \(over\ by\ [0-9]+\)\.\ Fixed\ text\ before\ the\ file:\ [0-9]+\.\ Largest\ sections: ]] \
   && ok "the over-cap warning names the fixed text before the file" || bad "over-cap fixed text: rc=$rc err=$err"
 # 17.7 next_due reads "* " and "N) " items as due items too.
-printf -- '---\nrole: "Due role"\n---\n\n## Next\n* starred due item (due 2000-01-01)\n1) numbered paren item (due 2000-01-01)\n- plain due item (due 2000-01-01)\n' > "$roles/due17.md"
+printf -- '---\nrole: "Due role"\nsyg_role: true\n---\n\n## Next\n* starred due item (due 2000-01-01)\n1) numbered paren item (due 2000-01-01)\n- plain due item (due 2000-01-01)\n' > "$roles/due17.md"
 dl=$(python3 -I -B "$REPO/plugins/seyag/lib/next_due.py" lines "$roles/due17.md" 2000000000)
 [ "$(grep -c '^Due now' <<< "$dl")" = 3 ] && grep -q 'starred due item' <<< "$dl" && grep -q 'numbered paren item' <<< "$dl" \
   && ok "next_due reads \"* \" and \"N) \" items as due items" || bad "next_due markers: $dl"
