@@ -645,7 +645,10 @@ for c in \
   "find '$TMP' -iname '*.JPG' -exec cp {} /tmp/pics \\;" \
   "find '$TMP' -name '*.tmp' -exec mv -f {} /tmp/trash/ \\;" \
   "find '$TMP' -type f -name '*.py' -exec sed -i 's/a/b/' {} +" \
-  "find '$TMP' -name '*.log' -ok gzip {} \\;"; do
+  "find '$TMP' -name '*.log' -ok gzip {} \\;" \
+  "find '$TMP' -name '*.log' -exec sed -i -e 's/a/b/' {} +" \
+  "find '$TMP' -name '*.log' -exec sed -i -s -e 's/a/b/' -e 's/c/d/' {} \\;" \
+  "find '$TMP' -name '*.log' -exec sed -se 's/a/b/' -i {} +"; do
   run_hook "$(bash_payload "$c")"
   expect_allow "L4: $c"
 done
@@ -664,6 +667,9 @@ for c in \
   "find '$TMP' -name '*.log' -exec sh -c 'cat \"\$1\"' _ {} \\;" \
   "find '$TMP' -name '*.log' -exec sed -i -n '1,\$w $ROLES/alpha.md' {} \\;" \
   "find '$TMP' -name '*.log' -exec sed -i '1e cat big >> $ROLES/alpha.md' {} \\;" \
+  "find '$TMP' -name '*.log' -exec sed -i -e 's/a/b/w $ROLES/alpha.md' {} \\;" \
+  "find '$TMP' -name '*.log' -exec sed -i -e '1r $ROLES/alpha.md' {} \\;" \
+  "find '$TMP' -name '*.log' -exec sed -i -f fix.sed {} \\;" \
   "find '$TMP' -name '*.log' -exec gzip \$X {} \\;" \
   "X='-S .md'; find '$TMP' -name '*.log' -exec gzip \$X {} \\;" \
   "find '$TMP' -name '*.log' -exec cp {} \"\$DEST\" \\;" \
