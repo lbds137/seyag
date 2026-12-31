@@ -639,6 +639,32 @@ expect_block "L2: cmdsub before cd uses pre-cd cwd" "alpha.md"
 run_hook "$(bash_payload "find '$TMP' -name '*.pyc' -exec rm {} +")"
 expect_allow "L3: find ancestor -exec rm allows"
 
+# L4: a non-.md name filter cannot reach a role file
+for c in \
+  "find '$TMP' -name '*.log' -exec gzip -9 {} \\;" \
+  "find '$TMP' -iname '*.JPG' -exec cp {} /tmp/pics \\;" \
+  "find '$TMP' -name '*.tmp' -exec mv -f {} /tmp/trash/ \\;" \
+  "find '$TMP' -type f -name '*.py' -exec sed -i 's/a/b/' {} +"; do
+  run_hook "$(bash_payload "$c")"
+  expect_allow "L4: $c"
+done
+for c in \
+  "find '$TMP' -name '*.md' -exec gzip {} \\;" \
+  "find '$TMP' -name '*d' -exec gzip {} \\;" \
+  "find '$TMP' -name '*.[m]d' -exec gzip {} \\;" \
+  "find '$TMP' -iname '*.MD' -exec gzip {} \\;" \
+  "find '$TMP' -name '*.log' -o -name '*.md' -exec gzip {} +" \
+  "find '$TMP' ! -name '*.log' -exec gzip {} \\;" \
+  "find '$TMP' -exec gzip {} \\; -name '*.log'" \
+  "find '$TMP' -name '*.gz' -exec gzip -d {} \\;" \
+  "find '$TMP' -name '*.bak' -exec cp {} {}.md \\;" \
+  "find '$TMP' -name '*.log' -execdir cp {} alpha.md \\;" \
+  "find '$TMP' -name '*.log' -exec cp {} '$ROLES/alpha.md' \\;" \
+  "find '$TMP' -name '*.log' -exec sh -c 'cat \"\$1\"' _ {} \\;"; do
+  run_hook "$(bash_payload "$c")"
+  expect_block "L4: $c" "unverifiable"
+done
+
 # MultiEdit with one unmatched edit fails open
 ME_UNMATCHED=$(jq -nc --arg p "$ROLE_FILE" --arg d "$PROJ" --arg a "$BIG_10K" \
   '{tool_name: "MultiEdit", tool_input: {file_path: $p, edits: [{old_string: "aaaa", new_string: $a}, {old_string: "no-such-match-xyz", new_string: "z"}]}, cwd: $d}')

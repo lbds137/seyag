@@ -20,6 +20,9 @@ Rules:
   that may point into `$SYG_ROLE_DIR`) block (exit 2).
 - `sed -i` judges its file operands, not its script. An unresolved script word
   is judged too when bash could split it into more arguments.
+- A `find` over a role folder or its ancestor allows `-exec cp|mv|gzip|sed`
+  when a `-name`/`-iname` suffix rules out `.md`, the tests are a plain AND,
+  and no option or `{}` affix could derive a `.md` name.
 - Fail open (exit 0) on malformed JSON, missing payload fields, unmatched Edit
   old_string, disabled limit, or internal errors.
 
@@ -825,6 +828,40 @@ def _stage_writes_to_role(stage, state, ctx, loop_vars):
     )
 
 
+_FIND_WIDENERS = frozenset({"-o", "-or", "!", "-not", ",", "(", ")", "\\(", "\\)"})
+_EXEC_PLAIN_FLAG_RES = {
+    "cp": re.compile(r"-[afinpuv]+"),
+    "mv": re.compile(r"-[finuv]+"),
+    "gzip": re.compile(r"-[1-9fkqvn]+|--(?:best|fast|keep|force|quiet|verbose|no-name)"),
+    "sed": re.compile(r"-[Einr]+"),
+}
+
+
+def _name_excludes_md(word, fold, state):
+    """True when a find -name/-iname pattern cannot match a name ending .md."""
+    pat, ok = _resolve_word(word, state)
+    if not ok or "\\" in pat:
+        return False
+    tail = pat[max(pat.rfind(c) for c in "*?]") + 1:]
+    if fold:
+        tail = tail.lower()
+    return "." in tail and not tail.endswith(".md") and not ".md".endswith(tail)
+
+
+def _exec_keeps_names(prog, args, state):
+    """True when prog, run on a non-.md match, cannot derive a .md file from its name."""
+    flag_re = _EXEC_PLAIN_FLAG_RES.get(prog)
+    if flag_re is None:
+        return False
+    for word in args:
+        if str(word) == "{}":
+            continue
+        val, ok = _resolve_word(word, state)
+        if "{}" in str(word) or (ok and val.startswith("-") and not flag_re.fullmatch(val)):
+            return False
+    return True
+
+
 def _check_find_exec(args_words, state, ctx, loop_vars):
     search_paths, i = [], 0
     while i < len(args_words) and str(args_words[i]) not in ("!", "(", ")") and not str(args_words[i]).startswith("-"):
@@ -839,9 +876,15 @@ def _check_find_exec(args_words, state, ctx, loop_vars):
             covers = covers or any(c == d or d.startswith(c.rstrip("/") + "/") or c.startswith(d + "/") for d in ctx.role_dirs for c in (norm, real))
         elif ctx.has_roles and _could_target_role(sp, state, ctx.role_dirs, loop_vars):
             covers = True
+    plain_and = not any(str(w) in _FIND_WIDENERS for w in args_words)
+    no_md = False
     while i < len(args_words):
         raw = str(args_words[i])
         i += 1
+        if raw in ("-name", "-iname") and i < len(args_words):
+            no_md = no_md or (plain_and and _name_excludes_md(args_words[i], raw == "-iname", state))
+            i += 1
+            continue
         if raw not in ("-exec", "-execdir", "-ok", "-okdir"):
             continue
         sub = []
@@ -860,7 +903,9 @@ def _check_find_exec(args_words, state, ctx, loop_vars):
             continue
         if pok and prog == "sed" and not _parse_sed_inplace([_resolve_word(w, state) for w in unsub[1:]])[0]:
             continue
-        if covers or any(_word_hits_role(w, state, ctx, loop_vars) for w in unsub[1:]):
+        # -execdir runs in the matched folder, where a relative destination is unknown here.
+        harmless = no_md and raw in ("-exec", "-ok") and pok and _exec_keeps_names(prog, unsub[1:], state)
+        if (covers and not harmless) or any(_word_hits_role(w, state, ctx, loop_vars) for w in unsub[1:]):
             return _banner_unverifiable(f"find {raw} {prog or str(unsub[0])}", ctx.limit, f"find {raw}")
     return None
 
