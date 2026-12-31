@@ -834,7 +834,7 @@ _EXEC_PLAIN_FLAG_RES = {
     "cp": re.compile(r"-[finpuv]+"),
     "mv": re.compile(r"-[finuv]+"),
     "gzip": re.compile(r"-[1-9fkqvn]+|--(?:best|fast|keep|force|quiet|verbose|no-name)"),
-    "sed": re.compile(r"-[Einr]+"),
+    "sed": re.compile(r"-[Einrs]+|-[Einrs]*e"),  # a final e takes the next word, which --sandbox judges
 }
 
 
