@@ -9,9 +9,9 @@ MAX_WORLDS = 64; past it, the first MAX_WORLDS - 1 and the last are kept),
 branching at conditional and uncertain directory moves, background lists,
 pipelines and compound commands, and tracks the directory (with OLDPWD, the
 pushd stack and unknown moves), shell variables for expansion (`expand_vars`;
-a one-item `for`/`select` list binds its name to the item, other lists leave
-it unknown), and exported values; each caller passes its own
-`run_command(argv, state, ctx)`.
+a one-item `for` list binds its name to the item when the walk can follow
+it, other lists and `select` leave it unknown), and exported values; each
+caller passes its own `run_command(argv, state, ctx)`.
 Known gap: directory moves inside `eval` (walked on a state copy), `source`/`.`
 scripts, and same-text function calls are not tracked in the outer state.
 After `eval`, `source`, `.`, or a same-text function call (including via
@@ -152,6 +152,14 @@ def expand_vars(word, state):
         return val if val else m.group(0)
 
     return VAR_REF_RE.sub(_sub, word)
+
+
+def expand_or_none(word, state):
+    """`expand_vars(word, state)`, or None when a `$` or a backtick survives
+    in the result: the word is unresolvable, and a caller whose verdict
+    depends on it fails closed instead of judging the raw text."""
+    w = expand_vars(word, state)
+    return None if "$" in w or "`" in w else w
 
 
 def expand_home(word):
@@ -438,6 +446,28 @@ def _assign_word(m, state):
         state.vars[name] = None
     else:
         state.vars[name] = val
+
+
+def _loop_item_value(item, state):
+    """The value a one-item `for NAME in ITEM` list binds NAME to, or None
+    when the walk cannot say (the name stays unknown). Bash brace-expands
+    and word-splits list items, which it does not do to an assignment value,
+    so past the `_assign_word` rules (`expand_vars`, then no `$`, backtick
+    or glob — unresolvable_cd_target): a RAW item holding `{` is unknown
+    (`{1/1,2/8}` runs two iterations; `_tokens` has already dequoted, so a
+    quoted `"{a,b}"` lands here too — over-block, the safe side), and a raw
+    item holding `$` whose expansion holds IFS whitespace is unknown
+    (`D="2/8 1/1"; for s in $D` runs two iterations; IFS is not tracked, and
+    a quoted `"$D"` is indistinguishable after dequoting, so it over-blocks
+    too). A quoted literal item (no `$`) still binds."""
+    if "{" in item:
+        return None
+    val = expand_vars(item, state)
+    if not val or unresolvable_cd_target(val):
+        return None
+    if "$" in item and any(c in val for c in " \t\n"):
+        return None
+    return val
 
 
 def _disable_vars(state):
@@ -1231,7 +1261,9 @@ def walk(
                     vname = piece[idx + 1]
                     # The list items: the piece's plain tokens after `in`, up to
                     # a bare `do` (no `;` before it). Nothing for the positional
-                    # form (`for NAME; do`) or the arithmetic form.
+                    # form (`for NAME; do`) or the arithmetic form. An item
+                    # spelled `do` ends the scan early and leaves the name
+                    # unknown (fails safe).
                     items = []
                     if idx + 2 < len(piece) and piece[idx + 2] == "in":
                         for t in piece[idx + 3:]:
@@ -1240,15 +1272,14 @@ def walk(
                             if isinstance(t, str):
                                 items.append(t)
                     for st in worlds + S + F + list_entry:
-                        # A one-item list binds the name to its item when that
-                        # expands to a plain word (no `$`, backtick or glob —
-                        # the unresolvable_cd_target test); every other list
-                        # leaves it unknown.
+                        # A one-item `for` list binds the name to its item when
+                        # the walk can follow it (_loop_item_value); every
+                        # other list leaves it unknown. `select` never binds:
+                        # an invalid reply (or EOF) runs the body with the
+                        # name empty, which the walk would misjudge as the item.
                         bound = None
-                        if len(items) == 1:
-                            exp = expand_vars(items[0], st)
-                            if not unresolvable_cd_target(exp):
-                                bound = exp
+                        if w == "for" and len(items) == 1:
+                            bound = _loop_item_value(items[0], st)
                         st.vars[vname] = bound
                         if w == "select":  # select also rewrites REPLY
                             st.vars["REPLY"] = None

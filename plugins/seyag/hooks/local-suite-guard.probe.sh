@@ -180,6 +180,18 @@ run 2 'for s in $(cat shards); do tests/run --shard $s; done'   # unresolvable i
 run 2 'tests/run --shard $SYG_T603_UNSET'                       # unset variable: deny
 run 0 'for s in 2/8; do tests/run --shard $s; done'             # a bound subset stays allowed
 run 0 'for p in some-probe; do tests/run $p; done'              # a bound probe name stays a canary
+run 2 'for s in 1/1; do tests/run --shard=$s; done'             # the =value form judges the bound value too
+run 0 's=2/8; tests/run --shard=$s'
+run 2 'for s in 1/1; do long-job run j -- tests/run --shard $s; done'
+                                          # the payload call site expands from the walk state
+run 2 'long-job run j -- for s in 1/1; do tests/run --shard $s; done'
+                                          # a loop inside the payload: its name is in no walk state, deny
+run 2 'for s in 1/1; do long-job run j -- bash -c "tests/run --shard $s"; done'
+                                          # the segment call site (a runner inside a payload word) expands too
+run 0 'for s in 2/8; do long-job run j -- bash -c "tests/run --shard $s"; done'
+run_env 0 'tests/run $P' "$rep" 'P=probe-a'
+                                          # a name resolved from the environment stays a canary
+run 2 "tests/run '\$x'"                   # a single-quoted $x probe name over-blocks: it reads as the full suite
 # Allowed: the local single-probe canary (names, globs, subset selections).
 run 0 'tests/run probe-a'
 run 0 'tests/run probe-a.probe.sh'
