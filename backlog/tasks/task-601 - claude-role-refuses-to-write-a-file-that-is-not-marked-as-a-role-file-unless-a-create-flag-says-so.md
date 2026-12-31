@@ -31,5 +31,5 @@ First check how unmarked files are treated today; that case has not been run. Re
 <!-- SECTION:NOTES:BEGIN -->
 2026-12-31. The starting case was run at 9f641f46 with `--set status=x`: a file with `role:` and no marker, `syg_role: false` or `syg_role: "true"` exited 0 and was stamped `syg_role: true`; a file with no `role:` exited 0 and got the session fields unmarked. The stamping lives in `lib/role_write.py`, not at the `--migrate` lines the description cites.
 
-Now every write verb refuses an unmarked file (exit 1, bytes unchanged). `--create` marks it, and is refused when there is no non-empty `role:`, as `--migrate` refuses that shape. **Breaking change for the release notes:** an unmigrated role file is refused until `claude-role --migrate`.
+Now every write verb refuses an unmarked file (exit 1, bytes unchanged). `context-block-gate` lets `--create` through on its record-only calls, so the fix the refusal names works under an armed gate. `--create` marks it, and is refused when there is no non-empty `role:`, as `--migrate` refuses that shape. **Breaking change for the release notes:** an unmigrated role file is refused until `claude-role --migrate`.
 <!-- SECTION:NOTES:END -->

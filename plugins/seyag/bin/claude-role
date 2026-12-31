@@ -73,8 +73,8 @@
 #                          # Write verbs refuse a file not marked `syg_role: true` (exit 1, nothing
 #                          # written) unless --create rides along, which marks it (the file must
 #                          # already exist with a `role:` value).
-#                          # Write verbs combine atomically, stamp updated (and bare `syg_role: true`
-#                          # at the `role:` line's indent on confirmed role files), print N/10000
+#                          # Write verbs combine atomically, stamp updated (--create adds bare `syg_role: true`
+#                          # at the `role:` line's indent), print N/10000
 #                          # chars at session start (UTF-16 units) with a stderr warning whenever
 #                          # the render exceeds 10000, auto-archive dated stamped Handoff notes older
 #                          # than $SYG_ROLE_NOTE_MAX_AGE_DAYS days (default 7; 0 or empty disables) on
