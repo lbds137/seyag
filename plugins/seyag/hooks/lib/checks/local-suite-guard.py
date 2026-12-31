@@ -106,15 +106,11 @@ def shard_full(v):
 
 def _judged_word(word, state):
     """The word the runner would see, or None when the word must be judged
-    as the full suite: expand_or_none (the walk state's bound variables),
-    plus the word-split rule of shell_state._loop_item_value — a `$` word
-    whose expansion holds IFS whitespace is dropped or split by bash
-    (`P=' '; tests/run $P` runs the bare runner), so it is not a probe-name
-    canary."""
-    w = expand_or_none(word, state)
-    if w is None or ("$" in word and any(c in w for c in " \t\n")):
-        return None
-    return w
+    as the full suite: the shared shell_state.expand_judged_word rule
+    (expand_or_none, then a `$` word whose expansion holds IFS whitespace is
+    unresolvable — dropped or split by bash, `P=' '; tests/run $P` runs the
+    bare runner — so it is not a probe-name canary)."""
+    return expand_judged_word(word, state)
 
 
 def _segments(tokens):
@@ -439,11 +435,11 @@ def check(payload_text):
     # allow exactly as the old non-zero exit did. The global declaration
     # binds the module-level names the helpers above resolve at call time.
     global prose_skip_safe, strip_redirections, unwrap_runners
-    global State, apply_dir_builtin, expand_or_none, walk
+    global State, apply_dir_builtin, expand_judged_word, walk
     try:
         from prose_skip import prose_skip_safe
         from shell_quotes import strip_redirections, unwrap_runners
-        from shell_state import State, apply_dir_builtin, expand_or_none, walk
+        from shell_state import State, apply_dir_builtin, expand_judged_word, walk
     except Exception:
         return allow
 

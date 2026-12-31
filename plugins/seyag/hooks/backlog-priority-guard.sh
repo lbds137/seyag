@@ -27,8 +27,9 @@
 # Everything else (view, list, archive, restore, demote, draft edit/create, task
 # edit without a required status) is allowed.
 # Judged words are read after resolving whole-word expansions (a one-item for-list
-# item, an assignment) with bash-style IFS splitting; an unresolvable expansion
-# leaves the command unjudged.
+# item, an assignment) that resolve to a single word; one that is unresolvable or
+# holds IFS whitespace leaves the command unjudged (lib/shell_state.py
+# expand_judged_word, the rule local-suite-guard judges by too).
 #
 # PROGRAM FORMS judged (basenames, after lib unwrap_runners): `backlog` (or its
 # npm package name `backlog.md`, wherever `backlog` is accepted);
@@ -88,10 +89,15 @@
 #     `node path/to/cli.js` is not;
 #   - a `task create`/`task edit` with any argument word whose expansion the walk
 #     cannot resolve (`"$@"`, `"${args[@]}"`, `$1`, an unset or multi-item-bound
-#     name) is never judged: the expansion may carry --priority; a word whose
-#     expansion resolves (a one-item for-list item, an assignment) is judged after
-#     bash-style splitting, and a word merely containing $ later, like "costs $5",
-#     is judged raw;
+#     name) or whose value holds IFS whitespace (a quoted or multi-word value:
+#     `"--priority high"`, `"To Do"`, `"2 --status"` — indistinguishable from the
+#     unquoted form once quotes are gone, never split) is never judged: the
+#     expansion may carry --priority; a word whose expansion resolves to a single
+#     word (a one-item for-list item, an assignment) is judged, and a word merely
+#     containing $ later, like "costs $5", is judged raw. A judged name the walk
+#     does not track resolves from the hook process's environment
+#     (expand_vars' os.environ fallback), which may differ from the Bash tool
+#     shell's profile-initialized environment;
 #   - a variable-held program (`B=…/backlog; $B task create …`) is never judged
 #     (TASK-196);
 #   - single-quoted text piped into a shell (`printf %s '…backlog task create…' | bash`)
