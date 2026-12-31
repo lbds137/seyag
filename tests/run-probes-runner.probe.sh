@@ -139,9 +139,10 @@ fi
 # beside tests/run-probes.sh, -j 3 under SYG_MAX_PARALLEL=1 clamps to 1 on stderr
 # and produces output identical to -j 1.
 cp -R "$R" "$RC"
-mkdir -p "$RC/plugins/seyag/bin" "$RC/plugins/seyag/hooks/lib"
+mkdir -p "$RC/plugins/seyag/bin" "$RC/plugins/seyag/hooks/lib" "$RC/plugins/seyag/lib"
 cp "$REPO/plugins/seyag/bin/resource-profile" "$RC/plugins/seyag/bin/resource-profile"
 cp "$REPO/plugins/seyag/hooks/lib/config-env.sh" "$RC/plugins/seyag/hooks/lib/config-env.sh"
+cp "$REPO/plugins/seyag/lib/psi.sh" "$RC/plugins/seyag/lib/psi.sh"
 chmod +x "$RC/plugins/seyag/bin/resource-profile"
 rm -f "$CLAMP_PIDFILE"
 out_clamp=$(env -u SYG_PROBE_TIMEOUT -u SYG_RESOURCE_PROFILE SYG_CONFIG=0 SYG_MAX_PARALLEL=1 \
