@@ -29,7 +29,7 @@ cannot extract a literal path), scripts fed to a shell or interpreter on stdin,
 targets seen by `turn_scan.command_write_targets` (such as `perl -i` or literal
 `open(..., "w")` / `writeFileSync`) block as unverifiable when they name an
 existing role file, but only in a command that also passes the shell prefilter
-(a redirect or a listed program): a bare `python3 -c` is not judged.
+(a redirect or a listed program): a bare Python one-liner is not judged.
 """
 
 import json
