@@ -70,6 +70,9 @@
 #                          # append "- **MM-DD HH:MM:** TEXT" to "## Handoff"
 #   claude-role --next "TEXT" [--due DATE[ HH:MM]] [--file F]
 #                          # append "- TEXT" (or "- TEXT (due …)") to "## Next"
+#                          # Write verbs refuse a file not marked `syg_role: true` (exit 1, nothing
+#                          # written) unless --create rides along, which marks it (the file must
+#                          # already exist with a `role:` value).
 #                          # Write verbs combine atomically, stamp updated (and bare `syg_role: true`
 #                          # at the `role:` line's indent on confirmed role files), print N/10000
 #                          # chars at session start (UTF-16 units) with a stderr warning whenever
@@ -423,7 +426,7 @@ due_lines() {
 # `--size --file F`. Only for the verbs that take --file; any other third argument is left as it is.
 if [ "${1:-}" = --file ] && [ $# -ge 3 ] && [ -n "${2:-}" ]; then
     case "$3" in
-        --size|--migrate|--lint|--set|--stamp|--handoff|--need|--need-done|--note|--next|--due|--in-person|--deck)
+        --size|--migrate|--lint|--set|--stamp|--handoff|--need|--need-done|--note|--next|--due|--in-person|--deck|--create)
             first=$3; pair1=$1; pair2=$2; shift 3
             set -- "$first" "$@" "$pair1" "$pair2" ;;
     esac
@@ -1152,7 +1155,7 @@ PYEOF
         exit $? ;;
     -h|--help)
         usage; exit 0 ;;
-    --set|--stamp|--handoff|--need|--need-done|--note|--next|--due|--in-person|--deck)
+    --set|--stamp|--handoff|--need|--need-done|--note|--next|--due|--in-person|--deck|--create)
         # Edits the frontmatter by KEY in whichever layout the file has (top-level, or nested under
         # `metadata:` by the memory system), so a checkpoint never depends on line numbers or on a
         # `^status:` anchor. Values are written as double-quoted YAML strings. `updated` is stamped
@@ -1168,7 +1171,7 @@ PYEOF
         fi
         file="$ROLES/$(folder_of "$home_dir").md"
         pairs=(); handoff=""
-        has_set=0; has_stamp=0; has_holds=0; has_holds_eq=0; has_handoff=0; has_need=0; has_need_done=0; has_note=0; has_next=0; has_due=0; has_deck=0; deck_flag=--in-person; has_file=0
+        has_set=0; has_stamp=0; has_holds=0; has_holds_eq=0; has_handoff=0; has_need=0; has_need_done=0; has_note=0; has_next=0; has_due=0; has_deck=0; deck_flag=--in-person; has_file=0; create=0
         need_text=""; need_done_match=""; note_text=""; next_text=""; due_date=""
         # The verb the fix lines name, read from all the arguments so their order does not matter.
         # The text of --note, --next, --need and --need-done follows the verb, and --handoff takes
@@ -1196,6 +1199,7 @@ PYEOF
                 --set)
                     [ "$has_set" -eq 0 ] || { echo "claude-role: --set given more than once" >&2; exit 2; }
                     has_set=1; shift ;;
+                --create) create=1; shift ;;
                 --stamp)
                     [ "$has_stamp" -eq 0 ] || { echo "claude-role: --stamp given more than once" >&2; exit 2; }
                     has_stamp=1; shift ;;
@@ -1353,7 +1357,7 @@ PYEOF
         CR_HAS_NEED_DONE="$has_need_done" CR_NEED_DONE="$need_done_match" \
         CR_HAS_NOTE="$has_note" CR_NOTE="$note_text" \
         CR_HAS_NEXT="$has_next" CR_NEXT="$next_text" CR_HEAD="$head" CR_LIB="$CR_LIB" \
-        CR_HAS_STAMP="$has_stamp" CR_CLOCK_LIB="$CR_CLOCK_LIB" \
+        CR_HAS_STAMP="$has_stamp" CR_CLOCK_LIB="$CR_CLOCK_LIB" CR_CREATE="$create" \
         CR_NEEDS_SEC="$NEEDS_SEC" CR_INPERSON_SEC="$INPERSON_SEC" \
         python3 -I -B "$writer" "$file" "$(date '+%F %H:%M')" "$SESSION_START_CAP" "${pairs[@]}" </dev/null || exit $?
         exit 0 ;;

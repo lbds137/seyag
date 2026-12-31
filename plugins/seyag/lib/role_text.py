@@ -39,6 +39,15 @@ def frontmatter_role_info(fm_lines):
             return None, None, ""
     return None, None, ""
 
+# bin/claude-role's is_role, on frontmatter lines: the first `syg_role:` value (indent allowed) is the
+# bare `true`. A change to either parse must come to the other.
+def is_marked(fm_lines):
+    for line in fm_lines:
+        s = line.rstrip("\r").lstrip(" \t")
+        if s.startswith("syg_role:"):
+            return re.sub(r"^[^:]*: *", "", s).rstrip(" \t") == "true"
+    return False
+
 # Shared (added|due) tag finders: a parenthetical is a tag only when whitespace then a digit follows
 # the word (prose like "(due diligence)" is not). --lint and --need both read these, so they
 # cannot drift. tag_prose_tokens also lists the text-only parentheticals that --need and --next name

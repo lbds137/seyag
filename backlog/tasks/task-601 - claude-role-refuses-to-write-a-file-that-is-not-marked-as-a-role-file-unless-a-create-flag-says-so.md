@@ -3,9 +3,10 @@ id: TASK-601
 title: >-
   claude-role refuses to write a file that is not marked as a role file unless a
   create flag says so
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-26T01:15:00Z'
+updated_date: '2026-12-31T15:35:44Z'
 labels: []
 dependencies: []
 priority: medium
@@ -20,7 +21,15 @@ First check how unmarked files are treated today; that case has not been run. Re
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Unmarked file plus a session-field write is refused and the file bytes are unchanged
-- [ ] #2 The same write with the create flag marks the file and succeeds
-- [ ] #3 Marked role files behave exactly as before
+- [x] #1 Unmarked file plus a session-field write is refused and the file bytes are unchanged
+- [x] #2 The same write with the create flag marks the file and succeeds
+- [x] #3 Marked role files behave exactly as before
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-31. The starting case was run at 9f641f46 with `--set status=x`: a file with `role:` and no marker, `syg_role: false` or `syg_role: "true"` exited 0 and was stamped `syg_role: true`; a file with no `role:` exited 0 and got the session fields unmarked. The stamping lives in `lib/role_write.py`, not at the `--migrate` lines the description cites.
+
+Now every write verb refuses an unmarked file (exit 1, bytes unchanged). `--create` marks it, and is refused when there is no non-empty `role:`, as `--migrate` refuses that shape. **Breaking change for the release notes:** an unmigrated role file is refused until `claude-role --migrate`.
+<!-- SECTION:NOTES:END -->

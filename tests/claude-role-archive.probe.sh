@@ -26,7 +26,7 @@ n1 = f"- **{d3} 09:00:** oldest note one " + ("a" * 200) + "\n  indented continu
 n2 = f"- **{d2} 10:00:** middle note two " + ("b" * 200)
 n3 = f"- **{d1} 11:00:** newest note three " + ("c" * 200)
 open(path, "w").write(
-    '---\nrole: "Arch role"\nstatus: "busy"\n---\n\n'
+    '---\nrole: "Arch role"\nsyg_role: true\nstatus: "busy"\n---\n\n'
     f'## Charter\n{"x" * 6500}\n\n'
     '## Handoff\n'
     '- Curated non-stamped bullet stays\n'
@@ -88,7 +88,7 @@ rm "$roles/arch.md" "$arch_file" "$home/big-h.md"
 python3 - "$roles/nonotes.md" <<'PY'
 import sys
 open(sys.argv[1], "w").write(
-    '---\nrole: "NoNotes role"\nstatus: "busy"\n---\n\n'
+    '---\nrole: "NoNotes role"\nsyg_role: true\nstatus: "busy"\n---\n\n'
     f'## Charter\n{"c" * 4800}\n\n'
     f'## Handoff\n- Curated bullet without timestamp {"h" * 3800}\n\n'
     '## Next\n- step\n'
@@ -130,7 +130,7 @@ python3 - "$roles/mixed.md" "$mmdd_stamp" "$d2" <<'PY'
 import sys
 path, stamp, d2 = sys.argv[1:4]
 open(path, "w").write(
-    '---\nrole: "Mixed role"\nstatus: "busy"\n---\n\n'
+    '---\nrole: "Mixed role"\nsyg_role: true\nstatus: "busy"\n---\n\n'
     f'## Charter\n{"x" * 6500}\n\n'
     '## Handoff\n'
     f'- {d2} 08:00: old plain note {"a" * 400}\n'
@@ -159,7 +159,7 @@ python3 - "$roles/plain.md" "$d3" "$d2" <<'PY'
 import sys
 path, d3, d2 = sys.argv[1:4]
 open(path, "w").write(
-    '---\nrole: "Plain role"\nstatus: "busy"\n---\n\n'
+    '---\nrole: "Plain role"\nsyg_role: true\nstatus: "busy"\n---\n\n'
     f'## Charter\n{"p" * 6500}\n\n'
     '## Handoff\n'
     f'- {d3} 07:30: plain oldest {"c" * 400}\n'
@@ -181,7 +181,7 @@ rm -f "$roles/plain.md" "$plain_arch"
 python3 - "$roles/bare.md" <<'PY'
 import sys
 open(sys.argv[1], "w").write(
-    '---\nrole: "Bare role"\nstatus: "busy"\n---\n\n'
+    '---\nrole: "Bare role"\nsyg_role: true\nstatus: "busy"\n---\n\n'
     f'## Charter\n{"q" * 6500}\n\n'
     '## Handoff\n'
     f'- 09:15: bare plain note {"e" * 400}\n'
@@ -204,7 +204,7 @@ python3 - "$roles/curated.md" "$d1" <<'PY'
 import sys
 path, d1 = sys.argv[1:3]
 open(path, "w").write(
-    '---\nrole: "Curated role"\nstatus: "busy"\n---\n\n'
+    '---\nrole: "Curated role"\nsyg_role: true\nstatus: "busy"\n---\n\n'
     f'## Charter\n{"r" * 6500}\n\n'
     '## Handoff\n'
     '- **State**\n'
@@ -232,7 +232,7 @@ python3 - "$roles/fence.md" "$d3" <<'PY'
 import sys
 path, d3 = sys.argv[1:3]
 open(path, "w").write(
-    '---\nrole: "Fence role"\nstatus: "busy"\n---\n\n'
+    '---\nrole: "Fence role"\nsyg_role: true\nstatus: "busy"\n---\n\n'
     f'## Charter\n{"x" * 7000}\n\n'
     '## Handoff\n```\n- **10-30 08:00:** fenced lookalike stays\n- 10-15 12:00: fenced plain lookalike stays\n```\n'
     f'- **{d3} 09:00:** real old note {"r" * 300}\n\n'
@@ -298,7 +298,7 @@ err_set=$("$CR" --set --unknown-sub 2>&1); rc_set=$?
 # (due already in TEXT refused, --due with both verbs refused, later-today due accepted,
 # SessionStart "Due now" lines with SYG_ROLE_NOW_EPOCH before and after, fenced (due …) and
 # ## Next steps ignored, --size counting Due now lines, and preamble/usage text.
-printf -- '---\nrole: "Due role"\nstatus: "ready"\n---\n\n## Charter\nc\n\n## Next\n- existing step\n' > "$roles/due.md"
+printf -- '---\nrole: "Due role"\nsyg_role: true\nstatus: "ready"\n---\n\n## Charter\nc\n\n## Next\n- existing step\n' > "$roles/due.md"
 "$CR" --next "dispatch round 3" --due "2026-11-08 17:04" --file "$roles/due.md" >/dev/null; rc=$?
 [ $rc = 0 ] && grep -qxF -- '- dispatch round 3 (due 2026-11-08 17:04)' "$roles/due.md" \
   && ok "--next --due 'YYYY-MM-DD HH:MM' appends bullet with due date and time" || bad "--next --due datetime: rc=$rc $(cat "$roles/due.md")"
@@ -413,7 +413,7 @@ hook() { echo '{"source":"startup","cwd":"'"$home"'/Projects/'"$1"'"}' | "$CR"; 
 u16() { python3 -c 'import sys; print(len(sys.stdin.buffer.read().decode("utf-8").encode("utf-16-le")) // 2)'; }
 
 # Defaults: no context line (and no blank first line), the built-in block, "Needs Owner" / "In Person".
-printf -- '---\nrole: "Dflt role"\nstatus: "idle"\n---\n\n## Charter\nc\n' > "$roles/dflt.md"
+printf -- '---\nrole: "Dflt role"\nsyg_role: true\nstatus: "idle"\n---\n\n## Charter\nc\n' > "$roles/dflt.md"
 hook dflt > "$home/dflt.out"
 [ "$(sed -n 1p "$home/dflt.out")" = '[Role] You are the "Dflt role" session. Your role file is '"$roles"'/dflt.md; its contents follow.' ] \
   && ok "defaults: hook output starts with the [Role] line (no context line, no blank first line)" || bad "defaults head: $(head -c 120 "$home/dflt.out")"
@@ -435,7 +435,7 @@ rm "$roles/dflt.md"
 # name carries & and \1 (bash 5.2 expands & in ${t//pat/$v}; sed-style \1 must stay literal), the
 # template ends in a blank line, and {unknown} / {{role}} show the single literal pass.
 role_name='Amp & \1 role'
-printf -- '---\nrole: "%s"\nstatus: "idle"\n---\n\n## Charter\nc\n' "$role_name" > "$roles/cfg.md"
+printf -- '---\nrole: "%s"\nsyg_role: true\nstatus: "idle"\n---\n\n## Charter\nc\n' "$role_name" > "$roles/cfg.md"
 printf 'TPL {role}|{path}|{needs}|{in_person}|{role}\nline & \\1 {unknown} {{role}}\n\n' > "$home/tpl"
 { printf '[Ctx] configured line\n'
   printf 'TPL %s|%s|Asks|Onsite|%s\n' "$role_name" "$roles/cfg.md" "$role_name"
@@ -463,7 +463,7 @@ rm "$roles/cfg.md"
 # A template holding a raw Latin-1 byte (not UTF-8): --size and --set must not crash, and --size
 # counts exactly as the hook does (it decodes with errors="replace": one unit per bad byte).
 printf 'caf\351 {role}\n\n' > "$home/tpl-latin"
-printf -- '---\nrole: "Latin role"\nstatus: "idle"\n---\n' > "$roles/latin.md"
+printf -- '---\nrole: "Latin role"\nsyg_role: true\nstatus: "idle"\n---\n' > "$roles/latin.md"
 latin_hook=$(echo '{"source":"startup","cwd":"'"$home"'/Projects/latin"}' | SYG_ROLE_PREAMBLE_FILE="$home/tpl-latin" "$CR" | python3 -c 'import sys; print(len(sys.stdin.buffer.read().decode("utf-8", "replace").encode("utf-16-le")) // 2)')
 latin_size=$(SYG_ROLE_PREAMBLE_FILE="$home/tpl-latin" "$CR" --size --file "$roles/latin.md" 2>/dev/null); rc=$?
 [ $rc = 0 ] && [ "$latin_size" = "latin.md: $latin_hook/10000 chars at session start (headroom $((10000 - latin_hook)))" ] \
@@ -527,7 +527,7 @@ rm "$roles/ctx.md" "$roles/alpha.md"
 
 # Route validation knobs: SYG_ROUTE_SHOW_CMD (a failing check refuses with its message) and
 # SYG_ROLE_HEADLESS_ROUTES (whitespace- or comma-separated names a role session can't take).
-printf -- '---\nrole: "Route role"\nstatus: "idle"\n---\n' > "$roles/route.md"
+printf -- '---\nrole: "Route role"\nsyg_role: true\nstatus: "idle"\n---\n' > "$roles/route.md"
 "$CR" --set route=any-well-shaped-name --file "$roles/route.md" && grep -q 'route: "any-well-shaped-name"' "$roles/route.md" \
   && ok "route: SYG_ROUTE_SHOW_CMD unset accepts a well-shaped name" || bad "route unset: $(cat "$roles/route.md")"
 printf '#!/usr/bin/env bash\necho "x: nope $1" >&2\nexit 1\n' > "$home/show-fail"; chmod +x "$home/show-fail"
@@ -579,7 +579,7 @@ err=$(SYG_ROLE_DIR="$home/empty-dir" "$CR" --list 2>&1); rc=$?
 # --set, --size or the hook (each python runs with -I), and next_due.py still imports.
 shadow="$home/shadow"; mkdir -p "$shadow"
 for m in json re datetime; do printf 'open("%s/marker-%s", "a").close()\n' "$shadow" "$m" > "$shadow/$m.py"; done
-printf -- '---\nrole: "Iso role"\nstatus: "idle"\n---\n\n## Next\n- overdue (due 2020-01-01)\n' > "$roles/iso.md"
+printf -- '---\nrole: "Iso role"\nsyg_role: true\nstatus: "idle"\n---\n\n## Next\n- overdue (due 2020-01-01)\n' > "$roles/iso.md"
 iso_set=$(cd "$shadow" && "$CR" --set status=x --file "$roles/iso.md" 2>&1); rc=$?
 [ $rc = 0 ] && [[ "$iso_set" =~ ^iso\.md:\ [0-9]+/10000\ chars\ at\ session\ start\ \(rendered,\ not\ wc\ bytes\)$ ]] && grep -q 'status: "x"' "$roles/iso.md" \
   && ok "isolation: --set from a cwd with json.py/re.py/datetime.py works" || bad "isolation --set: rc=$rc $iso_set"
@@ -593,7 +593,7 @@ markers=("$shadow"/marker-*)
 rm -f "$roles/iso.md"
 
 # A non-UTF-8 role FILE: --size counts as the hook does; --set refuses in one line, file untouched.
-printf -- '---\nrole: "Bytes role"\nstatus: "idle"\n---\n\ncaf\351\n' > "$roles/bytes.md"
+printf -- '---\nrole: "Bytes role"\nsyg_role: true\nstatus: "idle"\n---\n\ncaf\351\n' > "$roles/bytes.md"
 bytes_hook=$(echo '{"source":"startup","cwd":"'"$home"'/Projects/bytes"}' | "$CR" | python3 -c 'import sys; print(len(sys.stdin.buffer.read().decode("utf-8", "replace").encode("utf-16-le")) // 2)')
 bytes_size=$("$CR" --size --file "$roles/bytes.md" 2>/dev/null); rc=$?
 [ $rc = 0 ] && [ "$bytes_size" = "bytes.md: $bytes_hook/10000 chars at session start (headroom $((10000 - bytes_hook)))" ] \
@@ -605,7 +605,7 @@ bytes_set=$("$CR" --set status=x --file "$roles/bytes.md" 2>&1); rc=$?
 rm -f "$roles/bytes.md"
 
 # lib/next_due.py directly: the json form for one due and one not-due bullet.
-printf -- '---\nrole: "Due json"\n---\n\n## Next\n- due one (due 2026-11-08 17:04)\n- later one (due 2026-11-09 09:00)\n' > "$home/duejson.md"
+printf -- '---\nrole: "Due json"\nsyg_role: true\n---\n\n## Next\n- due one (due 2026-11-08 17:04)\n- later one (due 2026-11-09 09:00)\n' > "$home/duejson.md"
 ep=$(date -d '2026-11-08 18:00:00' +%s)
 got=$(python3 -I "$REPO/plugins/seyag/lib/next_due.py" json "$home/duejson.md" "$ep")
 want='[{"stamp": "2026-11-08 17:04", "age": "56m ago", "text": "due one (due 2026-11-08 17:04)"}]'
@@ -620,6 +620,7 @@ age_now=$(date -d '2026-12-01 10:00:00' +%s)
 cat > "$roles/age.md" <<'EOF'
 ---
 role: "Age role"
+syg_role: true
 status: "busy"
 ---
 
@@ -676,6 +677,7 @@ rm -f "$roles/age.md" "$age_arch"
 cat > "$roles/age3.md" <<'EOF'
 ---
 role: "Age3 role"
+syg_role: true
 status: "busy"
 ---
 
@@ -696,6 +698,7 @@ for dis_val in "0" ""; do
     cat > "$roles/agedis.md" <<'EOF'
 ---
 role: "AgeDis role"
+syg_role: true
 status: "busy"
 ---
 
@@ -715,6 +718,7 @@ for bad_val in "abc" "-1"; do
     cat > "$roles/agebad.md" <<'EOF'
 ---
 role: "AgeBad role"
+syg_role: true
 status: "busy"
 ---
 
@@ -738,6 +742,7 @@ roll_now=$(date -d '2027-01-03 10:00:00' +%s)
 cat > "$roles/roll.md" <<'EOF'
 ---
 role: "Roll role"
+syg_role: true
 status: "busy"
 ---
 
@@ -763,7 +768,7 @@ python3 - "$roles/agecap.md" "$now_stamp" <<'PY'
 import sys
 path, stamp = sys.argv[1:3]
 open(path, "w").write(
-    f'---\nrole: "AgeCap role"\nstatus: "busy"\nupdated: {stamp}\n---\n\n'
+    f'---\nrole: "AgeCap role"\nsyg_role: true\nstatus: "busy"\nupdated: {stamp}\n---\n\n'
     f'## Charter\n{"x" * 6500}\n\n'
     '## Handoff\n'
     f'- **11-20 09:00:** expired aged note {"a" * 80}\n'
@@ -797,7 +802,7 @@ python3 - "$roles/ageatom.md" "$now_stamp" <<'PY'
 import sys
 path, stamp = sys.argv[1:3]
 open(path, "w").write(
-    f'---\nrole: "AgeAtom role"\nstatus: "busy"\nupdated: {stamp}\n---\n\n'
+    f'---\nrole: "AgeAtom role"\nsyg_role: true\nstatus: "busy"\nupdated: {stamp}\n---\n\n'
     f'## Charter\n{"x" * 6500}\n\n'
     '## Handoff\n'
     '- **11-20 09:00:** expired atomic note\n\n'
@@ -821,6 +826,7 @@ rm -f "$roles/ageatom.md" "$ageatom_arch"
 cat > "$roles/modec.md" <<'EOF'
 ---
 role: "ModeC role"
+syg_role: true
 status: "busy"
 ---
 
@@ -859,6 +865,7 @@ fut_now=$(date -d '+30 days' +%s)
 cat > "$roles/futnote.md" <<'EOF'
 ---
 role: "FutNote role"
+syg_role: true
 status: "busy"
 ---
 
@@ -882,7 +889,7 @@ python3 - "$roles/overwarn.md" "$now_stamp" <<'PY'
 import sys
 path, stamp = sys.argv[1:3]
 open(path, "w").write(
-    f'---\nrole: "OverWarn role"\nstatus: "working"\nupdated: {stamp}\nstatus_at: {stamp}\n---\n\n'
+    f'---\nrole: "OverWarn role"\nsyg_role: true\nstatus: "working"\nupdated: {stamp}\nstatus_at: {stamp}\n---\n\n'
     f'## Charter\n{"c" * 500}\n\n'
     f'## Handoff\n{"h" * 6400}\n\n'
     f'## Next\n{"n" * 2200}\n\n'
@@ -914,7 +921,7 @@ check_overcap_warn "--need-done" --need-done "Remove this over-cap need"
 check_overcap_warn "shrinking --handoff FILE still >10000" --set --handoff "$home/shrink-h.md"
 rm -f "$roles/overwarn.md" "$home/shrink-h.md"
 
-printf -- '---\nrole: "UnderWarn role"\nstatus: "idle"\n---\n\n## Charter\nsmall\n' > "$roles/underwarn.md"
+printf -- '---\nrole: "UnderWarn role"\nsyg_role: true\nstatus: "idle"\n---\n\n## Charter\nsmall\n' > "$roles/underwarn.md"
 "$CR" --set status="ok" --file "$roles/underwarn.md" >"$home/uw.out" 2>"$home/uw.err"; rc=$?
 [ $rc = 0 ] && [ ! -s "$home/uw.err" ] \
   && grep -qE '^underwarn\.md: [0-9]+/10000 chars at session start \(rendered, not wc bytes\)$' "$home/uw.out" \
@@ -931,7 +938,7 @@ import sys
 path, kind = sys.argv[1:3]
 ch = {"ff": "\f", "vt": "\v", "nbsp": "\u00a0"}[kind]
 open(path, "w", encoding="utf-8").write(
-    '---\nrole: "Fence516"\nstatus: "idle"\n---\n\n'
+    '---\nrole: "Fence516"\nsyg_role: true\nstatus: "idle"\n---\n\n'
     '## Needs Owner\n'
     '```\n'
     'inside fence\n'
@@ -956,7 +963,7 @@ PY
 done
 # Positive control: closing fence followed only by ASCII space and tab DOES close the fence.
 f516_ok=$(mktemp -d "$home/f516-ok.XXXXXX")
-printf -- '---\nrole: "Fence516Ok"\nstatus: "idle"\n---\n\n## Needs Owner\n```\ninside\n``` \t\n- real need after ASCII close (added 2026-10-01)\n\n## Next\n- real due after ASCII close (due 2020-01-01 00:00)\n' > "$f516_ok/ok.md"
+printf -- '---\nrole: "Fence516Ok"\nsyg_role: true\nstatus: "idle"\n---\n\n## Needs Owner\n```\ninside\n``` \t\n- real need after ASCII close (added 2026-10-01)\n\n## Next\n- real due after ASCII close (due 2020-01-01 00:00)\n' > "$f516_ok/ok.md"
 "$CR" --note "works" --file "$f516_ok/ok.md" >/dev/null 2>&1; rc=$?
 needs_ok=$(SYG_ROLE_DIR="$f516_ok" "$CR" --json | jq '.roles[0].needs | length')
 due_ok=$(python3 -I "$REPO/plugins/seyag/lib/next_due.py" lines "$f516_ok/ok.md" "$ep_516")
@@ -972,6 +979,7 @@ due_ok=$(python3 -I "$REPO/plugins/seyag/lib/next_due.py" lines "$f516_ok/ok.md"
 cat > "$roles/agefence.md" <<'EOF'
 ---
 role: "AgeFence role"
+syg_role: true
 status: "busy"
 ---
 
@@ -1020,6 +1028,7 @@ big_age=$(printf '%05000d' 1)
 cat > "$roles/agebig.md" <<'EOF'
 ---
 role: "AgeBig role"
+syg_role: true
 status: "busy"
 ---
 
@@ -1045,6 +1054,7 @@ leap_now=$(date -d '2026-06-01 12:00:00' +%s)
 cat > "$roles/leap.md" <<'EOF'
 ---
 role: "Leap role"
+syg_role: true
 status: "busy"
 ---
 
@@ -1066,6 +1076,7 @@ dec31_now=$(date -d '2026-12-31 12:00:00' +%s)
 cat > "$roles/dec31.md" <<'EOF'
 ---
 role: "Dec31 role"
+syg_role: true
 status: "busy"
 ---
 
@@ -1122,6 +1133,7 @@ EOF
 cat > "$roles/prearch.md" <<'EOF'
 ---
 role: "PreArch role"
+syg_role: true
 status: "busy"
 ---
 
@@ -1146,7 +1158,7 @@ python3 - "$roles/unclosedover.md" "$now_stamp" <<'PY'
 import sys
 path, stamp = sys.argv[1:3]
 open(path, "w").write(
-    f'---\nrole: "UnclosedOver role"\nstatus: "working"\nupdated: {stamp}\nstatus_at: {stamp}\n---\n\n'
+    f'---\nrole: "UnclosedOver role"\nsyg_role: true\nstatus: "working"\nupdated: {stamp}\nstatus_at: {stamp}\n---\n\n'
     f'## Charter\n{"c" * 500}\n\n'
     f'## Handoff\n```sh\n{"h" * 8600}\n'
 )
@@ -1164,6 +1176,7 @@ rm -f "$roles/unclosedover.md"
 cat > "$roles/adjfence.md" <<'EOF'
 ---
 role: "AdjFence role"
+syg_role: true
 status: "busy"
 ---
 
@@ -1204,6 +1217,7 @@ rm -f "$roles/adjfence.md" "$adjfence_arch"
 cat > "$roles/max999.md" <<'EOF'
 ---
 role: "Max999 role"
+syg_role: true
 status: "busy"
 ---
 
@@ -1227,7 +1241,7 @@ soft_note() {   # soft_note FILE BODY-PAD D2 D1: Charter + two stamped Handoff n
 import sys
 path, pad, d2, d1 = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
 open(path, "w").write(
-    '---\nrole: "Soft role"\nstatus: "busy"\n---\n\n'
+    '---\nrole: "Soft role"\nsyg_role: true\nstatus: "busy"\n---\n\n'
     f'## Charter\n{"x" * 400}\n\n'
     '## Handoff\n'
     f'- **{d2} 09:00:** soft note one {"a" * pad}\n'
@@ -1297,7 +1311,7 @@ rm -f "$roles/softunder.md"
 python3 - "$roles/softwarn.md" <<'PY'
 import sys
 open(sys.argv[1], "w").write(
-    '---\nrole: "Softwarn role"\nstatus: "busy"\n---\n\n'
+    '---\nrole: "Softwarn role"\nsyg_role: true\nstatus: "busy"\n---\n\n'
     f'## Charter\n{"x" * 400}\n\n'
     '## Handoff\n- Curated bullet without a stamp stays\n\n'
     '## Next\n- step\n'
@@ -1335,7 +1349,7 @@ rm -f "$roles/softpart.md" "$softpart_arch"
 python3 - "$roles/softref.md" <<'PY'
 import sys
 open(sys.argv[1], "w").write(
-    '---\nrole: "Softref role"\nstatus: "busy"\n---\n\n'
+    '---\nrole: "Softref role"\nsyg_role: true\nstatus: "busy"\n---\n\n'
     f'## Charter\n{"x" * 400}\n\n'
     '## Handoff\n- Curated bullet without a stamp stays\n\n'
     '## Next\n- step\n'
@@ -1378,7 +1392,7 @@ python3 - "$roles/softlive.md" "$d2" <<'PY'
 import sys
 path, d2 = sys.argv[1:3]
 open(path, "w").write(
-    '---\nrole: "Softlive role"\nstatus: "busy"\n---\n\n'
+    '---\nrole: "Softlive role"\nsyg_role: true\nstatus: "busy"\n---\n\n'
     f'## Charter\n{"x" * 400}\n\n'
     '## Handoff\n'
     f'- **{d2} 09:00:** soft live note {"a" * 500}\n\n'
@@ -1402,7 +1416,7 @@ python3 - "$roles/softstill.md" "$soft_now" "$d2" "$d1" <<'PY'
 import sys
 path, now, d2, d1 = sys.argv[1:5]
 open(path, "w").write(
-    f'---\nrole: "Softstill role"\nstatus: "steady"\nupdated: {now}\nstatus_at: {now}\n---\n\n'
+    f'---\nrole: "Softstill role"\nsyg_role: true\nstatus: "steady"\nupdated: {now}\nstatus_at: {now}\n---\n\n'
     f'## Charter\n{"x" * 400}\n\n'
     '## Handoff\n'
     f'- **{d2} 09:00:** soft still note one {"a" * 300}\n'
@@ -1428,7 +1442,7 @@ python3 - "$roles/softcap.md" "$d2" <<'PY'
 import sys
 path, d2 = sys.argv[1:3]
 open(path, "w").write(
-    '---\nrole: "Softcap role"\nstatus: "busy"\n---\n\n'
+    '---\nrole: "Softcap role"\nsyg_role: true\nstatus: "busy"\n---\n\n'
     '## Charter\n' + 'x' * 9000 + '\n\n'
     '## Handoff\n'
     f'- **{d2} 09:00:** soft cap note ' + 'a' * 300 + '\n\n'
@@ -1546,7 +1560,7 @@ for shape in bold tilde; do
 import sys
 path, d1, older = sys.argv[1:4]
 open(path, "w").write(
-    '---\nrole: "Softshape role"\nstatus: "busy"\n---\n\n'
+    '---\nrole: "Softshape role"\nsyg_role: true\nstatus: "busy"\n---\n\n'
     f'## Charter\n{"x" * 400}\n\n'
     '## Handoff\n'
     '- 10-15 minute runs stay unstamped\n'
@@ -1575,7 +1589,7 @@ python3 - "$roles/softnew.md" "$d2" "$d1" <<'PY'
 import sys
 path, d2, d1 = sys.argv[1:4]
 open(path, "w").write(
-    '---\nrole: "Softnew role"\nstatus: "busy"\n---\n\n'
+    '---\nrole: "Softnew role"\nsyg_role: true\nstatus: "busy"\n---\n\n'
     f'## Charter\n{"x" * 400}\n\n'
     '## Handoff\n'
     f'- **{d2} 09:00:** softnew older {"a" * 500}\n'
@@ -1601,7 +1615,7 @@ python3 - "$roles/softbare.md" "$d1" <<'PY'
 import sys
 path, d1 = sys.argv[1:3]
 open(path, "w").write(
-    '---\nrole: "Softbare role"\nstatus: "busy"\n---\n\n'
+    '---\nrole: "Softbare role"\nsyg_role: true\nstatus: "busy"\n---\n\n'
     f'## Charter\n{"x" * 400}\n\n'
     '## Handoff\n'
     f'- **{d1} 10:00:** softbare dated {"a" * 500}\n'
@@ -1626,7 +1640,7 @@ python3 - "$roles/softdate.md" "$d2" "$d1" <<'PY'
 import sys
 path, d2, d1 = sys.argv[1:4]
 open(path, "w").write(
-    '---\nrole: "Softdate role"\nstatus: "busy"\n---\n\n'
+    '---\nrole: "Softdate role"\nsyg_role: true\nstatus: "busy"\n---\n\n'
     f'## Charter\n{"x" * 400}\n\n'
     '## Handoff\n'
     '- 10-15 minute runs, range 10-15 to 10-17\n'
@@ -1647,7 +1661,7 @@ rm -f "$roles/softdate.md" "$roles/archive/softdate-handoff-archive-$today.md"
 
 # 22. A run of blank lines left where archived notes stood becomes one; blank runs elsewhere, fenced
 # ones included, stay.
-printf -- '---\nrole: "Gap role"\nstatus: "busy"\n---\n\n## Charter\nc\n\n\ncharter after two blanks\n\n## Handoff\n- Curated summary stays\n\n- **11-20 09:00:** gap aged one\n\n- **11-20 10:00:** gap aged two\n\n- **11-28 15:00:** gap recent stays\n\n```\nfenced\n\n\nfenced after two blanks\n```\n\n## Next\n- step\n' > "$roles/gapage.md"
+printf -- '---\nrole: "Gap role"\nsyg_role: true\nstatus: "busy"\n---\n\n## Charter\nc\n\n\ncharter after two blanks\n\n## Handoff\n- Curated summary stays\n\n- **11-20 09:00:** gap aged one\n\n- **11-20 10:00:** gap aged two\n\n- **11-28 15:00:** gap recent stays\n\n```\nfenced\n\n\nfenced after two blanks\n```\n\n## Next\n- step\n' > "$roles/gapage.md"
 SYG_ROLE_NOW_EPOCH="$age_now" "$CR" --set status="checked" --file "$roles/gapage.md" >/dev/null 2>"$home/gapage.err"; rc=$?
 got=$(sed -n '/^## Charter$/,$p' "$roles/gapage.md")
 want=$(printf '## Charter\nc\n\n\ncharter after two blanks\n\n## Handoff\n- Curated summary stays\n\n- **11-28 15:00:** gap recent stays\n\n```\nfenced\n\n\nfenced after two blanks\n```\n\n## Next\n- step\n')
@@ -1659,7 +1673,7 @@ python3 - "$roles/gaptrim.md" "$d2" "$d1" <<'PY'
 import sys
 path, d2, d1 = sys.argv[1:4]
 open(path, "w").write(
-    '---\nrole: "Gap role"\nstatus: "busy"\n---\n\n'
+    '---\nrole: "Gap role"\nsyg_role: true\nstatus: "busy"\n---\n\n'
     '## Charter\nc\n\n\ncharter after two blanks\n\n'
     '## Handoff\n\n'
     f'- **{d2} 09:00:** gap trim one {"a" * 300}\n\n'
@@ -1682,7 +1696,7 @@ python3 - "$roles/softthen.md" "$d2" "$d1" <<'PY'
 import sys
 path, d2, d1 = sys.argv[1:4]
 open(path, "w").write(
-    '---\nrole: "Softthen role"\nstatus: "busy"\n---\n\n'
+    '---\nrole: "Softthen role"\nsyg_role: true\nstatus: "busy"\n---\n\n'
     f'## Charter\n{"x" * 400}\n\n'
     '## Handoff\n'
     f'- **{d2} 09:00:** softthen older {"a" * 100}\n'
