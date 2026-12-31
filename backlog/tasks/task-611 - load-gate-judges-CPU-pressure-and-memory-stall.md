@@ -32,4 +32,6 @@ load-gate judges 1m and 5m load; it reads /proc/pressure/cpu only to print it an
 2026-12-31. Before: a fixture with CPU pressure at 99 and load 1 exited 0. The premise about long-job is narrower than written: only `run --heavy` waits on load-gate, and it had no user off switch.
 
 The CPU figure moved from `some avg300` (printed only) to `some avg60` (gated); no earlier decision for avg300 was found beyond the commit that added load-gate. Defaults: CPU 50, memory `full` 5. Only the plain memory ceiling is here: no lower tier when swap is full and no CPU-quota handling. **Behaviour change for the release notes:** load-gate can now stop on pressure with the load under its limits.
+
+Review on #1040: the CPU ceiling is a setting of its own because `SYG_RESOURCE_CPU_PSI_MAX` caps test parallelism, while this one holds a launch and needs `off`. Unset, it follows that setting, and both stop at or above it. Both read pressure through `plugins/seyag/lib/psi.sh`.
 <!-- SECTION:NOTES:END -->

@@ -376,10 +376,10 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 | `SYG_KEYS_WITH_KEY` | `host+tpm2` | Value passed to systemd-creds encrypt --with-key= in keys (for example host on a machine without a TPM). | `bin/keys`, `hooks/lib/config-env.sh`, `lib/config_env.py` | user only |
 | `SYG_LOAD_GATE_1M` | 2x the CPU count | 1-minute load average ceiling for load-gate --ok/--wait; a decimal. | `bin/load-gate`, `bin/long-job` | user only |
 | `SYG_LOAD_GATE_5M` | 2.5x the CPU count | 5-minute load average ceiling for load-gate --ok/--wait; a decimal. | `bin/load-gate`, `bin/long-job` | user only |
-| `SYG_LOAD_GATE_CPU_PSI_MAX` | `50` | CPU pressure ceiling for load-gate --ok/--wait: `some` avg60 in percent; `off` disables this check. | `bin/load-gate`, `bin/long-job` | user only |
-| `SYG_LOAD_GATE_MEM_PSI_MAX` | `5` | Memory stall ceiling for load-gate --ok/--wait: memory pressure `full` avg60 in percent; `off` disables this check. | `bin/load-gate`, `bin/long-job` | user only |
+| `SYG_LOAD_GATE_CPU_PSI_MAX` | SYG_RESOURCE_CPU_PSI_MAX, else 50 | load-gate --ok/--wait stops at or above this CPU `some` avg60 percentage; `off` disables this check. | `bin/load-gate`, `bin/long-job` | user only |
+| `SYG_LOAD_GATE_MEM_PSI_MAX` | `5` | load-gate --ok/--wait stops at or above this memory `full` avg60 percentage; `off` disables this check. | `bin/load-gate`, `bin/long-job` | user only |
 | `SYG_LONG_JOB_AS` | unset | Set by an exec wrapper over long-job to its runner name or absolute path: messages and the wait sentinel use the basename, command hints the whole value; unset, long-job. Environment only (not config.toml). | `bin/long-job` | env only |
-| `SYG_LONG_JOB_LOAD_WAIT` | `1` | Set to 0 to skip the load-gate wait of long-job run --heavy. | `bin/long-job` | user only |
+| `SYG_LONG_JOB_LOAD_WAIT` | `1` | Set to 0 or off to skip the load-gate wait of long-job run --heavy. | `bin/long-job` | user only |
 | `SYG_LONG_JOB_STATE_DIR` | XDG_STATE_HOME/long-job (XDG_STATE_HOME has its XDG default) | Directory holding long-job's per-job NAME.cmd, NAME.owner, NAME.unit, NAME.log and NAME.exit files. | `bin/long-job` | user only |
 | `SYG_LONG_JOB_UNIT_PREFIX` | `long-job` | Prefix of the transient systemd user unit long-job starts (PREFIX-NAME.service); must start with a letter or digit and hold only letters, digits, '.', '_' and '-'. | `bin/long-job` | user only |
 | `SYG_MAX_PARALLEL` | unset | Host cap on parallel jobs, applied by resource-profile on top of any profile. | `bin/resource-profile` | user only |
@@ -388,7 +388,7 @@ An optional TOML file fills in knobs the environment left unset: user `${XDG_CON
 | `SYG_MEM_WATCH_CGROUP_ROOT` | `/sys/fs/cgroup/user.slice` | Directory mem-watch searches, up to four levels deep, for this user's app.slice/memory.events oom_kill counter (user-<uid>.slice preferred; a root below the user slice also works; another uid's slice never). | `bin/mem-watch` | user only |
 | `SYG_PROCESS_BASELINE` | unset | Path to the process-baseline TOML (required items, templates, automerge checks, watched paths); unset means process-baseline is not configured and exits 0. | `bin/process-baseline` | user only |
 | `SYG_PROCESS_EXEMPTIONS` | unset | Path to the process-baseline exemptions TOML; each exemption entry names a repo, a path and a non-empty reason. | `bin/process-baseline` | user only |
-| `SYG_RESOURCE_CPU_PSI_MAX` | `50` | CPU pressure (some avg60) at or above which SYG_RESOURCE_PROFILE=auto caps jobs at 1. | `bin/resource-profile` | user only |
+| `SYG_RESOURCE_CPU_PSI_MAX` | `50` | CPU pressure (some avg60) at or above which SYG_RESOURCE_PROFILE=auto caps jobs at 1. | `bin/load-gate`, `bin/long-job`, `bin/resource-profile` | user only |
 | `SYG_RESOURCE_JOB_MB` | `1024` | MB of MemAvailable budgeted per parallel job under SYG_RESOURCE_PROFILE=auto. | `bin/resource-profile` | user only |
 | `SYG_RESOURCE_PROFILE` | unset | Host resource profile for resource-profile and tests/run-probes.sh: low (job ceiling 1), normal (no ceiling) or auto (ceiling from MemAvailable per SYG_RESOURCE_JOB_MB, 1 while CPU pressure is high); unset: no ceiling. | `bin/resource-profile` | user only |
 | `SYG_SCOPE_DRIFT_MANIFESTS` | unset | Extra whitespace-separated basename patterns scope-drift treats as dependency manifests, added to its built-in list. | `bin/scope-drift` | user + project |
