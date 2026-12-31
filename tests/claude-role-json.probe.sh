@@ -252,8 +252,9 @@ EOF
 want_err="claude-role: skipping $roles/l-dangling.md: not a readable file
 claude-role: skipping $roles/m-folder.md: not a readable file
 claude-role: 4 files skipped: no syg_role marker (claude-role --migrate --dry-run)"
-got_out=$("$CR" --json 2>"$home/err"); rc=$?
 # gawk in a UTF-8 locale warns about the invalid byte; how often is not part of the contract.
+# LANGUAGE=C keeps that warning in English for the filter below and leaves the character set alone.
+got_out=$(LANGUAGE=C "$CR" --json 2>"$home/err"); rc=$?
 got_err=$(grep -v "warning: Invalid multibyte data" "$home/err")
 [ "$(grep -c '^  "syncedAt": "[0-9-]* [0-9:]*",$' <<< "$got_out")" = 1 ] \
   && ok "--json: one syncedAt line" || bad "--json syncedAt: $(sed -n 1,3p <<< "$got_out")"
