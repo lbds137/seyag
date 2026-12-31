@@ -399,6 +399,12 @@ check('for-item binds: a quoted item is followed', cwd_of_last('for s in "a"; do
 check("for item with a glob stays unknown", cwd_of_last('for s in a*; do cd "$s"; done; true', started()), BASE)
 check("for item naming an earlier variable follows it", cwd_of_last('D=a; for s in $D; do cd "$s"; done; true'), BASE + "/a")
 check("for ((...)) is no list header: i keeps the arithmetic value", cwd_of_last('for ((i=0; i<3; i++)); do cd "$i"; done; true', started()), START + "/0")
+# Bash brace-expands and word-splits list items (it does neither to an
+# assignment value), so an item the walk cannot follow stays unknown.
+check("for item with a brace stays unknown", cwd_of_last('for s in {a,b}; do cd "$s"; done; true', started()), BASE)
+check('for item quoted "{a,b}" stays unknown too (over-block)', cwd_of_last('for s in "{a,b}"; do cd "$s"; done; true', started()), BASE)
+check("for item whose expansion holds a space stays unknown", cwd_of_last('D="2/8 1/1"; for s in $D; do cd "$s"; done; true', started()), BASE)
+check('for quoted literal item with a space still binds', cwd_of_last('for s in "a b"; do cd "$s"; done; true', started()), START + "/a b")
 check("cd a && case: x at a only", cwds_of("x", "cd a && case x in x) echo;; esac; x"), [BASE + "/a"])
 check("cd a && while: x at a only", cwds_of("x", "cd a && while false; do :; done; x"), [BASE + "/a"])
 check("cd a && { ...; } | cat: x at a only", cwds_of("x", "cd a && { echo; } | cat; x"), [BASE + "/a"])
@@ -464,12 +470,10 @@ check(
     end_state('BASH_CMDS=a; hash -p /b 0; cd "$BASH_CMDS"'),
     (BASE, True),
 )
-# select binds a one-item list like for: D is `b` in the loop (the old
-# value `a` is gone), so cd "$D" enters the (here missing) dir b in the cwd.
 check(
-    'select binds its one-item list: cd "$D" in the loop follows the item',
+    'select writes its loop variable: cd "$D" in the loop resets, unknown',
     end_state('D=a; select D in b; do cd "$D"; x; done'),
-    (START + "/b", False),
+    (BASE, True),
 )
 check(
     'select writes REPLY: cd "$REPLY" in the loop resets, unknown',

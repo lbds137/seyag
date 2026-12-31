@@ -174,13 +174,6 @@ def runner_word(word):
     return any(word == r or word.endswith("/" + r) for r in RUNNERS)
 
 
-def _expanded(word, state):
-    """`word` with its `$NAME` references resolved from the walk `state`, or
-    None when a `$` or backtick survives (unresolvable)."""
-    w = expand_vars(word, state)
-    return None if "$" in w or "`" in w else w
-
-
 def full_run(words, state):
     """(is_full, detail) for the words after the runner: a subset selection,
     a no-op flag, or probe names make it not-full; words running out with
@@ -194,7 +187,7 @@ def full_run(words, state):
         if _ASSIGN.match(words[i]):
             i += 1
             continue
-        w = _expanded(words[i], state)
+        w = expand_or_none(words[i], state)
         if w is None:
             return True, ""
         if w in NOOPS:
@@ -205,7 +198,7 @@ def full_run(words, state):
                 # A --shard value naming one shard of one is the full suite:
                 # keep judging (a later probe name still makes it a canary).
                 if base == "--shard":
-                    v = val if eq else _expanded(words[i + 1] if i + 1 < len(words) else "", state)
+                    v = val if eq else expand_or_none(words[i + 1] if i + 1 < len(words) else "", state)
                     if v is None:
                         return True, ""
                     if not shard_full(v):
@@ -426,11 +419,11 @@ def check(payload_text):
     # allow exactly as the old non-zero exit did. The global declaration
     # binds the module-level names the helpers above resolve at call time.
     global prose_skip_safe, strip_redirections, unwrap_runners
-    global State, apply_dir_builtin, expand_vars, walk
+    global State, apply_dir_builtin, expand_or_none, walk
     try:
         from prose_skip import prose_skip_safe
         from shell_quotes import strip_redirections, unwrap_runners
-        from shell_state import State, apply_dir_builtin, expand_vars, walk
+        from shell_state import State, apply_dir_builtin, expand_or_none, walk
     except Exception:
         return allow
 

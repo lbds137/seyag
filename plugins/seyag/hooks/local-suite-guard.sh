@@ -43,7 +43,9 @@
 #     SYG_LOCAL_SUITE_JOB_WRAPPERS (project scope for a repo's runner).
 #   - a shard/selection or probe-name word the hook cannot expand from the
 #     walk state (`--shard $s` with s unbound or set by a command
-#     substitution): judged as the full suite, fail closed.
+#     substitution), a positional (`$1`), a name bash sets itself (`$RANDOM`
+#     and friends), or any `$` word once a nameref disabled expansion: judged
+#     as the full suite, fail closed.
 #
 # ALLOWED: the runner WITH probe names or globs (`tests/run probe-a`,
 # `tests/run 'probe-*'`) — the local single-probe canary; a SUBSET selection —
