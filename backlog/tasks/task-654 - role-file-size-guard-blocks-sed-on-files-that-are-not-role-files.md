@@ -1,9 +1,11 @@
 ---
 id: TASK-654
 title: 'role-file-size-guard blocks some sed -i commands on files that are not role files'
-status: To Do
-assignee: []
+status: Done
+assignee:
+  - Seyag
 created_date: '2026-12-31T15:35:44Z'
+updated_date: '2026-12-31T18:40:00Z'
 labels: []
 dependencies: []
 priority: medium
@@ -25,6 +27,12 @@ Possible direction: leave the script out of the target test, judge resolved path
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Both commands above are allowed
-- [ ] #2 An unresolved script on a real role file still blocks
+- [x] #1 Both commands above are allowed
+- [x] #2 An unresolved script on a real role file still blocks
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-31: the sed path now judges only file operands (plus a script word bash could split), and any unresolved argument leaves no sandbox result. A third shape also reproduced and is fixed: `sed -i "/$pat/d" <any file>`. Folded from the #1018 lows: the docs read cap, and the claim about which interpreter writes are judged (a bare `python3 -c` with a literal `open()` passes; run 2026-12-31).
+<!-- SECTION:NOTES:END -->

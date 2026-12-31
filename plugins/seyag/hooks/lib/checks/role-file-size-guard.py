@@ -18,14 +18,18 @@ Rules:
   `after < before` (strict shrink). Block otherwise.
 - Unverifiable writes targeting an existing role file (or an unresolved target
   that may point into `$SYG_ROLE_DIR`) block (exit 2).
+- `sed -i` judges its file operands, not its script. An unresolved script word
+  is judged too when bash could split it into more arguments.
 - Fail open (exit 0) on malformed JSON, missing payload fields, unmatched Edit
   old_string, disabled limit, or internal errors.
 
 Not seen: `awk -i inplace`, `dd of=`, dynamic script writes (where `turn_scan`
-cannot extract a literal path), `ln -sf`, `rsync`, recursive `cp -r dir/. roles/`,
-and `NotebookEdit`. Literal targets seen by `turn_scan.command_write_targets`
-(such as `perl -i` or literal `open(..., "w")` / `writeFileSync`) block as
-unverifiable when they name an existing role file.
+cannot extract a literal path), scripts fed to a shell or interpreter on stdin,
+`ln -sf`, `rsync`, recursive `cp -r dir/. roles/`, and `NotebookEdit`. Literal
+targets seen by `turn_scan.command_write_targets` (such as `perl -i` or literal
+`open(..., "w")` / `writeFileSync`) block as unverifiable when they name an
+existing role file, but only in a command that also passes the shell prefilter
+(a redirect or a listed program): a bare `python3 -c` is not judged.
 """
 
 import json
@@ -73,6 +77,7 @@ _FD_DUP_RE = re.compile(r"^(?:\d+|-|\d+-)$")
 _REDIR_PREFIX_RE = re.compile(r"^(\d*|&)(<<<|<<-?|<>|>>|>&|&>>?|&>|<|>)(.*)$")
 _QUOTED_REDIR_RE = re.compile(r"^(?:\d+|&)?>>?")
 _VAR_REF_RE = re.compile(r"\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})")
+_SPLITTING_AT_RE = re.compile(r"\$@|\$\{[^}]*@")
 _BASH_PREFILTER_RE = re.compile(r">|\b(?:tee|sed|cp|mv|install|cat|bash|sh|zsh|dash|ksh|eval|xargs|parallel|sudo|doas|timeout|stdbuf|nice|ionice|pkexec|unbuffer|perl)\b|-exec(?:dir)?\b")
 _SHELL_RUNNERS = frozenset({"bash", "sh", "zsh", "dash", "ksh"})
 _WRITER_PROGS = frozenset({"tee", "sed", "cp", "mv", "install", "perl", "awk", "python", "python3", "node", "ruby"})
@@ -415,7 +420,9 @@ def _rich_tokens(text):
         elif kind == "quoted":
             started = True
             opener = cleaned[pos:pos + 2]
-            if ck in ("dq_subst", "dq_arith_subst") or (payload == "" and k > 0 and events[k - 1][3][0] == "backtick"):
+            if ck in ("dq_subst", "dq_arith_subst"):
+                parts.append(("qdyn", payload))
+            elif payload == "" and k > 0 and events[k - 1][3][0] == "backtick":
                 parts.append(("dyn", payload))
             elif opener.startswith("'") or opener == "$'":
                 parts.append(("sq", payload))
@@ -453,7 +460,7 @@ def _resolve_word(word, state):
         return "", True
     out, unq_skel = [], []
     for idx, (kind, val) in enumerate(w.parts):
-        if kind == "dyn":
+        if kind in ("dyn", "qdyn"):
             return "", False
         if kind in ("sq", "esc"):
             out.append(val)
@@ -660,14 +667,23 @@ def _eval_printf(args, max_bytes):
     return bytes(out)
 
 
+def _is_one_quoted_word(word):
+    """True when bash cannot split `word` into several arguments: every part is quoted and no `@` expansion."""
+    w = _plain_word(word)
+    return all(kind in ("sq", "dq", "esc", "qdyn") for kind, _ in w.parts) and not _SPLITTING_AT_RE.search(str(w))
+
+
 def _parse_sed_inplace(args):
+    """Return `(in_place, sandbox_args, file_indexes, script_index)`; indexes point into `args`.
+
+    `sandbox_args` is None when any argument is unresolved: it could be an option.
+    `script_index` is None when `-e`/`-f` gives the script.
+    """
     in_place, has_script, sandbox_args, operands, opts_done, j = False, False, [], [], False, 0
     while j < len(args):
         val, ok = args[j]
         if not ok or opts_done:
-            if not ok and in_place:
-                return True, None, args[j:]
-            operands.append((val, ok))
+            operands.append(j)
             j += 1
             continue
         if val == "--":
@@ -708,16 +724,17 @@ def _parse_sed_inplace(args):
                 sandbox_args.append("-" + keep)
             j += 1 if skip_next else 0
         else:
-            operands.append((val, ok))
+            operands.append(j)
         j += 1
     if not in_place:
-        return False, [], []
-    if has_script:
-        return True, sandbox_args, operands
-    if operands:
-        sandbox_args.append(operands[0][0] if operands[0][1] else None)
-        return True, sandbox_args, operands[1:]
-    return True, sandbox_args, []
+        return False, [], [], None
+    script = None
+    if not has_script and operands:
+        script, operands = operands[0], operands[1:]
+        sandbox_args.append(args[script][0])
+    if any(not ok for _, ok in args):
+        sandbox_args = None
+    return True, sandbox_args, operands, script
 
 
 def _run_sed_sandbox(sandbox_args, before_bytes, cwd=None):
@@ -932,15 +949,17 @@ def _eval_writer(prog, args_words, resolved_pairs, stdin_data, state, ctx, loop_
         return True, stdin_data, None
 
     if prog == "sed":
-        in_place, sandbox_args, files = _parse_sed_inplace(resolved_pairs)
+        in_place, sandbox_args, files, script = _parse_sed_inplace(resolved_pairs)
         if not in_place:
             return False, None, None
-        for fval, fok in files:
+        # An unresolved script that can split may carry a file name with it.
+        if script is not None and not resolved_pairs[script][1] and not _is_one_quoted_word(args_words[script]):
+            files = [script] + files
+        for i in files:
+            fval, fok = resolved_pairs[i]
             if not fok:
-                if ctx.has_roles:
-                    for raw_w in args_words:
-                        if _could_target_role(raw_w, state, ctx.role_dirs, loop_vars):
-                            return True, None, _banner_unverifiable(str(raw_w), ctx.limit, "sed -i")
+                if ctx.has_roles and _could_target_role(args_words[i], state, ctx.role_dirs, loop_vars):
+                    return True, None, _banner_unverifiable(str(args_words[i]), ctx.limit, "sed -i")
                 continue
             abs_f = _resolve_abs(fval, state.cwd)
             if not _is_role_candidate(abs_f, ctx.role_dirs):
@@ -1011,7 +1030,7 @@ def _judge_substitutions(words, state, ctx, depth, loop_vars):
         if not isinstance(w, _Word):
             continue
         for kind, raw in w.parts:
-            if kind != "dyn":
+            if kind not in ("dyn", "qdyn"):
                 continue
             for start, end, in_single in substitution_span_offsets(raw):
                 if in_single or end is None:
