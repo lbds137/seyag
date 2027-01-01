@@ -1071,6 +1071,7 @@ run_gate - 2 "gate: git grep bundled -nO blocks" 'git grep -nOsh mem-gate | tail
 run_gate - 2 "gate: git grep -3O, a context count bundled before -O, blocks" 'git grep -3Osh mem-gate | tail -1 && echo go'
 run_gate - 2 "gate: git grep bundled -n3O blocks" 'git grep -n3Osh mem-gate | tail -1 && echo go'
 run_gate - 0 "gate: git grep -n3 with no -O still passes" 'git grep -n3 mem-gate | head -3 && echo ok'
+run_gate - 0 "gate: git grep -3o (digit bundle, lowercase -o) still passes" 'git grep -3o mem-gate | head -3 && echo ok'
 run_gate - 2 "gate: git grep --open-files-in-pager blocks" 'git grep --open-files-in-pager=sh mem-gate | tail -1 && echo go'
 run_gate - 2 "gate: git grep abbreviated --open blocks" 'git -C /x grep --open=sh mem-gate | tail -1 && echo go'
 run_gate - 0 "gate: git grep -o (only-matching) still passes" 'git grep -o mem-gate | head -3 && echo ok'

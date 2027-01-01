@@ -680,7 +680,9 @@ def _scan(cmd):
     )
     # `git grep -O` / `--open...` runs a program (`-o` does not). Tested on
     # every word of the command as bash decodes it (quotes, `$'...'`), which
-    # over-blocks a pattern such as `-e -TODO`, or a `-O` word elsewhere.
+    # over-blocks a pattern such as `-e -TODO`, a `-O` word elsewhere, or a
+    # value bundled after `-A`/`-C`/`-m` (`-A3O...`: git reads `3O...` as
+    # the flag's argument; no pager opens).
     # Not seen: a word bash builds at run time (`$x`, `{-Osh,}`, a glob).
     GIT_GREP = re.compile(r"\bgit\b.*?\sgrep(?=\s|$)")
     # Digits: `-3Osh` is `-3` (context) bundled with `-O`.
