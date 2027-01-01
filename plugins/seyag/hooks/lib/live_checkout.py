@@ -328,6 +328,32 @@ MKTEMP_ASSIGN_FMT = (
     r"(?:\$\(\s*mktemp(?:\s+([^()`;|&<>\n]*?))?\s*\)|`\s*mktemp(?:\s+([^()`;|&<>\n]*?))?\s*`)\1"
 )
 GIT_INIT_VALUE_OPTS = {"-b", "--initial-branch", "--template", "--separate-git-dir", "--object-format", "--ref-format"}
+# Value-taking `git clone` options: skipped while scanning positionals so the
+# option values are not read as the destination (checked against this
+# machine's `git clone --help`; clone rejects --deepen/--negotiation-tip/
+# --sparse-merge here, so they are not listed).
+GIT_CLONE_VALUE_OPTS = {
+    "-o",
+    "--origin",
+    "-b",
+    "--branch",
+    "-u",
+    "--upload-pack",
+    "--reference",
+    "--reference-if-able",
+    "--depth",
+    "--shallow-since",
+    "--shallow-exclude",
+    "-j",
+    "--jobs",
+    "-c",
+    "--config",
+    "--template",
+    "--separate-git-dir",
+    "--filter",
+    "--bundle-uri",
+    "--server-option",
+}
 # A mktemp binding is trusted only in a flat command: the assignment is the first
 # statement (or follows only literal assignments), nothing later can rebind the
 # name, change scope or run text this walk cannot read. Any such word, anywhere
@@ -566,6 +592,66 @@ def note_git_init(rest, cur_dir, uncertain, state, ctx):
     ctx.new_worktrees.add(absp)
 
 
+def note_git_clone(rest, cur_dir, uncertain, state, ctx):
+    """`git clone [options] <repo> <dir>`: the last positional is the destination
+    directory the clone creates, so a later `-C <dir>` / `cd <dir>` in the same
+    command is judged as that new repository, not as the payload cwd, provided it
+    lies outside every live root. A one-positional clone (the destination is
+    derived from the source's basename, which the walk does not read) records
+    nothing; neither does a `--separate-git-dir` clone (its work tree could point
+    at an existing, possibly live, git dir) or an unresolvable path (TASK-660)."""
+    if declared_ids is not None:
+        return  # no live roots here; a commit in an undeclared repo must not pass
+    if any(w == "--separate-git-dir" or w.startswith("--separate-git-dir=") for w in rest):
+        return
+    pos = []
+    i = 0
+    while i < len(rest):
+        w = rest[i]
+        if w == "--":
+            pos.extend(rest[i + 1 :])
+            break
+        if w in GIT_CLONE_VALUE_OPTS:
+            i += 2
+            continue
+        if w.startswith("-"):
+            i += 1
+            continue
+        pos.append(w)
+        i += 1
+    if len(pos) < 2:
+        return  # the destination is derived from the source, not spelled
+    path = pos[-1]
+    scratch = scratch_var_path(path, ctx)
+    if scratch:
+        return
+    exp = expand_home(expand_vars(path, state))
+    if not exp or unresolvable_cd_target(exp):
+        return
+    if exp.startswith("/"):
+        absp = posixpath.normpath(exp)
+    elif not uncertain and is_known_dir(cur_dir, ctx):
+        absp = posixpath.normpath(posixpath.join(cur_dir, exp))
+    else:
+        return
+    if _under_live_root(absp):
+        return
+    if os.path.lexists(absp):
+        try:
+            if not os.path.isdir(absp) or os.listdir(absp):
+                return  # not new: judged as the repository it already is
+        except OSError:
+            return
+    ctx.new_worktrees.add(absp)
+
+
+def _flat(word):
+    """A raw walk-handed word collapsed to one line: a word holding a
+    newline would split the banner's reason line and the tail would be
+    parsed as a bogus hold banner (blocks rc 2 throughout)."""
+    return " ".join(word.split())
+
+
 def apply_dir_step(step, cur_dir, uncertain, state, ctx):
     """Apply a `-C <step>` directory change; return `(new_dir, new_uncertain)`.
     An unresolvable or non-existent target (unless equal to or under a recorded
@@ -631,7 +717,7 @@ def judge_switch(rest, default_br):
     if len(pos) == 1 and pos[0] == default_br:
         return None
     target = pos[0] if pos else "(none)"
-    return f"git switch to '{target}' in live checkout (default branch is '{default_br}')"
+    return f"git switch to '{_flat(target)}' in live checkout (default branch is '{default_br}')"
 
 
 def judge_checkout(rest, default_br, eff_dir):
@@ -671,14 +757,14 @@ def judge_checkout(rest, default_br, eff_dir):
         if len(pos_before) == 1 and pos_before[0] in (default_br, "HEAD"):
             return None
         ref = pos_before[0]
-        return f"git checkout {ref} -- <paths> in live checkout (only '{default_br}' or 'HEAD' is allowed)"
+        return f"git checkout {_flat(ref)} -- <paths> in live checkout (only '{default_br}' or 'HEAD' is allowed)"
     if not pos_before:
         return None
     pos0 = pos_before[0]
     if len(pos_before) == 1 and (pos0 == "-" or PREV_BRANCH_RE.match(pos0)):
-        return f"git checkout '{pos0}' in live checkout (default branch is '{default_br}')"
+        return f"git checkout '{_flat(pos0)}' in live checkout (default branch is '{default_br}')"
     if PREV_BRANCH_RE.match(pos0) and len(pos_before) > 1:
-        return f"git checkout {pos0} -- <paths> in live checkout (only '{default_br}' or 'HEAD' is allowed)"
+        return f"git checkout {_flat(pos0)} -- <paths> in live checkout (only '{default_br}' or 'HEAD' is allowed)"
     if not is_commit(eff_dir, pos0):
         if (
             len(pos_before) == 1
@@ -687,15 +773,15 @@ def judge_checkout(rest, default_br, eff_dir):
             and not is_tracked_or_existing_path(eff_dir, pos0)
             and has_remote_branch(eff_dir, pos0)
         ):
-            return f"git checkout '{pos0}' in live checkout (default branch is '{default_br}')"
+            return f"git checkout '{_flat(pos0)}' in live checkout (default branch is '{default_br}')"
         return None
     if len(pos_before) > 1:
         if pos0 in (default_br, "HEAD"):
             return None
-        return f"git checkout {pos0} -- <paths> in live checkout (only '{default_br}' or 'HEAD' is allowed)"
+        return f"git checkout {_flat(pos0)} -- <paths> in live checkout (only '{default_br}' or 'HEAD' is allowed)"
     if pos0 == default_br:
         return None
-    return f"git checkout '{pos0}' in live checkout (default branch is '{default_br}')"
+    return f"git checkout '{_flat(pos0)}' in live checkout (default branch is '{default_br}')"
 
 
 def judge_restore(rest, default_br):
@@ -741,7 +827,7 @@ def judge_restore(rest, default_br):
         i += 1
     for src in sources:
         if src not in (default_br, "HEAD"):
-            return f"git restore --source={src} in live checkout (only '{default_br}' or 'HEAD' is allowed)"
+            return f"git restore --source={_flat(src)} in live checkout (only '{default_br}' or 'HEAD' is allowed)"
     return None
 
 
@@ -790,10 +876,10 @@ def judge_pull(rest, default_br):
     if not pos:
         return None
     if pos[0] != "origin":
-        return f"git pull --ff-only from '{pos[0]}' in live checkout (only 'origin' is allowed)"
+        return f"git pull --ff-only from '{_flat(pos[0])}' in live checkout (only 'origin' is allowed)"
     if len(pos) == 1 or (len(pos) == 2 and pos[1] == default_br):
         return None
-    return f"git pull --ff-only with refspec '{' '.join(pos[1:])}' in live checkout (only '{default_br}' is allowed)"
+    return f"git pull --ff-only with refspec '{_flat(' '.join(pos[1:]))}' in live checkout (only '{default_br}' is allowed)"
 
 
 def judge_update_ref(rest):
@@ -823,7 +909,7 @@ def judge_update_ref(rest):
         pos.append(w)
         i += 1
     if pos and (pos[0] == "HEAD" or pos[0].startswith("refs/heads/")):
-        return f"git update-ref {pos[0]} in live checkout"
+        return f"git update-ref {_flat(pos[0])} in live checkout"
     return None
 
 
@@ -1040,7 +1126,7 @@ def judge_subcommand(subcmd, rest, default_br, eff_dir):
         before_dd = rest[: rest.index("--")] if "--" in rest else rest
         first_pos = next((w for w in before_dd if not w.startswith("-")), None)
         if first_pos in SPARSE_CHECKOUT_BLOCK_SUBCMDS:
-            return f"git sparse-checkout {first_pos} in live checkout"
+            return f"git sparse-checkout {_flat(first_pos)} in live checkout"
         return None
     if subcmd == "bisect":
         if "-h" in rest or "--help" in rest:
@@ -1302,6 +1388,8 @@ def judge_git(argv, unwrapped, info, state, ctx):
         record_worktree_add(rest, base_dir, state, ctx)
     if subcmd == "init" and not has_git_dir and not has_work_tree:
         note_git_init(rest, cur_dir, uncertain, state, ctx)
+    if subcmd == "clone" and not has_git_dir and not has_work_tree:
+        note_git_clone(rest, cur_dir, uncertain, state, ctx)
 
     if declared_ids is not None:
         judge_declared(subcmd, rest, has_git_dir, gd_expanded, gd_unexpanded, cur_dir, uncertain, start_dir, ctx)
@@ -1336,7 +1424,7 @@ def judge_git(argv, unwrapped, info, state, ctx):
             ctx.blocking.append((live_root, def_br, f"git {subcmd} in a held live checkout", hold_reason(hold)))
             return
     if dropped is not None:
-        ctx.blocking.append((live_root, def_br, f"git {subcmd} with an unresolvable word in live checkout ('{dropped}')"))
+        ctx.blocking.append((live_root, def_br, f"git {subcmd} with an unresolvable word in live checkout ('{_flat(dropped)}')"))
         return
     reason = judge_subcommand(subcmd, rest, def_br, eff_dir)
     if reason:

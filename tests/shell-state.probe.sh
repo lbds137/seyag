@@ -29,6 +29,7 @@ from shell_state import (
     do_cd,
     do_popd,
     do_pushd,
+    expand_judged_word,
     pipelines_of,
     resolve_cd,
     unresolvable_cd_target,
@@ -41,6 +42,7 @@ START = BASE + "/start"  # a start cwd that differs from payload_cwd, so a reset
 REPO_ROOT = BASE + "/repo"
 REPO_SUB = REPO_ROOT + "/sub"
 os.makedirs(BASE + "/a", exist_ok=True)
+os.makedirs(BASE + "/wt", exist_ok=True)
 os.makedirs(START + "/a", exist_ok=True)
 os.makedirs(REPO_SUB, exist_ok=True)
 subprocess.run(["git", "init", "-q", REPO_ROOT], check=True)
@@ -335,6 +337,16 @@ check("(cd a && x): x at a only", cwds_of("x", "(cd a && x)"), [BASE + "/a"])
 check("{ cd a; }; x: a only", cwds_of("x", "{ cd a; }; x"), [BASE + "/a"])
 check("{ cd a; } & x: both", cwds_of("x", "{ cd a; } & x"), [BASE, BASE + "/a"])
 check("{ cd a; } | x: both", cwds_of("x", "{ cd a; } | x"), [BASE, BASE + "/a"])
+# TASK-659: an unquoted $( ) interior runs in a child shell — its cd (here a
+# dead else branch's) must not pin its payload-cwd fallback onto later commands.
+_recs_659, _, _ = run(
+    'cd wt; WT=wt; if [ -n "$WT" ]; then :; else gd=$(cd "$(f)" && pwd -P); fi; git reset --hard HEAD'
+)
+check(
+    "an unquoted $( ) interior's cd in a dead else branch leaves later commands at the walked directory",
+    sorted({cwd for name, cwd, _ in _recs_659 if name == "git"}),
+    [BASE + "/wt"],
+)
 check(
     "if false; then cd a; fi; x: both",
     cwds_of("x", "if false; then cd a; fi; x"),
@@ -405,6 +417,27 @@ check("for item with a brace stays unknown", cwd_of_last('for s in {a,b}; do cd 
 check('for item quoted "{a,b}" stays unknown too (over-block)', cwd_of_last('for s in "{a,b}"; do cd "$s"; done; true', started()), BASE)
 check("for item whose expansion holds a space stays unknown", cwd_of_last('D="2/8 1/1"; for s in $D; do cd "$s"; done; true', started()), BASE)
 check('for quoted literal item with a space still binds', cwd_of_last('for s in "a b"; do cd "$s"; done; true', started()), START + "/a b")
+# expand_judged_word binds a resolved word by the same IFS rule _loop_item_value
+# uses; direct rows for its three outcomes.
+_lit_state = State(BASE, payload_cwd=BASE)
+_lit_state.vars["lit"] = "x"
+check(
+    "expand_judged_word: a resolved single word binds its value",
+    expand_judged_word("$lit", _lit_state),
+    "x",
+)
+_ifs_state = State(BASE, payload_cwd=BASE)
+_ifs_state.vars["d"] = "a b"
+check(
+    "expand_judged_word: an IFS-bearing expansion is unresolvable",
+    expand_judged_word("$d", _ifs_state),
+    None,
+)
+check(
+    "expand_judged_word: a literal with a space and no $ stays resolvable",
+    expand_judged_word("a b", State(BASE, payload_cwd=BASE)),
+    "a b",
+)
 check("cd a && case: x at a only", cwds_of("x", "cd a && case x in x) echo;; esac; x"), [BASE + "/a"])
 check("cd a && while: x at a only", cwds_of("x", "cd a && while false; do :; done; x"), [BASE + "/a"])
 check("cd a && { ...; } | cat: x at a only", cwds_of("x", "cd a && { echo; } | cat; x"), [BASE + "/a"])
