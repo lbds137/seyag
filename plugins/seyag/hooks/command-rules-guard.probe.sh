@@ -363,7 +363,7 @@ for mode in unset rel; do
       cd "$CR_NOHOME" || exit 99
       printf '%s' "$(bash_payload_as 'git log' "once-nh-$mode")" | env -u SYG_COMMAND_RULES_FILE \
         -u XDG_CONFIG_HOME -u HOME -u XDG_STATE_HOME \
-        SYG_COMMAND_RULES_FILE="$RULES" "${extra[@]}" bash "$HOOK" 2>"$TMP/hook.err"
+        SYG_COMMAND_RULES_FILE="$RULES" ${extra[@]+"${extra[@]}"} bash "$HOOK" 2>"$TMP/hook.err"
     )
     LAST_RC=$?
     LAST_ERR=$(cat "$TMP/hook.err")
