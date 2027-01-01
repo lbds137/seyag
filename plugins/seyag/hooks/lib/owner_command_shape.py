@@ -28,7 +28,9 @@ _NEGATION_TOKENS = frozenset({"[", "[[", "test", "("})
 _FENCE_OPEN_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})([^\n]*)$")
 _BANG_START_RE = re.compile(r"^\s*!\s+([A-Za-z0-9~./$_\-\[\(][^\s]*)")
 _PROMPT_PREFIX_RE = re.compile(r"^\s*(?:!\s+|\$\s+)")
-_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
+# The e.g. lookbehind keeps a dotted marker with its sentence (re.I): the
+# marker is a negative intro, so "…, e.g. run this:" must not split after it.
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])(?<!e\.g\.)\s+|(?<!e\.g\.)\n+", re.I)
 _INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
 _SHORT_DOUBLE_QUOTE_RE = re.compile(r'"[^"\n]{0,80}"|“[^”\n]{0,80}”')
 _BOLD_RE = re.compile(r"\*\*|__")
@@ -119,15 +121,7 @@ def extract_intro_last(lines, open_idx, fenced_idxs):
     cleaned = _SHORT_DOUBLE_QUOTE_RE.sub("", cleaned)
     cleaned = _BOLD_RE.sub("", cleaned)
     parts = [p.strip() for p in _SENTENCE_SPLIT_RE.split(cleaned) if p.strip()]
-    # The split cuts after "e.g. " and leaves the marker its own sentence;
-    # a dangling e.g. joins the next part so intro_last carries it.
-    merged = []
-    for part in parts:
-        if merged and re.fullmatch(r"e\.g\.", merged[-1], re.I):
-            merged[-1] += " " + part
-        else:
-            merged.append(part)
-    return merged[-1] if merged else ""
+    return parts[-1] if parts else ""
 
 
 def _is_bang_handoff(lang, cmd_lines):

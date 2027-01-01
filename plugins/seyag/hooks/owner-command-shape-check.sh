@@ -12,7 +12,8 @@
 #   - Path 1 (`!` handoff): an untagged or shell-tagged (`bash`, `sh`, `zsh`,
 #     `shell`, `console`) closed fence whose first command line starts with
 #     `! <cmd>` (excluding prose tokens and negation tokens `[`, `[[`, `test`,
-#     `(`); OR
+#     and a bare `(` — one followed by a space; `! (cmd` bundles `(` into the
+#     token and is judged a handoff); OR
 #   - Path 2 (run intro + shell language): a closed fence tagged with a shell
 #     language whose introducing sentence right before the fence asks the owner
 #     to run/paste/execute/type the command.
