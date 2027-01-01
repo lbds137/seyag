@@ -5,7 +5,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2027-01-01T13:45:00Z'
-updated_date: '2027-01-01T18:53:30Z'
+updated_date: '2027-01-01T21:45:00Z'
 labels:
   - hooks
 dependencies: []
@@ -23,4 +23,6 @@ Runtime capture (2027-01-01, TASK-662 review round 6 driver verification): the p
 Found while verifying TASK-662's review round: `_loop_body_tokens` hands the header words to the walk's consumers and the walk's piece loop judges them; TASK-662's fix slices the header for the rebind scan only (`loop_rebinds._body_after_header`), not for the walk. Fix shape (to measure): stop emitting the header words and the matching `done` as judged commands, and un-glue (or judge past) the positional-less form's glued body command. Careful: probe rows and consumers may pin today's records — grep for `('for'`-shaped and `('done',)` judged-record wants in tests before changing anything, and re-pin those rows in the same diff. The glued silent pass is currently UNPINNED in `plugins/seyag/hooks/discard-guard.probe.sh` (no row covers it) — add ask rows when the fix lands.
 
 Related: TASK-662 (found during its review), TASK-670 (the other walk-side defect found in the same verification).
+
+Runtime capture (2027-01-01, TASK-662 review round 8 driver verification): a case arm whose PATTERN spells a loop keyword mis-tracks under the command-position rule. `V=log; for i in 1 2; do case $x in a) :;; done) :;; esac; git $V --hard; V=reset; done` — the second arm's `done` sits at head after the `;;` and ends the OUTER body scan there: the use judges the stale entry value (`log`) and the scan finds no rebinds (`[]`) — a silent pass (bash runs `reset` on iteration two). The `for)` spelling is worse: the pattern pushes depth and turns on header mode, the body never closes, `_loop_body_tokens` returns `None`, and no entry scan runs at all (use judges stale, no scan records). Control (`b)` pattern) judges None via the entry bind and asks. Contrived spellings, pre-existing at base (reviewer-verified in round 8; driver observed at head only). Disposition: a known-gap sentence lands in the tokenizer docstring via TASK-662's round-7 fix; the structural home for case-arm-aware position tracking is this card's walker work (or TASK-673's merge) — add rows only when the fix lands.
 <!-- SECTION:DESCRIPTION:END -->

@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - Seyag B
 created_date: '2027-01-01T01:24:00Z'
-updated_date: '2027-01-01T10:52:00Z'
+updated_date: '2027-01-01T21:45:00Z'
 labels:
   - hooks
 dependencies: []
@@ -25,6 +25,8 @@ Found during TASK-603's PR review as a walk-level gap outside that PR's diff (th
 Fix direction (to measure, not decided): when the walk enters a loop whose body assigns tracked names, bind those names unknown for the body's worlds - over-counting asks; alternatively model the back-edge with a second body world carrying the rebindings. Red-first probe rows per construct on the walk's own probe.
 
 Related: TASK-603 (the silent-pass family this was found under), TASK-659 and TASK-660 (walk and guard shape cousins).
+
+Stays open via this fix's rows and comments (the single list of what the shipped fix leaves open): TASK-669 (the walk judges for/select header words and the closing `done` as commands; the positional-less glue is a confirmed guard bypass), TASK-670 (a funcdef body's state leaks into the walk — this masks the def-spelling classifier gap until it is fixed), TASK-672 (no fork worlds at a braced and-or arm), TASK-673 (the shared walker merge with `shell_quotes._pipelines_context`; blocked on the `shell_quotes.py` ceiling), TASK-674 (the walk-side span fork — most two-view pins carry `TASK-674: flips when fixed`).
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
