@@ -329,11 +329,12 @@ MKTEMP_ASSIGN_FMT = (
 )
 GIT_INIT_VALUE_OPTS = {"-b", "--initial-branch", "--template", "--separate-git-dir", "--object-format", "--ref-format"}
 # Value-taking `git clone` options: skipped while scanning positionals so the
-# option values are not read as the destination. Covers options newer git
-# versions accept (--revision 2.49+, --ref-format 2.45+) even though this
-# machine's git rejects them: the table is consulted before execution, and for
-# a newer git the skip is load-bearing. --deepen/--negotiation-tip/
-# --sparse-merge stay out: no git takes values for those here.
+# option values are not read as the destination. Covers options newer gits
+# accept (--revision, --ref-format) even though this machine's git rejects
+# them (the table is consulted before execution, so the skip is load-bearing
+# there); --deepen/--negotiation-tip/--sparse-merge stay out (no git takes
+# values for those here). A combined short cluster (`-qb dev`) is skipped
+# whole, so its value scans as a positional — malformed commands only mis-read.
 GIT_CLONE_VALUE_OPTS = {
     "-o",
     "--origin",

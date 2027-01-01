@@ -561,14 +561,14 @@ check_bash 0 "git clone then cd into the just-created target allows" \
 # failure, not the guard. The scratch-var and unresolvable-destination
 # refusals likewise fall back to ordinary judging pinned by the existing
 # scratch-var and unresolvable rows above.
-check_bash 2 "one-positional clone records nothing, later git -C blocks at payload cwd" \
-  "git clone -q $ORIGIN && git -C origin.git commit -m x" "$LIVE"
+check_bash 2 "one-positional clone records nothing, so git -C of its target blocks at payload cwd" \
+  "git clone $TMP/clone-nx && git -C $TMP/clone-nx commit -m x" "$LIVE"
 check_bash 2 "--separate-git-dir clone records nothing, later git -C blocks at payload cwd" \
   "git clone --separate-git-dir=$TMP/clone-sgd $ORIGIN $TMP/clone-sd && git -C $TMP/clone-sd commit -m x" "$LIVE"
 check_bash 2 "clone destination under the live root records nothing, later git -C blocks" \
   "git clone -q $ORIGIN $LIVE/clone-under && git -C $LIVE/clone-under commit -m x" "$LIVE"
-check_bash 2 "a value option's word is skipped, later git -C of it blocks at payload cwd" \
-  "git clone --depth 1 $ORIGIN && git -C 1 commit -m x" "$LIVE"
+check_bash 2 "a value option consumes its word, so git -C of that word blocks at payload cwd" \
+  "git clone -q $ORIGIN --origin $TMP/clone-vo && git -C $TMP/clone-vo commit -m x" "$LIVE"
 
 # --- 6. Edit / Write / MultiEdit / NotebookEdit & check-ignore 128 ------------
 check_file 2 "Edit of a tracked file in live root blocks" Edit "$LIVE/tracked.txt" "$LIVE"
