@@ -66,7 +66,7 @@
 #   flags only, the same read-only forms cwd-drift-guard allows), stash list
 #   or worktree list. Any command string containing |, >, <, $(, a backtick,
 #   newline or CR — even inside quotes — is blocked. Chain splitting rejects
-#   lengths over 8192 characters, unclosed quotes, trailing backslashes,
+#   lengths over 8192 bytes (LC_ALL=C, so byte lengths), unclosed quotes, trailing backslashes,
 #   $'...' / $"..." quoting, single &, ;;, ;&, &&&, &&;, and empty segments.
 #   Quotes and backslashes are stripped before checking acting/writing flags;
 #   brace and parameter expansions (e.g. {-delete,-print}, ${VAR:+--output=…})
@@ -503,8 +503,8 @@ ask_pass() {
 }
 
 # split_reader_chain CMD: populate READER_SEGS with segments separated by
-# unquoted `;` or `&&`. Returns 1 on unsafe or ambiguous syntax: length > 8192,
-# unclosed quotes, trailing backslash, `$'...'`/`$"..."`, single `&`, `;;`,
+# unquoted `;` or `&&`. Returns 1 on unsafe or ambiguous syntax: length > 8192
+# bytes (LC_ALL=C byte length), unclosed quotes, trailing backslash, `$'...'`/`$"..."`, single `&`, `;;`,
 # `;&`, `&&&`, `&&;`, or any empty/whitespace-only segment. Pure bash, no forks.
 # Python splitters live in hooks/lib/shell_quotes.py and
 # hooks/lib/delete_commands.py; this pure-bash copy avoids a Python fork per
