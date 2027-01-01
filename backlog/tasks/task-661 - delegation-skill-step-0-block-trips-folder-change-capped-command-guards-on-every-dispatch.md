@@ -1,0 +1,34 @@
+---
+id: TASK-661
+title: >-
+  delegation skill step-0 block trips folder-change-capped command guards on
+  every dispatch
+status: To Do
+assignee: []
+created_date: '2027-01-01T01:24:00Z'
+labels:
+  - skills
+dependencies: []
+priority: medium
+ordinal: 661000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+The delegation skill's Worktree contract section tells dispatchers to paste the step-0 block verbatim into every spec, and workers run that block at step 0. The block is one compound command: a case over the WT value, an if/then heal branch containing git reset --hard, and command substitutions that change directory. A local command guard that caps how many folder changes a single command may make refuses the shape (refusal message: changes folder too many times to check), so the sanctioned self-heal is blocked at dispatch and again inside the worker - recurring on every delegation unit.
+
+Observed across independent sessions and consecutive unit dispatches, on two shapes: the pasted verbatim block, and a plain multi-grep compound whose echo labels contain the literal substring that names the change-directory builtin. Both refusals were visible rc-2 blocks; work in both cases continued only through per-session workarounds.
+
+Two workarounds are in use and both were observed to pass: splitting the block verbatim into two commands at its natural seam (the WT identity check, then the base self-heal), and writing the block to a script file the worker executes. Both are per-session knowledge, not recorded in the skill, so the next dispatch trips the guard again.
+
+Fix direction: make the sanctioned shape itself guard-safe. Split the skill's step-0 block into two self-contained commands (each re-checks what it needs), update the skill text and tests/delegation-step0.probe.sh (it runs the block in a scratch repo and must follow the split), and say in the skill that the block ships as two commands so adopting machines' folder-change-capped guards pass it. Alternative: bless the step-0-as-script shape (the spec carries a script path; the worker runs the file) as the sanctioned transport.
+
+Related: TASK-659 (live-checkout-guard loses a chained change-directory into a compound block - the walk-side cousin of the same block shape).
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 The skill's step-0 block ships as two self-contained commands and tests/delegation-step0.probe.sh pins the two-command shape (heals a stale base, stops on each failing condition it stopped on before)
+- [ ] #2 The skill text says the block ships as two commands and why, so dispatchers paste the passing shape
+<!-- AC:END -->
