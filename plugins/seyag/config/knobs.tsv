@@ -177,7 +177,7 @@ SYG_EXTRA_USAGE_BUDGET_CMD	user	usage	unset	Shell command printing the extra-usa
 SYG_EXTRA_USAGE_BUDGET_CMD_TIMEOUT	internal	usage	10	Timeout in seconds (positive integer) for SYG_EXTRA_USAGE_BUDGET_CMD in claude-usage.	-
 SYG_EXTRA_USAGE_BUDGET_USD	user	usage	unset	Static extra-usage budget in USD (non-negative decimal) for claude-usage and statusline.	host
 SYG_EXTRA_USAGE_TOML	user	statusline	unset	Path to a TOML file with bought_usd and optional used_usd_at_anchor read on each statusline render.	path
-SYG_FAIL_CLOSED_HOOKS	user	session	prose:hooks marked onFailure block in events.json (12 PreToolUse guards)	Whitespace- or comma-separated hook names that fail closed on timeout or crash in run.sh (empty or none disables; unset uses hooks marked onFailure block in events.json, fallback hooks.json).	host
+SYG_FAIL_CLOSED_HOOKS	user	session	prose:hooks marked onFailure block in events.json (13 PreToolUse guards)	Whitespace- or comma-separated hook names that fail closed on timeout or crash in run.sh (empty or none disables; unset uses hooks marked onFailure block in events.json, fallback hooks.json).	host
 SYG_FORCE_PUSH_ALLOW	user	guards	unset	Whitespace- or comma-separated branch name patterns (fnmatch wildcards) a project sanctions for force pushes past force-push-guard; the remote's default branch never matches.	-
 SYG_FORCE_PUSH_ALLOW_MODE	user	guards	any	With SYG_FORCE_PUSH_ALLOW set: `any` (or empty) passes every force form on allowed branches; any other value (use `lease`) passes only --force-with-lease there, and -f, --force, +refspec still ask.	-
 SYG_FP_TEMP_ROOTS_OVERRIDE	internal	guards	unset	Test seam: replaces force-push-guard's temp-root list (newline-separated; empty means none).	-
@@ -211,7 +211,7 @@ SYG_HOMES_CHECK	user	guards	unset	Set to 0 to make homes-check print a disabled 
 SYG_HOOK	internal	session	unset	Internal variable holding the resolved hook script path inside run.sh.	-
 SYG_OPTIN_FALLBACK	internal	session	security repo-declaration role-start owner-command-shape	Internal fallback list of @optin components kept off when components.tsv cannot be read (pinned to the registry by tests/hook-wiring.probe.sh).	-
 SYG_HOOK_GIT_TIMEOUT_SECONDS	user	guards	unset	Seconds (positive, at most 600) each git call in private-term-guard, session-url-gate and push-bypass-guard may take; unset keeps its own 5-30 s. Also capped by the hook's time left; a call with none is recorded only.	-
-SYG_HOOK_FAIL_CLOSED	internal	session	unset	Set by run.sh on each hook it starts: the fail-closed hook names in that process (empty when none). A check() that raises in a named hook exits 1 with the cause, and run.sh blocks.	-
+SYG_HOOK_FAIL_CLOSED	internal	session	unset	Set by run.sh per started hook: fail-closed hook names in that process (empty when none). In a named hook a check() crash or load failure (missing module) blocks with the cause; a SyntaxError stays fail-open.	-
 SYG_HOOK_TIMEOUT_SECONDS	internal	session	unset	run.sh event mode's per-hook timeout (events.json timeout or SYG_EVENT_HOOK_TIMEOUT, max 600); private-term-guard, session-url-gate and push-bypass-guard bound below it; set only when a timeout binary runs the hook.	-
 SYG_IN_PERSON_SECTION	user	session	In Person	Heading (without the ##) of the role file section claude-role --need --in-person writes and --json reads as .deck: what needs the owner physically present.	-
 SYG_KEYS_CREDS_CMD	internal	misc	systemd-creds	Test seam replacing the systemd-creds command in keys.	-
