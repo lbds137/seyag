@@ -158,9 +158,9 @@ fi
 # resolve_plan_week_reserve; --posture on a routed non-z.ai lane never runs it): it wins the slot
 # in success and failure (a failing run reuses a recent good value first, see gate_helper), and
 # this static is the fallback it names.
-# parse_week_statics (re)sets the two static week gates and their notes from the current env:
-# run once at load, and again after apply_gates_file has overlaid the gates file, so the
-# statics and notes reflect what this call actually uses.
+# parse_week_statics (re)sets the two static week gates, the z.ai 5h cap and their notes from
+# the current env: run once at load, and again after apply_gates_file has overlaid the gates
+# file, so the statics and notes reflect what this call actually uses.
 parse_week_statics() {
     week_reserve=75
     week_reserve_note=""
@@ -180,6 +180,20 @@ parse_week_statics() {
     elif [ -n "${CLAUDE_USAGE_WEEK_STOP:-}" ]; then
         week_stop_note="claude-usage: CLAUDE_USAGE_WEEK_STOP=$CLAUDE_USAGE_WEEK_STOP ignored: not an integer 1-99; using the default 80$(gates_note_suffix CLAUDE_USAGE_WEEK_STOP)"
     fi
+    # z.ai's 5h window, capped below the source project's free-tier cutoff: The source project moves guests off GLM once the
+    # HIGHER of z.ai's 5h and weekly meters reaches its zaiHeadroomPercent (90), so dev work stops
+    # starting at 80% in either window and leaves guests a 10-15 point band.
+    # CLAUDE_USAGE_ZAI_FIVE_CAP overrides it; a non-negative integer of at most 8 digits applies,
+    # anything else is ignored with a stderr note (gate-path only, like the two statics above),
+    # and the gates file can set it too (it wins over the environment). Here too the length guard
+    # runs before the arithmetic: $((10#...)) silently wraps on huge digit strings.
+    zai_five_cap=80
+    zai_five_cap_note=""
+    if [[ ${CLAUDE_USAGE_ZAI_FIVE_CAP:-} =~ ^[0-9]+$ ]] && [ "${#CLAUDE_USAGE_ZAI_FIVE_CAP}" -le 8 ]; then
+        zai_five_cap=$((10#$CLAUDE_USAGE_ZAI_FIVE_CAP))
+    elif [ -n "${CLAUDE_USAGE_ZAI_FIVE_CAP:-}" ]; then
+        zai_five_cap_note="claude-usage: CLAUDE_USAGE_ZAI_FIVE_CAP=$CLAUDE_USAGE_ZAI_FIVE_CAP ignored: not a non-negative integer; using the default 80$(gates_note_suffix CLAUDE_USAGE_ZAI_FIVE_CAP)"
+    fi
 }
 # The gate keys apply_gates_file set for the current call (" KEY1 KEY2 "; " " before it runs and
 # on its early returns — at load no file has run, so the suffixes below stay off): a note about
@@ -190,12 +204,6 @@ gates_note_suffix() {
     case $gates_keys_applied in *" $1 "*) printf ' (from the gates file)' ;; esac
 }
 parse_week_statics
-# z.ai's 5h window, capped below the source project's free-tier cutoff: The source project moves guests off GLM once the
-# HIGHER of z.ai's 5h and weekly meters reaches its zaiHeadroomPercent (90), so dev work stops
-# starting at 80% in either window and leaves guests a 10-15 point band.
-# CLAUDE_USAGE_ZAI_FIVE_CAP overrides it; a non-integer value keeps the default.
-zai_five_cap=80
-[[ ${CLAUDE_USAGE_ZAI_FIVE_CAP:-} =~ ^[0-9]+$ ]] && zai_five_cap=$((10#$CLAUDE_USAGE_ZAI_FIVE_CAP))
 # A deployment's z.ai weekly posture can differ from the shared week_reserve and change while the
 # machine runs (e.g. banked one-time quota resets lifting the weekly cap until spent), so the z.ai
 # --ok branch checks CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD (bash -c under the helper timeout (CLAUDE_USAGE_CMD_TIMEOUT, default 5 s) per gate check, trimmed
@@ -333,7 +341,8 @@ apply_gates_file() {
     local -a gate_keys=(CLAUDE_USAGE_WEEK_RESERVE CLAUDE_USAGE_WEEK_RESERVE_CMD
         CLAUDE_USAGE_WEEK_STOP CLAUDE_USAGE_WEEK_STOP_CMD
         CLAUDE_USAGE_ZAI_WEEK_RESERVE CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD
-        CLAUDE_USAGE_PRE_TAP_BURN_LANE CLAUDE_USAGE_PRE_TAP_BURN_UNTIL)
+        CLAUDE_USAGE_PRE_TAP_BURN_LANE CLAUDE_USAGE_PRE_TAP_BURN_UNTIL
+        CLAUDE_USAGE_ZAI_FIVE_CAP)
     local -A kv=()
     local -a skipped=()
     # A bare-relative path is anchored to ./ so the checks and the timeout execution see the same
@@ -397,8 +406,11 @@ apply_gates_file() {
         kv[$key]=$val # a duplicate key: last wins
     done <<< "$out"
     for line in "${skipped[@]}"; do echo "$line" >&2; done
-    # Slot rule: a file-set key drops its pair partner from the environment for this call.
-    for ((i = 0; i < ${#gate_keys[@]}; i += 2)); do
+    # Slot rule: a file-set key drops its pair partner from the environment for this call. The
+    # list ends in a non-slot key (CLAUDE_USAGE_ZAI_FIVE_CAP, which pairs with nothing), so the
+    # loop stops before an unpaired tail: its empty partner subscript would print bash's "bad
+    # array subscript" noise. The export loop below still applies it.
+    for ((i = 0; i + 1 < ${#gate_keys[@]}; i += 2)); do
         a=${gate_keys[i]} b=${gate_keys[i + 1]}
         [ -n "${kv[$a]+x}" ] && [ -z "${kv[$b]+x}" ] && unset "$b"
         [ -n "${kv[$b]+x}" ] && [ -z "${kv[$a]+x}" ] && unset "$a"
@@ -613,6 +625,9 @@ if [ "${1:-}" = --ok ] && [ "$routed" = 1 ]; then
         echo "claude-usage: --ok pass lane=$vendor_lane gate=pass-through source=none (provider enforces its own cap)" >&2
         exit 0
     fi
+    # The 5h cap's stderr note, gate-path only: the cap's only consumer is this branch (see its
+    # parse in parse_week_statics), so the note prints here once per call, before the verdict.
+    if [ -n "$zai_five_cap_note" ]; then echo "$zai_five_cap_note" >&2; fi
     # Pre-tap burn (owner decision 2026-12-03, z.ai --ok only — see the header's paragraph):
     # while a valid pre-tap burn pair (lane zai, unexpired; the gates file wins per
     # key over the environment, and the slot rule applies to the pair like any other) is

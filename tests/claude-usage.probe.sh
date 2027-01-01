@@ -2808,6 +2808,48 @@ out=$(run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
     && ok "gates file pairing (CMD=exit 7 + static 95): the failed CMD falls back to the file's own static, --ok passes" \
     || bad "gates pairing: rc=$rc out=[$out] err=[$err]"
 gates_rm
+# The z.ai 5h cap (TASK-676): the gates file can set CLAUDE_USAGE_ZAI_FIVE_CAP, it wins per key
+# over the environment, an unusable value notes once with the gates-file suffix, and a file-set
+# cap never trips the slot-rule loop's unpaired tail.
+route_zai
+zai_stub api 79 10
+gates_print 'CLAUDE_USAGE_ZAI_FIVE_CAP=70'
+out=$(run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 1 ] && [ -z "$out" ] && [ "$err" = "claude-usage: --ok FAIL lane=zai meter=zai-5h 5h=79%>=70% week=10%<75% source=api" ] \
+    && ok "gates file CLAUDE_USAGE_ZAI_FIVE_CAP=70: --ok 90 fails at 79, meter=zai-5h" \
+    || bad "gates cap 70: rc=$rc out=[$out] err=[$err]"
+gates_rm
+gates_print 'CLAUDE_USAGE_ZAI_FIVE_CAP=7x'
+out=$(run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 0 ] && [ -z "$out" ] \
+    && [ "$(grep -cF "claude-usage: CLAUDE_USAGE_ZAI_FIVE_CAP=7x ignored: not a non-negative integer; using the default 80 (from the gates file)" <<< "$err")" = 1 ] \
+    && grep -qF 'claude-usage: --ok pass lane=zai meter=zai-5h 5h=79%<80% week=10%<75% source=api' <<< "$err" \
+    && ok "gates file CLAUDE_USAGE_ZAI_FIVE_CAP=7x: default 80 applies, the invalid-value note prints once with the gates-file suffix" \
+    || bad "gates cap 7x: rc=$rc out=[$out] err=[$err]"
+gates_rm
+gates_print 'CLAUDE_USAGE_ZAI_FIVE_CAP=85'
+out=$(CLAUDE_USAGE_ZAI_FIVE_CAP=70 run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 0 ] && grep -qF 'claude-usage: --ok pass lane=zai meter=zai-5h 5h=79%<85% week=10%<75% source=api' <<< "$err" \
+    && ok "gates file cap 85 over env cap 70: the file wins, --ok 90 passes at 79" \
+    || bad "gates cap over env 70: rc=$rc out=[$out] err=[$err]"
+gates_print 'CLAUDE_USAGE_ZAI_FIVE_CAP=70'
+out=$(CLAUDE_USAGE_ZAI_FIVE_CAP=85 run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 1 ] && grep -qF 'claude-usage: --ok FAIL lane=zai meter=zai-5h 5h=79%>=70% week=10%<75% source=api' <<< "$err" \
+    && ok "gates file cap 70 over env cap 85: the file wins the other way, --ok 90 fails at 79" \
+    || bad "gates cap over env 85: rc=$rc out=[$out] err=[$err]"
+if grep -qF 'bad array subscript' "$tmp/err" || grep -qF 'not a valid identifier' "$tmp/err"; then
+    bad "a file-set cap run printed bash subscript noise on stderr"
+else
+    ok "a file-set cap run prints no 'bad array subscript' and no 'not a valid identifier'"
+fi
+gates_rm
+out=$(CLAUDE_USAGE_ZAI_FIVE_CAP=12345678901234567890 run --ok 90 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
+[ $rc = 0 ] \
+    && [ "$(grep -cF "claude-usage: CLAUDE_USAGE_ZAI_FIVE_CAP=12345678901234567890 ignored: not a non-negative integer; using the default 80" <<< "$err")" = 1 ] \
+    && grep -qF '5h=79%<80%' <<< "$err" \
+    && ok "a 20-digit CLAUDE_USAGE_ZAI_FIVE_CAP is ignored with the note (wrap guard), default 80 applies" \
+    || bad "20-digit cap: rc=$rc out=[$out] err=[$err]"
+route_anthropic
 
 # --json as_of and source (plan cache): as_of is the cache's mtime, source is --ok's verdict on it.
 # The cache is only touched, never refreshed: no credentials under this HOME, so refresh is a no-op.
