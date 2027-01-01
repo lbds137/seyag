@@ -1302,6 +1302,11 @@ ask  "t662-bypass-subshell-asks: a subshell assignment before the use does not h
 ask  "t662-nested-loop-asks: an assignment in a nested loop body does not hide the rebind" "$REPO" 'V=main; for i in 1 2; do while false; do V=status; done; git $V --hard; V=reset; done'
 ask  "t662-piped-group-asks: a piped group's assignment does not hide the rebind" "$REPO" 'V=main; for i in 1 2; do { V=status; } | cat; git $V --hard; V=reset; done'
 ask  "t662-bg-group-asks: a backgrounded group's assignment does not hide the rebind" "$REPO" 'V=main; for i in 1 2; do { V=status; } & git $V --hard; V=reset; done'
+# A nested loop opener directly after a `{`/`else`/`elif` frame word must not
+# truncate the outer body scan: the rebind after the nested loop closes has
+# to land, or the hook stays silent where bash really rebinds.
+ask  "t662-brace-nested-loop-asks: a nested loop opened after a { group does not hide the rebind" "$REPO" 'V=log; for i in 1 2; do { for j in a; do :; done; }; git $V --hard; V=reset; done'
+ask  "t662-else-nested-loop-asks: a nested loop opened after else does not hide the rebind" "$REPO" 'V=log; for i in 1 2; do if false; then :; else while false; do :; done; fi; git $V --hard; V=reset; done'
 
 # T8: a second reset whose subcommand expands from the shell's V, while the
 # stage's own prefix assignment rebinds V only for git's environment. Bash

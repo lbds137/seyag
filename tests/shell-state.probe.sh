@@ -1483,13 +1483,52 @@ check(
         [{"V": "status", "i": None}],
     ),
 )
+# A nested loop opener directly after a `{`/`else`/`elif` frame word (same
+# piece, no operator between) must not truncate the outer body scan: the
+# frame word is retained and `head` stays true across it, so the nested
+# opener still reads as an opener and the nested `done` closes only the
+# nested loop. Without that, the nested `done` ends the OUTER body early and
+# the use, the rebind and an env write after it all drop out of the scan.
+_t662_brace = run_vars("V=log; for i in 1 2; do { for j in a; do :; done; }; git $V --hard; V=reset; done")
+check(
+    "t662: a nested loop opened after a { group is retained to the outer body's end",
+    (
+        [v for a, v in _t662_brace if a == ("for", "i", "in", "1", "2")],
+        [v for a, v in _t662_brace if a == ("git", "$V", "--hard")],
+    ),
+    (
+        # the j: 'a' in the git view is the walk's own binding of the nested
+        # header name to its item value, there once the entry-null lands
+        [{"V": None, "i": None}],
+        [{"V": None, "i": None, "j": "a"}],
+    ),
+)
+_t662_else = run_vars("V=log; for i in 1 2; do if false; then :; else while false; do :; done; fi; git $V --hard; V=reset; done")
+check(
+    "t662: a nested loop opened after else is retained to the outer body's end",
+    (
+        [v for a, v in _t662_else if a == ("for", "i", "in", "1", "2")],
+        [v for a, v in _t662_else if a == ("git", "$V", "--hard")],
+    ),
+    (
+        [{"V": None, "i": None}],
+        [{"V": None, "i": None}],
+    ),
+)
+check(
+    "t662: a nested loop opened after a { group's env write voids tracked env at the outer loop entry",
+    _git_dir_recs("V=log; for i in 1 2; do { for j in a; do :; done; }; export GIT_DIR=/other; git status; done"),
+    ["$"],
+)
 # A positional-less `for i do …` body never runs in the hook's context (no
-# positional params, zero iterations — live bash agrees), and the scan now
-# sees its body use. The judged records are still the walk's zero-iteration
-# emission: the header glues into one phantom record carrying the use
-# (TASK-669: flips when fixed), the body statements are walked with their
-# assignments applied, and no git record exists to judge — pinned as the
-# walk emits them today.
+# positional params, zero iterations — live bash agrees). The rebind scan
+# does NOT see this shape's body: `_loop_body_tokens` returns None for the
+# outer positional-less form, so no entry lands and no body scan runs. The
+# row pins the walk's zero-iteration emission only: the header glues into
+# one phantom record carrying the use, the body statements are walked with
+# their assignments applied, and no git record exists to judge — pinned as
+# the walk emits them today. Both the entry-null and the body scan for this
+# shape await the walk-side fix (TASK-669: flips when fixed).
 check(
     "t662: a positional-less for body's judged records stay as the walk emits them (TASK-669: flips when fixed)",
     [
