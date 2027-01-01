@@ -5,7 +5,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2027-01-01T13:45:00Z'
-updated_date: '2027-01-01T21:45:00Z'
+updated_date: '2027-01-01T22:40:00Z'
 labels:
   - hooks
 dependencies: []
@@ -25,4 +25,6 @@ Found while verifying TASK-662's review round: `_loop_body_tokens` hands the hea
 Related: TASK-662 (found during its review), TASK-670 (the other walk-side defect found in the same verification).
 
 Runtime capture (2027-01-01, TASK-662 review round 8 driver verification): a case arm whose PATTERN spells a loop keyword mis-tracks under the command-position rule. `V=log; for i in 1 2; do case $x in a) :;; done) :;; esac; git $V --hard; V=reset; done` — the second arm's `done` sits at head after the `;;` and ends the OUTER body scan there: the use judges the stale entry value (`log`) and the scan finds no rebinds (`[]`) — a silent pass (bash runs `reset` on iteration two). The `for)` spelling is worse: the pattern pushes depth and turns on header mode, the body never closes, `_loop_body_tokens` returns `None`, and no entry scan runs at all (use judges stale, no scan records). Control (`b)` pattern) judges None via the entry bind and asks. Contrived spellings, pre-existing at base (reviewer-verified in round 8; driver observed at head only). Disposition: a known-gap sentence lands in the tokenizer docstring via TASK-662's round-7 fix; the structural home for case-arm-aware position tracking is this card's walker work (or TASK-673's merge) — add rows only when the fix lands.
+
+Runtime capture (2027-01-01, TASK-662 fix round 7 driver verification): a function definition INSIDE a loop body misses `_body_commands`' def-header recognition for all three spellings — the header words emit as a command argv (`function f`; runtime-observed records `(P['function f'],True,False,False)` / `(P['f'],True,False,False)` at the post-fix tree, round-8 harness shapes s-A/s-B), the def body's assignment is judged as a plain command write, and the scan's rebinds come out `[]`. Judged `status` throughout (masked walk-side by TASK-670), so it stays latent. The round-8 ledger's in-loop matrix (s-A/s-B `[]`, s-C `['V']`) was this gap, not the third-spelling defect fix round 7 repaired — that one is flat-level only (`function NAME ( )` at a true command position; its row pins the flat property). Mechanism (code-reading, not verified in isolation): the header follows the body's leading `do`, and the words fall through to the word-glue path instead of either recognition branch. Not fixed in round 7 (position-axis, beyond finding 1's class); the fix belongs with this card's walker work or a future round.
 <!-- SECTION:DESCRIPTION:END -->
