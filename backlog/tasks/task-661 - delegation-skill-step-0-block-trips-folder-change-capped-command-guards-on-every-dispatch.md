@@ -6,6 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2027-01-01T01:24:00Z'
+updated_date: '2027-01-01T06:48:00Z'
 labels:
   - skills
 dependencies: []
@@ -32,3 +33,9 @@ Related: TASK-659 (live-checkout-guard loses a chained change-directory into a c
 - [ ] #1 The skill's step-0 block ships as two self-contained commands and tests/delegation-step0.probe.sh pins the two-command shape (heals a stale base, stops on each failing condition it stopped on before)
 - [ ] #2 The skill text says the block ships as two commands and why, so dispatchers paste the passing shape
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2027-01-01 (lane A, advisor pass on TASK-659): the folder-change cap that refuses the step-0 block run inline is a host-level machine guard outside this plugin, not a seyag hook; a tracked-text search finds no such cap in seyag. Landing this card needs no seyag-side cap change, and the cap's verdict on the rewritten two-command shape stays a machine-side question.
+<!-- SECTION:NOTES:END -->
