@@ -751,6 +751,26 @@ run_sid 2 "scratch exemption: name inside its literal, outside roots, blocks" "$
 # Only the bound literal is skipped: a one-line literal scan would swallow this unpack rebind.
 run_sid 2 "scratch exemption: rebind behind a triple quote blocks" \
   "$(named_rmw t "$FX_SCR/$FX_SID/x" "x = '''a'b''' ; (t, u) = (\"/etc/hosts\", 1) # '")"
+# The one `t =` can itself sit inside a string, so the "literal" after it is really code.
+run_sid 2 "scratch exemption: rebind inside a fake literal blocks" "$(cat <<CMDEOF
+python3 - <<'EOF'
+x = 't = "$FX_SCR/$FX_SID/a' ; (t,) = ('/etc/hosts',) ; y = '" ;'
+d = open(t).read()
+open(t,'w').write(d)
+EOF
+CMDEOF
+)"
+run_sid 2 "scratch exemption: rebind inside a triple-quote fake literal blocks" "$(cat <<CMDEOF
+python3 - <<'EOF'
+x = '''
+t = "$FX_SCR/$FX_SID/a''' ; (t, u) = ('/etc/hosts', 1) #"
+d = open(t).read()
+open(t,'w').write(d)
+EOF
+CMDEOF
+)"
+run_sid 0 "scratch exemption: name inside its bound Path() literal" \\
+  "python3 -c 'from pathlib import Path; s = Path(\"$FX_HARN/s/123/scratchpad/h.md\"); s.write_text(s.read_text())'"
 # Known over-block: the name inside any OTHER literal still counts as an occurrence.
 run_sid 2 "scratch exemption: name inside another literal blocks" "$(named_rmw w "$FX_SCR/$FX_SID/x")"
 # The literal text $CLAUDE_JOB_DIR is no longer substituted.
