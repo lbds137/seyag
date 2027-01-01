@@ -9,6 +9,8 @@ created_date: '2026-12-03T22:20:00Z'
 updated_date: '2026-12-17T20:08:00Z'
 labels: []
 dependencies: []
+blocked_on:
+  - owner:"review the versioning table shape and the Tzurot 3.0.0 broadcast call"
 priority: medium
 ordinal: 346000
 ---
@@ -34,4 +36,5 @@ Priority: medium, after TASK-344 (or during a 342A PR-wait gap).
 <!-- SECTION:NOTES:BEGIN -->
 Review leftovers that belong to this task (read against the code 2026-12-17, still open then):
 - L157.1 versioning skill: Confirm the CHANGELOG date convention in seyag:versioning and align, riding TASK-346's versioning-skill work. [CHANGELOG.md:15 still reads '## 0.3.326 - 2026-12-15' (the local merge date)]
+2027-01-01 07:04 EST (Seyag A, z.ai): re-read the card and plans/versioning-table-draft.md in the private notes repo — the proposed shape and the Tzurot DM-mechanism evidence (Deck, 2026-12-03) already sit in the draft; its Rows-to-fill note lands the per-project rows only after the owner reviews the shape, and the Ask gates any repo change on that same review. Blocker now written as data in frontmatter. When the unit unblocks, refresh the stale inventory rows first — the seyag row still reads 0.3.267 while the CHANGELOG head is 0.15.0 (2026-12-29).
 <!-- SECTION:NOTES:END -->
