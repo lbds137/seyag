@@ -1094,8 +1094,9 @@ deny "R54b: unchanged tagged file whose blob was never stored denies" "$L44" "gi
 # --- silent. The reset count binds variables exactly as the walk binds
 # --- them (its own `_track_vars`, plus its one-item `for` header rule), so
 # --- a second `reset --hard` carried through a prefix assignment, an export
-# --- or a loop variable is counted and keeps the ask (T8-T10); the judged
-# --- path does not change, and the pins below hold without the count fix. ---
+# --- or a loop variable is counted and keeps the ask (the count rows of this
+# --- section); the judged path does not change, and the pins below hold
+# --- without the count fix. ---
 
 # T1: a subcommand carried by a variable, chained after the verbatim block
 # (base: silent — `destructive()` read the raw `$V`).
@@ -1165,6 +1166,14 @@ V=log & git \$V --hard"
 # The same or-rebound shape with no block in front: nothing to excuse, so
 # the walk's own ask stands on either side of the count rule.
 ask  "control: or-rebound git reset --hard with no block asks" "$REPO" 'V=reset; true || V=log; git $V --hard'
+# --- the name arrives in the hook's environment; the text binds it on a
+# --- fork's not-taken arm, so the count must read it as unknown, never as the
+# --- arm's value (an unreadable word counts, and the allowance never fires on
+# --- a count it cannot read)
+HOOK_ENV=(SYG_DISCARD_TEMP_ROOTS_OVERRIDE= V=reset)
+ask  "T15: env-carried name rebound on a fork's not-taken arm asks" "$REPO" "$(skill_cmd "$WT_AGENT")
+true || V=log; git \$V --hard"
+HOOK_ENV=(SYG_DISCARD_TEMP_ROOTS_OVERRIDE=)
 # Pins (green without the count fix, must stay): an unresolvable rest
 # word asks under every judged verb, under a fanout runner, and inside a
 # substitution span, assignment- or export-bound.
@@ -1326,7 +1335,7 @@ fi
 
 # --- The same argv judged at a real position, then a
 # cap-depth leftover span repeating it after a cd. The argv-only dedup skipped
-# the span occurrence; keyed on the stored (argv, cwd, unknown, env) key it is
+# the span occurrence; keyed on the stored (argv, cwd, unknown, env, vars) key it is
 # judged in the DIRTY worktree and denies.
 deny "issue-69 shape: real-position checkout of a clean tree, cap-depth span repeats it in the dirty worktree" "$WTA" \
   "git checkout -- .; "'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(cd '"$WT_DIRTY"'; git checkout -- .)\\\\\\\"\\\"\""'

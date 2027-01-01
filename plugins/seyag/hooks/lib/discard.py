@@ -694,14 +694,17 @@ def _bind_stage(argv, state):
     `bind_loop_header`). Returns the names whose tracked value the stage
     changed. Used by `_scan_reset_hard`, which keeps its own state so the
     count reads what the walker reads.
-    A name that was already tracked and this stage rebinds becomes unknown
-    rather than taking the new value: the judgment walk keeps forked worlds
-    (`||` keeps the success world; subshells, `&` and case arms merge the
-    entry back), so after a rebinding stage the earlier value may still hold
-    in a world that runs a later stage, and one linear state cannot hold
-    both — an unreadable word counts, over-counting asks and never excuses.
-    The trade is that a straight-line rebind (`V=reset; V=log; git $V
-    --hard`, where bash runs `log`) counts too."""
+    A name that was already tracked, or that the hook's own environment
+    holds a value for, becomes unknown once the text binds it rather than
+    taking the new value: the judgment walk keeps forked worlds (`||` keeps
+    the success world; subshells, `&` and case arms merge the entry back)
+    and its other world reads the environment, so after a rebinding stage
+    the earlier value may still hold in a world that runs a later stage, and
+    one linear state cannot hold both — an unreadable word counts,
+    over-counting asks and never excuses. An environment value is tested by
+    truthiness, `expand_vars`'s own rule: an empty value already leaves the
+    word unresolvable. The trade is that a straight-line rebind (`V=reset;
+    V=log; git $V --hard`, where bash runs `log`) counts too."""
     if not argv:
         return []
     pre = dict(state.vars)
@@ -722,7 +725,7 @@ def _bind_stage(argv, state):
         bind_loop_header(argv[0], argv[1], items, state)
     changed = [n for n in set(pre) | set(state.vars) if pre.get(n, _ABSENT) != state.vars.get(n, _ABSENT)]
     for n in changed:
-        if n in pre:
+        if n in pre or os.environ.get(n):
             state.vars[n] = None
     return changed
 
@@ -1213,7 +1216,15 @@ def _main():
         name = unwrapped[0].rsplit("/", 1)[-1].lower()
         if name != "git":
             return
-        wkey = (tuple(argv), state.cwd, state.unknown, tuple(sorted(state.env.items())))
+        # Judged words read vars (TASK-603): a repeat under different bindings is a
+        # different judgment, so the leftover replay must re-judge it.
+        wkey = (
+            tuple(argv),
+            state.cwd,
+            state.unknown,
+            tuple(sorted(state.env.items())),
+            tuple(sorted(state.vars.items())),
+        )
         if ctx.leftover_mode:
             if wkey in ctx.judged:
                 return
