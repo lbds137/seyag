@@ -212,6 +212,8 @@ block_stop_emit() {
 block_emit() {
     local ktok=$(($1 / 1000)) instruction="" live="" pick="" short=""
     local cmds=${SYG_CONTEXT_BLOCK_CMDS:-} paths=${SYG_CONTEXT_BLOCK_PATHS:-}
+    # block_short_sentence folds in SYG_CONTEXT_BLOCK_SIZE_HINT, the user's
+    # optional size hint for the up-front sentence (named for the docs' Used by column).
     short=$(block_short_sentence)
     read -r -d '' instruction <<EOF || true
 CONTEXT BLOCK: this session is over the hard context limit (~${ktok}k tokens).
