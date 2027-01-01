@@ -1,10 +1,11 @@
 ---
 id: TASK-663
 title: live-checkout-guard fails open when the walker crashes
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - seyag
 created_date: '2027-01-01T06:46:00Z'
-updated_date: '2027-01-01T07:01:00Z'
+updated_date: '2027-01-01T07:52:00Z'
 labels:
   - hooks
   - owner-decision
