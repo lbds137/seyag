@@ -1,9 +1,11 @@
 ---
 id: TASK-666
 title: single-hook mode fails open for a missing check module despite onFailure block
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - seyag
 created_date: '2027-01-01T08:39:00Z'
+updated_date: '2027-01-01T09:19:00Z'
 labels:
   - hooks
 dependencies: []
