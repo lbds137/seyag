@@ -3,10 +3,11 @@ id: TASK-343
 title: >-
   backlog-md: blockers as data — a cross-repo blocked_on field in the skill and
   the store lint
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag
 created_date: '2026-12-03T12:58:00Z'
-updated_date: '2026-12-24T02:27:00Z'
+updated_date: '2027-01-01T10:48:00Z'
 labels:
   - skills
   - tests
@@ -43,15 +44,14 @@ not a new gate).
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
-
 <!-- AC:BEGIN -->
 - [ ] #1 The backlog-md skill documents `blocked_on:` with the three entry forms and at least one example of each
-- [ ] #2 backlog-lint validates `blocked_on:` entry shapes and rejects malformed ones (empty entry, missing repo prefix on a TASK-N form, unquoted spaces in an `owner:` line), red-first with probe coverage
-- [ ] #3 Legal entries for all three forms pass the lint, including a foreign-repo prefix, on a fixture carrying both valid and invalid stores
 <!-- AC:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
 The skill half landed with TASK-569 (#934): it documents blocked_on with its three entry forms, and trigger for a Deferred task. AC 1 also asks for an example of each form; the skill gives templates and one example text, so AC 1 stays open. The lint half (AC 2 and 3) is not started: backlog-lint passes these fields without judging their shape.
+
+2027-01-01 (Seyag, claim): In Progress, lane A. Split at claim per the lane rule (bin/** is Seyag B's while both lanes run): AC 2-3 moved to TASK-668 (backlog-lint shape validation, lane B); this card keeps the skill half (AC 1). Token reconciled de facto: the platform side's fleet-brief parser (lib/fleet_brief.py:3823, its TASK-453 scope 2) ships the BLOCKED_ON_FORMS grammar (repo:TASK-N, owner TEXT, event TEXT) citing this card as the shared grammar — no owner decision pending. Scope pre-decisions stand: shape validation only, no status-move gating.
 <!-- SECTION:NOTES:END -->

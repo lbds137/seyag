@@ -1,0 +1,34 @@
+---
+id: TASK-668
+title: 'backlog-lint: validate blocked_on entry shapes (TASK-343 lint half, lane B)'
+status: To Do
+assignee: []
+created_date: '2027-01-01T10:48:00Z'
+updated_date: '2027-01-01T10:48:00Z'
+labels:
+  - bin
+  - tests
+dependencies: []
+priority: medium
+ordinal: 668000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Lint half of TASK-343, split at claim (2027-01-01, lane rule: bin/** is Seyag Bs while both lanes run; the parent keeps the field definition and the skill examples). backlog-lint (plugins/seyag/bin/backlog-lint) validates frontmatter blocked_on: entries and rejects malformed ones. The parent card scope pre-decisions stand: shape validation only (a task In Progress whose prose names a blocker is not flagged), and owner: entries do not gate any status move.
+
+The grammar is settled de facto: the platform side's fleet brief (lib/fleet_brief.py:3823, its TASK-453 scope 2) ships BLOCKED_ON_FORMS = '<repo>:TASK-N | owner:"TEXT" | event:"TEXT"' with a working parser whose comment cites this repo's TASK-343 lint as the shared grammar. Mirror it: <repo>:TASK-N unquoted; owner:"TEXT" and event:"TEXT" carry double quotes that are part of the value (readers strip them), so spaces inside the quotes are legal; an unquoted entry containing spaces, an empty entry, a bare TASK-N without a repo prefix, and an unknown prefix are malformed.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 backlog-lint validates blocked_on entry shapes and rejects malformed ones (empty entry, missing repo prefix on a TASK-N form, unquoted spaces in an owner: or event: line, unknown prefix), red-first with probe coverage
+- [ ] #2 Legal entries for all three forms pass the lint, including a foreign-repo prefix, on a fixture carrying both valid and invalid stores
+<!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2027-01-01 (Seyag, split from TASK-343 at claim): lane B card (bin/backlog-lint + its probe); parent TASK-343 keeps the skill half (field definition, examples). Grammar reference: the platform side's lib/fleet_brief.py:3823-3881 (TASK-453 scope 2) already parses this exact grammar fleet-wide, and its blocked_on resolver and ask_stale depend on it — keep the two byte-compatible. Red-first: the probe rows land before the lint change.
+<!-- SECTION:NOTES:END -->
