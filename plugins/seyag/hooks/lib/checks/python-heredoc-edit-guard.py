@@ -186,17 +186,18 @@ def _resolve_target(expr, cmd):
             return None
         # Every other occurrence must be a detected read/write argument: a rebind the bind
         # regex cannot see (annotation, unpack, for-of, destructuring) is an occurrence too.
-        ok_spans = [binds[0].span()] + [
+        rhs = cmd[binds[0].end():].split("\n", 1)[0]
+        bound = re.match(r"\s*(" + LIT + "|" + PATH_CALL + ")" + TAIL, rhs)
+        if not bound:
+            return None
+        # The bound literal's own span is no rebind: the name can be a segment of its path (`/s/`).
+        ok_spans = [binds[0].span(), tuple(binds[0].end() + i for i in bound.span(1))] + [
             m.span(1) for p in WRITES + READS for m in re.finditer(p, cmd)
             if re.sub(r"\s+", "", m.group(1)) == expr]
         for o in re.finditer(r"(?<![\w.$])" + re.escape(expr) + r"(?!\w)", cmd):
             if not any(a <= o.start() and o.end() <= b for a, b in ok_spans):
                 return None
-        rhs = cmd[binds[0].end():].split("\n", 1)[0]
-        m = re.match(r"\s*(" + LIT + "|" + PATH_CALL + ")" + TAIL, rhs)
-        if not m:
-            return None
-        src = m.group(1)
+        src = bound.group(1)
         s = _resolve_value(src)
     if s is None or "\\" in src:
         return None  # unresolvable, or an escape the interpreter decodes differently
