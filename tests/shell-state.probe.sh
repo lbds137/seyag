@@ -1520,6 +1520,146 @@ check(
     _git_dir_recs("V=log; for i in 1 2; do { for j in a; do :; done; }; export GIT_DIR=/other; git status; done"),
     ["$"],
 )
+# Round 7 (TASK-662 R6): the frame-word skips became one command-position
+# rule — the next word sits at command position at the body start, after ANY
+# operator (pieces are not split at pipes, so a pipeline stage head is a
+# command position) and after a frame word (`{`/`then`/`else`/`elif`/`do`/
+# `!`/`time`/`function`; a `function` head keeps the NAME word at command
+# position too). A nested loop opener in a piped stage head, a `function`
+# definition body or a `time`-piped stage therefore still pushes depth and
+# its `done` closes only the nested loop. Without the rule the opener reads
+# plain, the nested `done` ends the OUTER body early, and the scan truncates
+# before the use and the rebind — the hook was SILENT on these shapes while
+# bash rebinds on iteration 2 (red at the pre-fix head: the for and git
+# views both judged the stale `log`).
+_t662_pwhile = run_vars("V=log; for i in 1 2; do printf x | while read l; do :; done; git $V --hard; V=reset; done")
+check(
+    "t662: a nested loop opened in a piped stage head is retained to the outer body's end (TASK-662 R6)",
+    (
+        [v for a, v in _t662_pwhile if a == ("for", "i", "in", "1", "2")],
+        [v for a, v in _t662_pwhile if a == ("git", "$V", "--hard")],
+    ),
+    (
+        [{"V": None, "i": None}],
+        # the l: None is the walk's own binding of the piped read's header
+        # name, there once the entry-null lands
+        [{"V": None, "i": None}, {"V": None, "i": None, "l": None}],
+    ),
+)
+_t662_lsfiles = run_vars("V=log; for i in 1 2; do git ls-files | while read f; do :; done; git $V --hard; V=reset; done")
+check(
+    "t662: the realistic ls-files | while spelling is retained to the outer body's end (TASK-662 R6)",
+    (
+        [v for a, v in _t662_lsfiles if a == ("for", "i", "in", "1", "2")],
+        [v for a, v in _t662_lsfiles if a == ("git", "$V", "--hard")],
+    ),
+    (
+        [{"V": None, "i": None}],
+        # the f: None is the walk's own binding of the piped read's header
+        # name, there once the entry-null lands
+        [{"V": None, "i": None}, {"V": None, "i": None, "f": None}],
+    ),
+)
+_t662_funcdef = run_vars("V=log; for i in 1 2; do function f { for j in a; do :; done; }; git $V --hard; V=reset; done")
+check(
+    "t662: a nested loop opened in a function definition body is retained to the outer body's end (TASK-662 R6)",
+    (
+        [v for a, v in _t662_funcdef if a == ("for", "i", "in", "1", "2")],
+        [v for a, v in _t662_funcdef if a == ("git", "$V", "--hard")],
+    ),
+    (
+        [{"V": None, "i": None}],
+        # the walk emits one git record for this shape (its `function f { … }`
+        # frame handling is walk-side, pinned as emitted today)
+        [{"V": None, "i": None}],
+    ),
+)
+_t662_timepipe = run_vars("V=log; for i in 1 2; do time printf x | while read l; do :; done; git $V --hard; V=reset; done")
+check(
+    "t662: a nested loop opened in a time-piped stage head is retained to the outer body's end (TASK-662 R6)",
+    (
+        [v for a, v in _t662_timepipe if a == ("for", "i", "in", "1", "2")],
+        [v for a, v in _t662_timepipe if a == ("git", "$V", "--hard")],
+    ),
+    (
+        [{"V": None, "i": None}],
+        # the l: None is the walk's own binding of the piped read's header
+        # name, there once the entry-null lands
+        [{"V": None, "i": None}, {"V": None, "i": None, "l": None}],
+    ),
+)
+# Green-stable guards over the same rule (err-safe at the pre-fix head too —
+# the entry-null landed there by another route): the judged records pin the
+# ask side, so the command-position rule must not open a silent pass on
+# these shapes. Every frame the rule keeps command position across — a
+# subshell, a case arm, a two-level nest, a select body, an if-then arm —
+# keeps its nested `done` closing only the nested loop.
+_t662_subshell = run_vars("V=log; for i in 1 2; do ( for j in a; do :; done ); git $V --hard; V=reset; done")
+check(
+    "t662: a nested loop opened in a subshell stays retained to the outer body's end (TASK-662 R6)",
+    (
+        [v for a, v in _t662_subshell if a == ("for", "i", "in", "1", "2")],
+        [v for a, v in _t662_subshell if a == ("git", "$V", "--hard")],
+    ),
+    (
+        [{"V": None, "i": None}],
+        # the j: 'a' in the git view is the walk's own binding of the nested
+        # header name to its item value, there once the entry-null lands
+        [{"V": None, "i": None}, {"V": None, "i": None, "j": "a"}],
+    ),
+)
+_t662_casearm = run_vars("V=log; for i in 1 2; do case x in a) for j in a; do :; done;; esac; git $V --hard; V=reset; done")
+check(
+    "t662: a nested loop opened in a case arm stays retained to the outer body's end (TASK-662 R6)",
+    (
+        [v for a, v in _t662_casearm if a == ("for", "i", "in", "1", "2")],
+        [v for a, v in _t662_casearm if a == ("git", "$V", "--hard")],
+    ),
+    (
+        [{"V": None, "i": None}],
+        [{"V": None, "i": None}, {"V": None, "i": None, "j": "a"}],
+    ),
+)
+_t662_twolevel = run_vars("V=log; for i in 1 2; do for j in 1; do for k in a; do :; done; done; git $V --hard; V=reset; done")
+check(
+    "t662: a two-level nested loop stays retained to the outer body's end (TASK-662 R6)",
+    (
+        [v for a, v in _t662_twolevel if a == ("for", "i", "in", "1", "2")],
+        [v for a, v in _t662_twolevel if a == ("git", "$V", "--hard")],
+    ),
+    (
+        [{"V": None, "i": None}],
+        # the j/k entries are the walk's own bindings of the nested header
+        # names to their item values, there once the entry-null lands
+        [{"V": None, "i": None, "j": "1"}, {"V": None, "i": None, "j": "1", "k": "a"}],
+    ),
+)
+_t662_selarm = run_vars("V=log; for i in 1 2; do select v in a; do break; done; git $V --hard; V=reset; done")
+check(
+    "t662: a nested select body stays retained to the outer body's end (TASK-662 R6)",
+    (
+        [v for a, v in _t662_selarm if a == ("for", "i", "in", "1", "2")],
+        [v for a, v in _t662_selarm if a == ("git", "$V", "--hard")],
+    ),
+    (
+        [{"V": None, "i": None}],
+        # one git record: the walk's select entry binds v/REPLY and the break
+        # ends the select's first pass — pinned as the walk emits them today
+        [{"V": None, "i": None, "v": None, "REPLY": None}],
+    ),
+)
+_t662_ifthen = run_vars("V=log; for i in 1 2; do if true; then for j in a; do :; done; fi; git $V --hard; V=reset; done")
+check(
+    "t662: a nested loop opened after then stays retained to the outer body's end (TASK-662 R6)",
+    (
+        [v for a, v in _t662_ifthen if a == ("for", "i", "in", "1", "2")],
+        [v for a, v in _t662_ifthen if a == ("git", "$V", "--hard")],
+    ),
+    (
+        [{"V": None, "i": None}],
+        [{"V": None, "i": None}, {"V": None, "i": None, "j": "a"}],
+    ),
+)
 # A positional-less `for i do …` body never runs in the hook's context (no
 # positional params, zero iterations — live bash agrees). The rebind scan
 # does NOT see this shape's body: `_loop_body_tokens` returns None for the
