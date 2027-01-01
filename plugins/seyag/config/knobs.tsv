@@ -28,7 +28,7 @@ CLAUDE_USAGE_WEEK_RESERVE	user	usage	75	Weekly usage percentage threshold (integ
 CLAUDE_USAGE_WEEK_RESERVE_CMD	user	usage	unset	Shell command (CLAUDE_USAGE_CMD_TIMEOUT, default 5 s) printing a dynamic weekly reserve integer 1-99 for claude-usage --ok and --posture. When it fails, its last good value of the same week serves for up to 6 hours.	-
 CLAUDE_USAGE_WEEK_STOP	user	usage	80	Hard-stop weekly usage percentage (integer 1-99) reported by claude-usage --posture.	-
 CLAUDE_USAGE_WEEK_STOP_CMD	user	usage	unset	Shell command (CLAUDE_USAGE_CMD_TIMEOUT, default 5 s) printing a dynamic weekly hard stop integer 1-99 for claude-usage --posture. When it fails, its last good value of the same week serves for up to 6 hours.	-
-CLAUDE_USAGE_ZAI_FIVE_CAP	user	usage	80	Maximum 5-hour quota threshold percentage (non-negative integer) allowed by claude-usage --ok on the z.ai lane.	-
+CLAUDE_USAGE_ZAI_FIVE_CAP	user	usage	80	Maximum 5-hour quota threshold percentage (non-negative integer) allowed by claude-usage --ok on the z.ai lane; it may also come from the gates file, which wins.	-
 CLAUDE_USAGE_ZAI_USAGE	internal	usage	<script_dir>/zai-usage	Test seam overriding the sibling zai-usage binary path in claude-usage.	-
 CLAUDE_USAGE_ZAI_WEEK_RESERVE	user	usage	<CLAUDE_USAGE_WEEK_RESERVE>	Static weekly quota reserve percentage (integer 1-99) for claude-usage --ok and --posture on the z.ai lane.	-
 CLAUDE_USAGE_ZAI_WEEK_RESERVE_CMD	user	usage	unset	Shell command (CLAUDE_USAGE_CMD_TIMEOUT, default 5 s) printing a dynamic weekly reserve integer 1-99 for the z.ai lane in claude-usage. When it fails, its last good value of the same week serves for up to 6 hours.	-
