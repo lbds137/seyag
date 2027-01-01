@@ -203,6 +203,59 @@ _STEP0_SPAN_BAD = (
     re.compile(r"(?<![\w.-])GIT_DIR="),
 )
 
+# The two-command step-0's heal command (the skill's SECOND step-0 command),
+# read in the same quote-stripped view as the joined skeleton above. Its
+# identity gate is cd-less — `[ -z "$WT" ] || [ "$(pwd -P)" = "$(realpath
+# "$WT" 2>/dev/null)" ] || { echo …; exit 1; }` — and the tokenizer (which
+# does not descend into `$(…)` inside double quotes) splits the realpath
+# substitution's inner quotes, so the WT the gate asserts appears as the
+# literal `$WT` between two spans. The gate's first span is value-checked
+# `$WT` like the joined header's, and the `|| { echo …; exit 1; }` abort arm
+# is required exactly like the joined gate's.
+_STEP0_HEAL_GATE_ARM_VIEW = re.compile(
+    r"\[\s*-z\s+(" + re.escape(QUOTED_SPAN) + r")\s*\]\s*\|\|\s*\[\s*"
+    + re.escape(QUOTED_SPAN) + r"\s*=\s*" + re.escape(QUOTED_SPAN)
+    + r"\$WT" + re.escape(QUOTED_SPAN) + r"\s*\]"
+    + r"\s*\|\|\s*\{\s*echo\s+" + re.escape(QUOTED_SPAN) + r"\s*;\s*exit\s+1\s*;\s*\}"
+)
+# The heal command's head_sha binding, with its own abort arm.
+_STEP0_HEAL_HEADSHA_VIEW = re.compile(
+    r"head_sha=\$\(git\s+rev-parse\s+HEAD\s+2>/dev/null\)\s*\|\|\s*\{\s*echo\s+"
+    + re.escape(QUOTED_SPAN) + r"\s*;\s*exit\s+1\s*;\s*\}"
+)
+# The heal `if` header: `if [ "$head_sha" != "$(git rev-parse --verify -q
+# "$REQ^{commit}")" ]; then` — the tokenizer splits the substitution's inner
+# quotes the same way, leaving the literal `$REQ^{commit}` between two spans.
+_STEP0_HEAL_IF_VIEW = re.compile(
+    r"if\s*\[\s*" + re.escape(QUOTED_SPAN) + r"\s*!=\s*" + re.escape(QUOTED_SPAN)
+    + r"\$REQ\^\{commit\}" + re.escape(QUOTED_SPAN) + r"\s*\]\s*;\s*then"
+)
+# The heal if's four conditions, in order, each span value-checked to the
+# variable or REQ spelling the shipped command binds.
+_STEP0_HEAL_CATFILE_VIEW = re.compile(
+    r"git\s+cat-file\s+-e\s+(" + re.escape(QUOTED_SPAN) + r")\s*2>/dev/null"
+)
+_STEP0_HEAL_STATUS_VIEW = re.compile(
+    r"st_out=\$\(git\s+status\s+--porcelain\s+2>/dev/null\)\s*&&\s*\[\s*-z\s+("
+    + re.escape(QUOTED_SPAN) + r")\s*\]"
+)
+_STEP0_HEAL_BRANCH_VIEW = re.compile(
+    r"case\s+" + re.escape(QUOTED_SPAN)
+    + r"\s+in\s+worktree-agent-\*\)\s*true\s*;;\s*\*\)\s*false\s*;;\s*esac"
+)
+_STEP0_HEAL_LOG_VIEW = re.compile(
+    r"log_out=\$\(git\s+log\s+--oneline\s+(" + re.escape(QUOTED_SPAN)
+    + r")\s*2>/dev/null\)\s*&&\s*\[\s*-z\s+(" + re.escape(QUOTED_SPAN) + r")\s*\]"
+)
+# The heal arm's own reset, argument quoted and value-checked `$REQ`.
+_STEP0_HEAL_RESET_VIEW = re.compile(
+    _RESET_HARD_VIEW.pattern + r"\s+(" + re.escape(QUOTED_SPAN) + r")"
+)
+# What (i) above allows as a REQ value: commit-ish characters only — no `$`,
+# backtick, parens, separators or quotes, so no command can ride inside the
+# assignment the pre-gate rule waves through.
+_STEP0_HEAL_REQ_VALUE = re.compile(r"REQ=[0-9A-Za-z_.:+/@~-]*\Z")
+
 
 # What points git at another repo or work tree than the directory it runs in,
 # as options and as variables.
@@ -677,6 +730,136 @@ def _step0_structure_matches(raw):
     return _step0_span_clean(view, fi.end(), len(view))
 
 
+def _step0_span_value(view, values, match, group=1):
+    """The value of the `group`-th quoted span of `match` in the view, or None
+    past the end of `values` (a surplus placeholder refuses — fail closed)."""
+    idx = view.count(QUOTED_SPAN, 0, match.start(group))
+    if idx >= len(values):
+        return None
+    return values[idx]
+
+
+def _step0_pregate_assignments_only(pregate):
+    """Rule (i) of the heal skeleton's pre-gate check: True when the view
+    before the heal gate is nothing but REQ=/WT= assignment lines, comments
+    and whitespace (the shipped second command's own preamble — its comments
+    are already stripped from the view). Per line, blank or exactly an
+    assignment word: `REQ=` with a commit-ish value only (`_STEP0_HEAL_REQ_VALUE`:
+    no `$`, parens or separators, so no command can ride inside it) or `WT=`
+    with one quoted span or nothing. Anything else on any line refuses."""
+    for line in pregate.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        if _STEP0_HEAL_REQ_VALUE.fullmatch(s):
+            continue
+        if re.fullmatch(r"WT=(%s)?" % re.escape(QUOTED_SPAN), s):
+            continue
+        return False
+    return True
+
+
+def _step0_pregate_joined_intact(view, values, gate_start):
+    """Rule (ii) of the heal skeleton's pre-gate check: True when the view
+    before the heal gate carries a complete, internally-clean joined
+    command-1 skeleton — header, WT_REAL binding, gate arm, else, matching fi
+    — scanned the way `_step0_structure_matches` scans them (spans
+    value-checked `$WT`, arm→else clean, the else…fi region deliberately not
+    scanned) but WITHOUT the fi→END span: the heal skeleton's own span rules
+    take over from the fi. This is what lets the fence judged whole keep its
+    allowance while a broken command-1 skeleton (a deleted gate, an injected
+    cd) keeps the ask — anything else before the gate keeps the ask."""
+    pre = view[:gate_start]
+    header = _STEP0_IF_HEADER_VIEW.search(pre)
+    if header is None:
+        return False
+    idx = pre.count(QUOTED_SPAN, 0, header.start(1))
+    if idx >= len(values) or values[idx] != "$WT":
+        return False
+    binding = _STEP0_BINDING_VIEW.search(pre)
+    if binding is None or header.start() > binding.start():
+        return False
+    idx = pre.count(QUOTED_SPAN, 0, binding.start(1))
+    if idx >= len(values) or values[idx] != "$WT":
+        return False
+    arm = _STEP0_GATE_ARM_VIEW.search(pre)
+    if arm is None or binding.start() > arm.start():
+        return False
+    els = _STEP0_ELSE_KW.search(pre, arm.end())
+    if els is None or not _step0_span_clean(pre, arm.end(), els.start()):
+        return False
+    return _STEP0_FI_KW.search(pre, els.end()) is not None
+
+
+def _step0_heal_structure_matches(raw):
+    """True when the quote-stripped raw text carries the shipped delegation
+    skill's SECOND step-0 command (the self-heal) structural skeleton, in
+    order: the `REQ=` assignment, the `WT=` literal assignment, the cd-less
+    identity gate `[ -z "$WT" ] || [ "$(pwd -P)" = "$(realpath "$WT"
+    2>/dev/null)" ] || { echo …; exit 1; }` (abort arm required, its first
+    span value-checked `$WT`), the `head_sha=` binding with its own abort
+    arm, the heal `if` header, the four conditions (cat-file, status,
+    branch case, log — each span value-checked), and the heal arm's
+    `git reset --hard "$REQ"` (span value-checked), with clean spans between
+    every pair of pieces and from the matching `fi` to the END of the view —
+    nothing re-points the cwd or re-binds anything between the gate and the
+    reset, and nothing does after the block. The region BEFORE the gate must
+    be either (i) REQ=/WT= assignments, comments and whitespace only
+    (`_step0_pregate_assignments_only` — the shipped second command judged
+    alone) or (ii) a complete, internally-clean joined command-1 skeleton
+    (`_step0_pregate_joined_intact` — the fence judged whole): a mutated
+    command-1 skeleton (a deleted gate, an injected cd) or any other pre-gate
+    content refuses the allowance (fail closed: the command asks). The
+    tokenizer rules are the joined matcher's: comments and heredoc bodies
+    count nothing, an unterminated quote refuses, quoted text is inert."""
+    body_free = strip_heredoc_bodies(raw)
+    res = strip_quoted_indexed(strip_comments(body_free))
+    if res is None:
+        return False
+    view, values = res
+    gate = _STEP0_HEAL_GATE_ARM_VIEW.search(view)
+    if gate is None:
+        return False
+    if _step0_span_value(view, values, gate) != "$WT":
+        return False
+    if not (
+        _step0_pregate_assignments_only(view[: gate.start()])
+        or _step0_pregate_joined_intact(view, values, gate.start())
+    ):
+        return False
+    head = _STEP0_HEAL_HEADSHA_VIEW.search(view, gate.end())
+    if head is None or not _step0_span_clean(view, gate.end(), head.start()):
+        return False
+    ifh = _STEP0_HEAL_IF_VIEW.search(view, head.end())
+    if ifh is None or not _step0_span_clean(view, head.end(), ifh.start()):
+        return False
+    pos = ifh.end()
+    for rx, checks in (
+        (_STEP0_HEAL_CATFILE_VIEW, ((1, "$REQ^{commit}"),)),
+        (_STEP0_HEAL_STATUS_VIEW, ((1, "$st_out"),)),
+        (_STEP0_HEAL_BRANCH_VIEW, ()),
+        (_STEP0_HEAL_LOG_VIEW, ((1, "$REQ..HEAD"), (2, "$log_out"))),
+    ):
+        m = rx.search(view, pos)
+        if m is None or not _step0_span_clean(view, pos, m.start()):
+            return False
+        for grp, want in checks:
+            if _step0_span_value(view, values, m, grp) != want:
+                return False
+        pos = m.end()
+    reset = _STEP0_HEAL_RESET_VIEW.search(view, pos)
+    if reset is None or not _step0_span_clean(view, pos, reset.start()):
+        return False
+    if _step0_span_value(view, values, reset) != "$REQ":
+        return False
+    fi = _STEP0_FI_KW.search(view, reset.end())
+    if fi is None:
+        return False
+    if not _step0_span_clean(view, reset.end(), fi.start()):
+        return False
+    return _step0_span_clean(view, fi.end(), len(view))
+
+
 def _bare(text):
     """`text` without quotes and backslashes: a span keeps the quotes the tokenizer dropped from its word."""
     return re.sub(r"[\"'\\]", "", text)
@@ -850,16 +1033,23 @@ def _reset_hard_form_count(raw):
 def wt_literal_verdict(raw, form, info, payload_cwd=""):
     """"allow" | "ask" | "deny" paired with a `Cause: ` sentence on every deny
     (None otherwise) for the raw command against the delegation
-    skill's shipped step-0 block. "allow" when the raw text carries the
+    skill's shipped step-0 shape. "allow" when the raw text carries the
     literal `WT=<abs path>` assignment naming a clean linked worktree on an
     agent branch of the repo being judged, AND the quote-stripped text carries
-    the shipped block's structural skeleton around the command's SINGLE reset
-    --hard: the `if [ -n "$WT" ]; then` header (value-checked `$WT`), the
+    the shipped step-0 structural skeleton around the command's SINGLE reset
+    --hard, in EITHER shipped form: the joined block's skeleton — the
+    `if [ -n "$WT" ]; then` header (value-checked `$WT`), the
     WT_REAL binding (cd argument the quoted `$WT` variable), the identity
     gate with its `|| { echo …; exit 1; }` abort arm, and clean spans between
     the arm, the `else`, the matching `fi` and the END of the command — so the
     gate's failure aborts, nothing re-points the cwd or re-binds WT_REAL
-    between the gate and the reset or anywhere after the block — and a full
+    between the gate and the reset or anywhere after the block — OR the
+    two-command form's second command (the self-heal), whose skeleton and
+    whose pre-gate rule `_step0_heal_structure_matches` pins: the heal
+    command re-declares `WT=` and asserts identity via `realpath` without a
+    `cd`, judged alone (nothing but REQ=/WT= assignments before its gate) or
+    as the fence whole (a complete, clean joined command-1 skeleton before
+    the gate). Either skeleton, and a full
     judgment walk of the raw text reaches
     EXACTLY ONE `reset-hard` form, the block's own: the walker judges any
     spelling whose flags hold `--hard` (`reset -q --hard`, `reset HEAD
@@ -882,7 +1072,7 @@ def wt_literal_verdict(raw, form, info, payload_cwd=""):
     wt = _wt_literal(raw)
     if wt is None:
         return "ask", None
-    if not _step0_structure_matches(raw):
+    if not (_step0_structure_matches(raw) or _step0_heal_structure_matches(raw)):
         return "ask", None
     wt_info = git_info(wt)
     if wt_info is None:
@@ -1024,7 +1214,7 @@ def _has_tracked_change(status):
 # reset: the reset is unreachable while the tree is dirty only when the text
 # carries it, so the deny's route line claims that only for text that does.
 _STEP0_CLEAN_PRECONDITION = 'git status --porcelain 2>/dev/null) && [ -z "$st_out" ]'
-_STEP0_CLEAN_ROUTE = "- the block's reset is unreachable while the tree is dirty"
+_STEP0_CLEAN_ROUTE = "- the self-heal's reset is unreachable while the tree is dirty"
 
 
 def _step0_route_line(wt, raw):
@@ -1036,7 +1226,7 @@ def _step0_route_line(wt, raw):
     the whole guard open."""
     status = _git_out(wt, "status", "--porcelain", "--untracked-files=all") if wt else None
     count = " (%d path(s) dirty)" % len(status.splitlines()) if status else ""
-    line = "route: commit or clean the unit worktree%s, then rerun the step-0 block" % count
+    line = "route: commit or clean the unit worktree%s, then rerun the step-0 self-heal command (the second step-0 command)" % count
     if _STEP0_CLEAN_PRECONDITION in raw:
         line += " " + _STEP0_CLEAN_ROUTE
     return line
