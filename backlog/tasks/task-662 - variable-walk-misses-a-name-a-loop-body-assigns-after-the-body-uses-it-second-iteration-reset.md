@@ -3,9 +3,11 @@ id: TASK-662
 title: >-
   variable walk misses a name a loop body assigns after the body uses it
   (second-iteration reset)
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag B
 created_date: '2027-01-01T01:24:00Z'
+updated_date: '2027-01-01T10:52:00Z'
 labels:
   - hooks
 dependencies: []
