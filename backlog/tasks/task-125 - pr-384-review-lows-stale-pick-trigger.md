@@ -4,6 +4,7 @@ title: 'handoff-pick-check stale-pick trigger: #384 review lows'
 status: To Do
 assignee: []
 created_date: '2026-11-23T18:19:00Z'
+updated_date: '2027-01-01T11:06:00Z'
 labels:
   - hooks
 dependencies: []
@@ -26,3 +27,9 @@ From the claude-review comment on PR #384 (the stale-pick trigger plus the `queu
 
 Check each against the code before building (core: boards are snapshots).
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2027-01-01 (Seyag): item 5 (implementer.md fragment) folded in the sy343 unit PR (this PR; number follows in a backlog note): the sentence now reads It never extends to a command the spec marked driver-runs-after-the-report, even when it is the project own suite. Items 1-4 and 6 stay.
+<!-- SECTION:NOTES:END -->
