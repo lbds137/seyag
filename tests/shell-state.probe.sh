@@ -1171,9 +1171,9 @@ check(
     [{"V": None, "i": None}],
 )
 check(
-    "t662: loop-variable self-rebind judges unknown",
+    "t662: the loop variable's body rebind does not ask (the header re-binds it every iteration)",
     git_recs("for V in 1; do git $V --hard; V=x; done"),
-    [{"V": None}],
+    [{"V": "1"}],
 )
 check(
     "t662: post-loop worlds carry unknown and the body-end value",
@@ -1211,6 +1211,77 @@ check(
     git_recs("V=log; for i in 1 2; do true || V=x; git $V --hard; done"),
     [{"V": "log", "i": None}, {"V": "x", "i": None}],
 )
+
+# --- Only UNCONDITIONAL assignments count and
+# close the window — an assignment that may never run in this shell (an
+# and-or arm, a subshell, an if branch, a function-definition body) must not
+# hide a later real rebind behind it, or the body's judged use silently
+# passes while iteration 2 runs the rebound value.
+check(
+    "t662: an &&-arm assignment before the use does not hide the rebind",
+    git_recs("V=log; for i in 1 2; do false && V=status; git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}, {"V": "status", "i": None}],
+)
+check(
+    "t662: a subshell assignment before the use does not hide the rebind",
+    git_recs("V=log; for i in 1 2; do (V=status); git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}, {"V": "status", "i": None}],
+)
+check(
+    "t662: an if-branch assignment before the use does not hide the rebind",
+    git_recs("V=log; for i in 1 2; do if [ -n \"$Z\" ]; then V=status; fi; git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}, {"V": "status", "i": None}],
+)
+# The function-body shape is deliberately NOT pinned: the walk itself applies
+# a function-definition body's assignments to the state, which shadows the
+# entry-null (`f() { V=status; }; git $V --hard` judges `status` even with
+# the scan excluding the def body) — the scan does not control that
+# walk-side behavior, so no row can pass it yet. Filed separately.
+# The for/select header's words (NAME, in, the list) are not body uses: a
+# header expansion plus a body assign-before-use keeps the value resolved —
+# the header re-binds the list every iteration, so the entry value is stable.
+# (The judged record cannot see the old false entry-null — the body's own
+# V=x re-binds before the use and masks it — so the row above is a
+# green-stable guard; the row below pins the entry value the false null used
+# to blank, and it was RED at the pre-fix head.)
+check(
+    "t662: a header-list expansion is not a body use (assign-before-use stays resolved)",
+    git_recs("V=0; for i in $V; do V=x; git $V --hard; done"),
+    [{"V": "x", "i": "0"}],
+)
+check(
+    "t662: a header-list expansion does not false-null the loop-entry value",
+    [v for a, v in run_vars("V=0; for i in $V; do V=x; git $V --hard; done") if a == ("done",)],
+    [{"V": "0", "i": "0"}, {"V": "x", "i": "0"}],
+)
+# The function-definition frame gets a classifier-level pin instead of the
+# walk-level row the other three shapes have: the walk applies a def body's
+# assignments to the state (the leak the comment above names), so the judged
+# output cannot show this row's property either way. At the pre-fix head the
+# classifier counted the def body's assignment unconditional — driver
+# capture: records [(['V=status'], True, False, False), ...], rebinds set()
+# — and the later real rebind stayed hidden. The module does not exist at
+# base, so the row's red evidence is that capture, not a base run.
+try:
+    from loop_rebinds import scan_loop_rebinds as _t662_slr
+    from shell_state import (
+        _BUILTIN_RUNNERS as _t662_br,
+        VAR_REF_RE as _t662_vr,
+        _tokens_of as _t662_to,
+        _track_vars as _t662_tv,
+    )
+except ImportError:  # pre-module tree: nothing to pin
+    _t662_slr = None
+if _t662_slr is not None:
+    check(
+        "t662: a function-definition body's assignment does not close a rebind window",
+        sorted(_t662_slr(
+            _t662_to("f() { V=status; }; git $V --hard; V=reset")[0], (),
+            track_vars=_t662_tv, var_ref_re=_t662_vr,
+            builtin_runners=_t662_br, state_factory=State,
+        )),
+        ["V"],
+    )
 
 print("---")
 if failures:

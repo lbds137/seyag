@@ -49,6 +49,7 @@ from shell_quotes import (
     unwrap_runners,
     wrapped_command_strings,
 )
+from loop_rebinds import _body_after_header, scan_loop_rebinds
 from open_quote import heredoc_scan_text, neutralize_unbalanced_bodies
 from prose_skip import executed_spans, names_shell
 
@@ -863,45 +864,44 @@ def _scan_env_writes(argvs, void_names, _depth=0):
     return has_void, has_dyn_cmd, exported_keys, unset_keys
 
 
-def _scan_loop_rebinds(body):
-    """The names a loop body expands before the body assigns them, so the
-    body's judgments are iteration-dependent: the walk runs the body once on
-    the loop-entry bindings, but from the second iteration on bash reads what
-    the body's own assignment left, so the single pass vouches for a value
-    only the first iteration runs (TASK-662). The loop-entry states bind the
-    returned names unknown; a body that assigns before every use replays the
-    same order each iteration and needs nothing. The scan does not parse
-    `eval`/`source` strings (names they assign are covered by the eval_like
-    rule's over-count), and same-text function calls remain the module
-    docstring's known gap."""
-    used_before = set()
-    assigned = set()
-    eval_like = False
-    for argv in (a for p in _pipelines(body) for a in p):
-        unwrapped, info = unwrap_runners(argv)
-        if unwrapped and not (set(info["runners"]) <= _BUILTIN_RUNNERS):
-            continue  # a real wrapper (bash -c) assigns its child shell, not this one
-        # a pure-assignment argv unwraps to []: `_track_vars` reads it below,
-        # the same order `_track_vars` itself uses (assignments before the
-        # runner gate)
-        if unwrapped and unwrapped[0] in ("eval", "source", "."):
-            # its string argument assigns this shell what no scan can read
-            eval_like = True
-        for word in strip_redirections(unwrapped):
-            for m in VAR_REF_RE.finditer(word):
-                name = m.group(1) or m.group(2)
-                if name not in assigned:
-                    used_before.add(name)
-        probe = State(None)
-        _track_vars(argv, probe)
-        assigned |= set(probe.vars)
-    rebinds = used_before & assigned
-    if eval_like:
-        # an unreadable in-body writer makes every use-before-any-assignment
-        # iteration-dependent; the walk already nulls tracked vars AFTER
-        # eval/source, so only the pre-writer uses are the gap
-        rebinds |= used_before
-    return rebinds
+def _apply_loop_entry(body, worlds, S, F, list_entry, void_names, skip_names=frozenset(), scan_body=None):
+    """One loop entry's state work, shared by the while/until and for/select
+    branches: the env-writes scan (void/dyn/export/unset) and the rebind scan
+    over the body's commands, applied to every loop-entry state. `body` is
+    parsed once and its argvs feed the env scan; `scan_body` is the tokens the
+    rebind scan sees (a for/select site slices its header words off — the
+    header runs before every iteration, so its expansions are not body uses);
+    `skip_names` are the header-bound names that never enter `rebinds` (the
+    header re-binds them every iteration, so a body assignment to them never
+    reaches the next iteration's use). The rebind scanner lives in
+    lib/loop_rebinds.py; only unconditional in-body assignments count — an
+    `&&`/`||` arm, a subshell, an `if` branch or a function-definition body
+    must not hide a later real rebind behind it."""
+    argvs = [a for p in _pipelines(body) for a in p]
+    has_void, has_dyn, exp_k, unset_k = _scan_env_writes(argvs, void_names)
+    if has_void or has_dyn or exp_k or unset_k:
+        for st in worlds + S + F + list_entry:
+            if has_void or (
+                has_dyn and any(k in st.env for k in TRACKED_ENV)
+            ):
+                _void_tracked(st)
+            for k in exp_k:
+                st.env[k] = "$"
+            for k in unset_k:
+                if k in st.env:
+                    st.env[k] = "$"
+    rebinds = scan_loop_rebinds(
+        body if scan_body is None else scan_body,
+        skip_names,
+        track_vars=_track_vars,
+        var_ref_re=VAR_REF_RE,
+        builtin_runners=_BUILTIN_RUNNERS,
+        state_factory=State,
+    )
+    if rebinds:
+        for st in worlds + S + F + list_entry:
+            for k in rebinds:
+                st.vars[k] = None
 
 
 def _anchor_snapshot(st):
@@ -1314,25 +1314,7 @@ def walk(
                 if w in ("while", "until"):
                     body = _loop_body_tokens(pieces, piece_index, idx)
                     if body:
-                        has_void, has_dyn, exp_k, unset_k = _scan_env_writes(
-                            [a for p in _pipelines(body) for a in p], void_names
-                        )
-                        if has_void or has_dyn or exp_k or unset_k:
-                            for st in worlds + S + F + list_entry:
-                                if has_void or (
-                                    has_dyn and any(k in st.env for k in TRACKED_ENV)
-                                ):
-                                    _void_tracked(st)
-                                for k in exp_k:
-                                    st.env[k] = "$"
-                                for k in unset_k:
-                                    if k in st.env:
-                                        st.env[k] = "$"
-                        rebinds = _scan_loop_rebinds(body)
-                        if rebinds:
-                            for st in worlds + S + F + list_entry:
-                                for k in rebinds:
-                                    st.vars[k] = None
+                        _apply_loop_entry(body, worlds, S, F, list_entry, void_names)
                 cur = _dedup(F + S) if list_op else worlds
                 frames.append((w, [st.copy() for st in cur]))
                 idx += 1
@@ -1360,25 +1342,19 @@ def walk(
                         bind_loop_header(w, vname, items, st)
                 body = _loop_body_tokens(pieces, piece_index, idx)
                 if body:
-                    has_void, has_dyn, exp_k, unset_k = _scan_env_writes(
-                        [a for p in _pipelines(body) for a in p], void_names
+                    # The header-bound names never enter `rebinds`: the header
+                    # re-binds them every iteration (select also rewrites
+                    # REPLY), so a body assignment to them never reaches the
+                    # next iteration's use.
+                    skip = set()
+                    if idx + 1 < len(piece) and not isinstance(piece[idx + 1], _Op):
+                        skip.add(piece[idx + 1])
+                        if w == "select":
+                            skip.add("REPLY")
+                    _apply_loop_entry(
+                        body, worlds, S, F, list_entry, void_names,
+                        skip_names=skip, scan_body=_body_after_header(body),
                     )
-                    if has_void or has_dyn or exp_k or unset_k:
-                        for st in worlds + S + F + list_entry:
-                            if has_void or (
-                                has_dyn and any(k in st.env for k in TRACKED_ENV)
-                            ):
-                                _void_tracked(st)
-                            for k in exp_k:
-                                st.env[k] = "$"
-                            for k in unset_k:
-                                if k in st.env:
-                                    st.env[k] = "$"
-                    rebinds = _scan_loop_rebinds(body)
-                    if rebinds:
-                        for st in worlds + S + F + list_entry:
-                            for k in rebinds:
-                                st.vars[k] = None
                 cur = _dedup(F + S) if list_op else worlds
                 frames.append(("for", [st.copy() for st in cur]))
                 break
