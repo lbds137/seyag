@@ -1,10 +1,11 @@
 ---
 id: TASK-678
 title: backlog-lint refuses task files with no id line or foreign frontmatter keys
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - seyag
 created_date: '2027-01-01T21:52:00Z'
-updated_date: '2027-01-01T22:02:00Z'
+updated_date: '2027-01-01T23:40:00Z'
 labels: []
 dependencies: []
 priority: medium
