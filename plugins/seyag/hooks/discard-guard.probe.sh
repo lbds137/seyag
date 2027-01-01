@@ -1276,6 +1276,12 @@ ask  "pin: restore \$P (variable path) with P bound to a clean path keeps the as
 # same order each iteration and keeps its specific verdict.
 ask  "t662-loop-rebind-asks: loop body rebind after use asks" "$REPO" 'V=log; for i in 1 2; do git $V --hard; V=reset; done'
 ask_specific "t662-assign-before-use-stays-judged: judged V survives an in-body assign-before-use" "$REPO" 'V=reset; for i in 1 2; do git $V --hard; done'
+# An assignment that may never run in this shell
+# (an and-or arm, a subshell) must not hide the later in-body rebind behind
+# it — iteration 2 runs git reset --hard while the judged word still reads
+# V=main, so the rebind must land a V: None world and the dropped-word ask.
+ask  "t662-bypass-and-arm-asks: an &&-arm assignment before the use does not hide the rebind" "$REPO" 'V=main; for i in 1 2; do false && V=status; git $V --hard; V=reset; done'
+ask  "t662-bypass-subshell-asks: a subshell assignment before the use does not hide the rebind" "$REPO" 'V=main; for i in 1 2; do (V=status); git $V --hard; V=reset; done'
 
 # T8: a second reset whose subcommand expands from the shell's V, while the
 # stage's own prefix assignment rebinds V only for git's environment. Bash
