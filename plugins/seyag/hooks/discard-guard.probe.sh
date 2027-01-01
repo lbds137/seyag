@@ -80,6 +80,16 @@ echo two > "$REPO2/f"
 git -C "$REPO2" add f
 "${GIT[@]}" -C "$REPO2" commit -q -m init2
 "${GIT[@]}" -C "$REPO2" worktree add -q -b worktree-agent-r3 "$WT2" >/dev/null 2>&1
+# finding 1 (round 2): a main checkout genuinely sitting on a worktree-agent-*
+# branch (clean, no worktrees of its own) — the isolation-shaped cwd whose
+# WT='' command 2 must still ask on
+REPO_F1="$TMP/repo-f1"
+mkdir -p "$REPO_F1"
+git -C "$REPO_F1" init -q -b main >/dev/null 2>&1
+echo one > "$REPO_F1/f"
+git -C "$REPO_F1" add f
+"${GIT[@]}" -C "$REPO_F1" commit -q -m init-f1
+git -C "$REPO_F1" switch -q -c worktree-agent-f1
 # carried-lows fixtures: a clean/dirty agent pair for the trailing-quote row
 # (R33), a blind agent worktree (R36) and a detached one (R37)
 "${GIT[@]}" -C "$REPO" worktree add -q -b worktree-agent-clean "$WTA" >/dev/null 2>&1
@@ -562,6 +572,54 @@ deny "skill step-0 command 2 alone with a dirty WT tree" "$REPO" "$(skill_cmd2 "
 deny "skill step-0 command 2 alone with a wrong-branch WT tree" "$REPO" "$(skill_cmd2 "$WT_PLAIN")"
 deny "skill step-0 command 2 alone with WT naming the main tree (not linked)" "$REPO" "$(skill_cmd2 "$REPO")"
 ask  "skill step-0 command 2 alone with a variable in the WT value" "$REPO" "$(skill_cmd2 '$VARPATH')"
+
+# --- finding 6 (round 2): the fence judged whole keeps its allowance through
+# --- the heal matcher's rule (ii) pass path (a complete, clean command-1
+# --- skeleton before the heal gate) — the joined back-compat pass pin.
+pass "skill step-0 fence judged whole (rule (ii) pass path), clean linked agent worktree" "$REPO" "$(skill_cmd "$WT_AGENT")"
+
+# --- finding 1 (round 2): command 2 with WT='' from a main checkout
+# --- genuinely on a worktree-agent-* branch (REPO_F1, clean) still asks —
+# --- the step-0 heal path refuses a main checkout (not a linked worktree)
+# --- and wt_literal_verdict's no-literal path keeps the ask. The paired
+# --- pass row pins the isolation path it must not disturb: the same
+# --- command from the linked agent worktree itself is excused by
+# --- step0_heal, not by the WT literal.
+ask  "heal command with WT='' from a clean agent-branch main checkout asks" "$REPO_F1" "$(skill_cmd2 '')"
+pass "heal command with WT='' from the linked agent worktree itself is silent (isolation path)" "$WT_AGENT" "$(skill_cmd2 '')"
+
+# --- finding 2 (round 2): the heal-command skeleton fails closed — each
+# --- piece deleted, altered or preceded keeps the ask. All rows judge
+# --- command 2 alone from the main-repo payload cwd.
+heal_cmd2=$(skill_cmd2 "$WT_AGENT")
+ask  "heal command with the whole gate line deleted, asks" "$REPO" \
+  "$(printf '%s\n' "$heal_cmd2" | sed '/^\[ -z "\$WT" \]/d')"
+ask  "heal command with the gate's abort arm deleted, asks" "$REPO" \
+  "$(printf '%s\n' "$heal_cmd2" | sed 's/ || { echo "STOP: not in the unit worktree.*//')"
+ask  "heal command with a cd line before the gate, asks" "$REPO" "cd $REPO
+$heal_cmd2"
+ask  "heal command with a git -C log line before the gate, asks" "$REPO" "git -C $REPO log --oneline -1
+$heal_cmd2"
+ask  "heal command with REQ bound to a substitution, asks" "$REPO" \
+  "$(printf '%s\n' "$heal_cmd2" | sed "s|^REQ=.*|REQ=\$(git rev-parse HEAD)|")"
+ask  "heal command with REQ value in backticks, asks" "$REPO" \
+  "$(printf '%s\n' "$heal_cmd2" | sed "s|^REQ=.*|REQ=\`git rev-parse HEAD\`|")"
+ask  "heal command with the gate reading -z OTHER instead of WT, asks" "$REPO" \
+  "$(printf '%s\n' "$heal_cmd2" | sed 's/\[ -z "\$WT" \]/[ -z "\$OTHER" ]/')"
+ask  "heal command with a cd between the head_sha binding and the heal if, asks" "$REPO" \
+  "$(printf '%s\n' "$heal_cmd2" | sed "/^head_sha=/a cd $REPO")"
+ask  "heal command with a cd between two heal conditions, asks" "$REPO" \
+  "$(printf '%s\n' "$heal_cmd2" | sed "/cat-file/a cd $REPO")"
+ask  "heal command with a cd after the closing fi, asks" "$REPO" \
+  "$(printf '%s\n' "$heal_cmd2" | sed "/^fi$/a cd $REPO")"
+
+# --- finding 3 (round 2): the gate's comparison replaced by an always-true
+# --- form — its second bracket reads [ "$WT" = "$(echo "$WT"
+# --- 2>/dev/null)" ], whose spans split identically but whose pwd side is
+# --- not the shipped $(pwd -P) and whose substitution is not the shipped
+# --- realpath, so the new span value checks refuse the allowance.
+ask  "heal gate with an always-true comparison asks" "$REPO" \
+  "$(printf '%s\n' "$heal_cmd2" | sed 's/\[ "\$(pwd -P)" = "\$(realpath "\$WT" 2>\/dev\/null)" \]/[ "\$WT" = "\$(echo "\$WT" 2>\/dev\/null)" ]/')"
 
 # A deny names its route on a second line (the cause sentence rides the first):
 # the step-0 deny for a dirty WT tree (4 porcelain entries in the fixture), the

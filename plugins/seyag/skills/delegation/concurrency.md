@@ -11,6 +11,6 @@
 - **Before estimating whether the next units fit the week**, run `usage-sweep --since <session start> --points` for this project's meter points so far, instead of eyeballing from the live percentage. Cloud units bill the same plan but leave no local session logs, so a local sweep undercounts once cloud units run.
 - **How many cloud units may run is a project rule with two numbers**: how many while a local gate-running unit runs, and how many while none does. The project writes it where its drivers read their rules; the owner's value wins; when none is recorded, the default is one in both cases. Read it before launching one.
 - **The dispatching turn states the expected wall time** (roughly 20–45 min for an initial unit, 5–20 min for a review round) so the owner has a not-stuck-yet horizon.
-- **Cheapest model that can do the unit**, per SKILL.md § Roles; pass `model` on every subagent call where supported.
+- **Cheapest model that can do the unit**, per `roles.md` (in this skill's folder); pass `model` on every subagent call where supported.
 - **A scripted `claude -p` that needs no MCP tools passes `--strict-mcp-config`**; without it every MCP server starts.
 - **While a worker runs**, prepare the next unit's grounding (core rules § Momentum); never touch the worker's files.
