@@ -517,6 +517,16 @@ PYEOF
 ) || { echo "FAIL [setup]: could not extract the step-0 block from SKILL.md"; exit 1; }
 [ -n "$SKILL_BLOCK" ] || { echo "FAIL [setup]: SKILL.md step-0 block extraction came back empty"; exit 1; }
 
+# The fence ships as TWO self-contained commands split on the marker line
+# (the same string tests/delegation-step0.probe.sh splits on); the two-command
+# rows below judge each command as its own hook call, the joined rows keep
+# judging the whole fence as one text (back-compat pins).
+STEP0_MARKER='# --- step 0 runs as TWO shell calls: folder-change-capped guards judge per command ---'
+SKILL_CMD1_TXT=$(printf '%s\n' "$SKILL_BLOCK" | awk -v m="$STEP0_MARKER" 'index($0, m) == 1 {exit} {print}')
+SKILL_CMD2_TXT=$(printf '%s\n' "$SKILL_BLOCK" | awk -v m="$STEP0_MARKER" 'seen {print} index($0, m) == 1 {seen=1}')
+[ -n "$SKILL_CMD1_TXT" ] || { echo "FAIL [setup]: step-0 command 1 split came back empty (marker drifted?)"; exit 1; }
+[ -n "$SKILL_CMD2_TXT" ] || { echo "FAIL [setup]: step-0 command 2 split came back empty (marker drifted?)"; exit 1; }
+
 skill_cmd() {  # the extracted block with REQ and its WT value filled
   local blk
   blk=$(printf '%s\n' "$SKILL_BLOCK" \
@@ -525,18 +535,40 @@ skill_cmd() {  # the extracted block with REQ and its WT value filled
   printf '%s' "$blk"
 }
 
-pass "skill step-0 block verbatim, clean linked agent worktree, payload cwd is the main repo" "$REPO" "$(skill_cmd "$WT_AGENT")"
-deny "skill step-0 block with a dirty WT tree" "$REPO" "$(skill_cmd "$WT_DIRTY")"
-deny "skill step-0 block with a wrong-branch WT tree" "$REPO" "$(skill_cmd "$WT_PLAIN")"
-deny "skill step-0 block with WT naming the main tree (not linked)" "$REPO" "$(skill_cmd "$REPO")"
-ask  "skill step-0 block with a variable in the WT value" "$REPO" "$(skill_cmd '$VARPATH')"
+skill_cmd1() {  # command 1 (identity guard) with REQ and its WT value filled
+  local blk
+  blk=$(printf '%s\n' "$SKILL_CMD1_TXT" \
+    | sed -e "s|^REQ=.*|REQ=$REQ_SHA   # probe|" \
+          -e "s|^WT=.*|WT='$1'   # the unit worktree path, filled whenever the dispatcher knows it; empty for a harness-cut isolation tree|")
+  printf '%s' "$blk"
+}
+
+skill_cmd2() {  # command 2 (base self-heal) with REQ and its WT value filled
+  local blk
+  blk=$(printf '%s\n' "$SKILL_CMD2_TXT" \
+    | sed -e "s|^REQ=.*|REQ=$REQ_SHA   # probe|" \
+          -e "s|^WT=.*|WT='$1'|")
+  printf '%s' "$blk"
+}
+
+# --- two-command transport (the shipped shape): command 1 (identity guard)
+# --- and command 2 (the self-heal) are separate hook calls from the
+# --- main-repo payload cwd. Command 1 judges no git destructive form and
+# --- stays silent; command 2 carries the heal skeleton the allowance judges,
+# --- asserting identity via realpath without a cd.
+pass "skill step-0 command 1 alone from the main-repo payload cwd is silent" "$REPO" "$(skill_cmd1 "$WT_AGENT")"
+pass "skill step-0 command 2 alone (cd-less identity assert), clean linked agent worktree, payload cwd is the main repo" "$REPO" "$(skill_cmd2 "$WT_AGENT")"
+deny "skill step-0 command 2 alone with a dirty WT tree" "$REPO" "$(skill_cmd2 "$WT_DIRTY")"
+deny "skill step-0 command 2 alone with a wrong-branch WT tree" "$REPO" "$(skill_cmd2 "$WT_PLAIN")"
+deny "skill step-0 command 2 alone with WT naming the main tree (not linked)" "$REPO" "$(skill_cmd2 "$REPO")"
+ask  "skill step-0 command 2 alone with a variable in the WT value" "$REPO" "$(skill_cmd2 '$VARPATH')"
 
 # A deny names its route on a second line (the cause sentence rides the first):
 # the step-0 deny for a dirty WT tree (4 porcelain entries in the fixture), the
 # path-scoped deny for a staged or unstaged named path.
-deny_line "skill step-0 block with a dirty WT tree names the dirty count and route" "$REPO" \
-  "$(skill_cmd "$WT_DIRTY")" \
-  "route: commit or clean the unit worktree (4 path(s) dirty), then rerun the step-0 block - the block's reset is unreachable while the tree is dirty"
+deny_line "skill step-0 command 2 with a dirty WT tree names the dirty count and route" "$REPO" \
+  "$(skill_cmd2 "$WT_DIRTY")" \
+  "route: commit or clean the unit worktree (4 path(s) dirty), then rerun the step-0 self-heal command (the second step-0 command) - the self-heal's reset is unreachable while the tree is dirty"
 deny_line "checkout HEAD -- an unstaged path denies with the commit-or-snapshot route" "$WT_DIRTY" \
   "git checkout HEAD -- f" "route: commit or snapshot the named paths first, then retry"
 
@@ -566,9 +598,9 @@ reason_text() {
     fail=1
   fi
 }
-reason_text "deny text: step-0 block, dirty WT tree" "$REPO" "$(skill_cmd "$WT_DIRTY")" \
+reason_text "deny text: step-0 command 2, dirty WT tree" "$REPO" "$(skill_cmd2 "$WT_DIRTY")" \
   deny "there is no prompt to approve" "approve the prompt." "Ask the owner"
-reason_text "deny text: step-0 block, wrong-branch WT tree" "$REPO" "$(skill_cmd "$WT_PLAIN")" \
+reason_text "deny text: step-0 command 2, wrong-branch WT tree" "$REPO" "$(skill_cmd2 "$WT_PLAIN")" \
   deny "there is no prompt to approve" "approve the prompt." "Ask the owner"
 reason_text "deny text: dirty named path, tracked change" "$WT_DIRTY" "git checkout HEAD -- f" \
   deny "there is no prompt to approve" "approve the prompt." "Ask the owner"
@@ -603,6 +635,18 @@ ask  "step-0 block with a WT_REAL rebind behind a \${x:-a #b} asks" "$REPO" "$(b
 ask  "step-0 block with a GIT_DIR rebind behind an arithmetic # asks" "$REPO" "$(block_with "$(apos_cmd "$WT_AGENT")" ': $(( 1 #b )); GIT_DIR=$WT_DIRTY/.git')"
 ask  "step-0 block with a WT_REAL rebind between two comment apostrophes asks" "$REPO" "$(block_with "$(skill_cmd "$WT_AGENT")" $'# it\'s\nWT_REAL=$WT_DIRTY\n# don\'t')"
 pass "step-0 block with two comment apostrophes and no rebind between passes" "$REPO" "$(block_with "$(skill_cmd "$WT_AGENT")" $'# it\'s\necho ok\n# don\'t')"
+
+# --- the NEW skeleton (the self-heal command judged alone) is pinned by its
+# --- own tokenizer rows: an apostrophe in a comment must not break the
+# --- skeleton (pass alone, ask with a second reset), and a WT_REAL rebind
+# --- injected between the heal command's gate and its head_sha line keeps
+# --- the ask (fail closed).
+apos_cmd2() {  # command 2 with an apostrophe in its REQ comment
+  skill_cmd2 "$1" | sed "s|^REQ=\(.*\)# probe\$|REQ=\1# round-1's lows|"
+}
+pass "heal command alone with an apostrophe in a comment, clean agent worktree" "$REPO" "$(apos_cmd2 "$WT_AGENT")"
+ask  "heal command with an apostrophe in a comment and a second reset asks" "$REPO" "$(apos_cmd2 "$WT_AGENT")"$'\n'"git reset --hard HEAD~1"
+ask  "heal command with a WT_REAL rebind before its head_sha line asks" "$REPO" "$(block_with "$(apos_cmd2 "$WT_AGENT")" 'WT_REAL=$WT_DIRTY')"
 
 # --- rows pin the fail-closed sides of the WT-literal allowance's identity-
 # --- gate requirement (the gate must sit in the quote-stripped text before

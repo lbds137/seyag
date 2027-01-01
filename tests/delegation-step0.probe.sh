@@ -14,14 +14,20 @@
 #     subdirectory of WT). An EMPTY WT swaps in a linked-worktree check
 #     (git-dir != git-common-dir): a main checkout stops - including a
 #     lost-isolation resume sitting at base. Neither branch ever creates a
-#     worktree;
+#     worktree. The fence holds exactly two REQ= and two WT= template lines
+#     (the same sha and WT path fill both commands); `git reset --hard` and
+#     the `if [ -n "$WT" ]` header appear only in command 1, while command 2
+#     carries its own WT= line and a cd-less identity assert
+#     ([ -z "$WT" ] || [ ... realpath ... ]) - that gate, and only that
+#     gate, sits in command 2;
 #   - behavior: the two parts run as SEPARATE bash invocations; a stale base
 #     heals in both modes (filled and empty WT); an
 #     at-base tree passes clean or dirty; a worker commit, a stale dirty
 #     tree, a wrong branch, an unreachable SHA, and a failing git log or
 #     git status during heal all stop with rc != 0, the worker's tree
 #     untouched; command 2 alone, without command 1 in the same shell, still
-#     heals a prepared matching tree;
+#     heals a prepared matching tree and stops out of a cwd that is not WT
+#     (its identity gate);
 #   - a FILLED WT at a non-repo directory and an EMPTY WT outside any repo both stop with their proper STOP token and no git fatal or cd noise on the output, and both commands stay set-e-safe (a set -euo pipefail wrapper still prints both STOPs);
 #   - prose: the extracted section says a worker never creates the worktree
 #     and names this probe, and the file carries no copy of the OLD
@@ -127,6 +133,30 @@ grep -q 'WT must be an absolute path' <<<"$block" \
   && ok "structure: filled-WT branch refuses a relative path" \
   || bad "structure: block lacks 'WT must be an absolute path'"
 
+# --- round-1 structure pins: the sha and WT path literals appear twice by
+# --- design (fill both identically), and each skeleton piece lives in
+# --- exactly one command.
+req_lines=$(grep -c '^REQ=' <<<"$block")
+[ "$req_lines" = 2 ] \
+  && ok "structure: fence holds exactly two REQ= template lines" \
+  || bad "structure: fence holds $req_lines REQ= template lines (want exactly 2)"
+wt_lines=$(grep -c '^WT=' <<<"$block")
+[ "$wt_lines" = 2 ] \
+  && ok "structure: fence holds exactly two WT= template lines" \
+  || bad "structure: fence holds $wt_lines WT= template lines (want exactly 2)"
+grep -q 'git reset --hard' <<<"$cmd1" \
+  && bad "structure: command 1 carries a reset (want it only in command 2)" \
+  || ok "structure: git reset --hard appears only in command 2"
+grep -qF 'if [ -n "$WT" ]; then' <<<"$cmd2" \
+  && bad "structure: command 2 carries the joined if header (want it only in command 1)" \
+  || ok "structure: the conditional 'if [ -n \"\$WT\" ]' appears only in command 1"
+grep -qF '[ -z "$WT" ]' <<<"$cmd1" \
+  && bad "structure: command 1 carries the cd-less gate (want it only in command 2)" \
+  || ok "structure: the cd-less '[ -z \"\$WT\" ]' gate appears only in command 2"
+grep -q 'realpath' <<<"$cmd2" \
+  && ok "structure: command 2 asserts identity via realpath (cd-less)" \
+  || bad "structure: command 2 lacks the realpath identity assert"
+
 # --- fixture --------------------------------------------------------------------
 # repo1: c0 then c1 on main; REQ = c1. Worktrees under .claude/worktrees/
 # (the main tree ignores them, as the skill requires):
@@ -192,19 +222,26 @@ standalone="$repo/.claude/worktrees/standalone"
 committed_head=$(git -C "$committed" rev-parse HEAD)
 wtcount=$(git -C "$repo" worktree list | wc -l)
 
-# run_scenario WT CWD REQ [STRICT]: substitute the two commands' REQ=/WT=
-# lines, then run command 1 and command 2 as SEPARATE bash invocations from
-# CWD (the real transport: folder-change-capped guards judge per command).
-# RC and OUT carry the first failing command's exit code and output, or
-# command 2's when both pass. STRICT runs both parts under bash -euo
-# pipefail. Extra env for the git shims comes from the caller's variable
-# prefix.
+# run_scenario WT CWD REQ [STRICT|CMD2_ONLY]: substitute the two commands'
+# REQ=/WT= lines, then run command 1 and command 2 as SEPARATE bash
+# invocations from CWD (the real transport: folder-change-capped guards judge
+# per command). RC and OUT carry the first failing command's exit code and
+# output, or command 2's when both pass. STRICT runs both parts under bash
+# -euo pipefail. CMD2_ONLY skips command 1 and runs command 2 alone (the
+# self-containment transport: the identity assert in command 2's own WT= line
+# judges the cwd). Extra env for the git shims comes from the caller's
+# variable prefix.
 RC=1
 OUT=""
 run_scenario() {
   local wt=$1 cwd=$2 r=$3 mode=${4:-default} rc1
   sed -e "s|^REQ=.*|REQ=$r|" -e "s|^WT=.*|WT='$wt'|" "$TMP/cmd1.sh" > "$TMP/step0-c1.sh"
   sed -e "s|^REQ=.*|REQ=$r|" -e "s|^WT=.*|WT='$wt'|" "$TMP/cmd2.sh" > "$TMP/step0-c2.sh"
+  if [ "$mode" = cmd2_only ]; then
+    OUT=$(cd "$cwd" && bash "$TMP/step0-c2.sh" 2>&1)
+    RC=$?
+    return 0
+  fi
   if [ "$mode" = strict ]; then
     OUT=$(cd "$cwd" && bash -euo pipefail "$TMP/step0-c1.sh" 2>&1)
   else
@@ -548,12 +585,14 @@ grep -q 'base differs' <<<"$OUT" \
 clean_tree "$stfail" "case 21g"
 
 # --- 22. command 2 standalone in a prepared matching tree: self-containment (TASK-661) ----
-# No command 1 has run in this shell: command 2 alone heals the stale
-# worktree-agent-standalone tree (same dispatch base, clean, agent branch)
-# and prints the log line.
-sed -e "s|^REQ=.*|REQ=$req|" -e "s|^WT=.*|WT=''|" "$TMP/cmd2.sh" > "$TMP/step0-cmd2-only.sh"
-OUT=$(cd "$standalone" && bash "$TMP/step0-cmd2-only.sh" 2>&1)
-RC=$?
+# No command 1 has run in this shell: command 2 alone, through the shared
+# run_scenario machinery (its own WT= line filled with the standalone tree's
+# path), heals the stale worktree-agent-standalone tree (same dispatch base,
+# clean, agent branch) and prints the log line. The identity gate now in
+# command 2 passes in the right tree and would STOP out of a wrong one: the
+# twin runs command 2 alone from the main checkout (cwd not WT) and must
+# exit non-zero with the STOP token, the tree untouched.
+run_scenario "$standalone" "$standalone" "$req" cmd2_only
 [ "$RC" = 0 ] \
   && ok "case 22a: cmd2 alone in a stale matching tree exits 0 (self-contained)" \
   || bad "case 22a: cmd2 standalone failed (rc=$RC, out=$OUT)"
@@ -564,6 +603,17 @@ grep -q "c1 second commit" <<<"$OUT" \
   && ok "case 22c: standalone output carries the git log -1 line" \
   || bad "case 22c: no log line in standalone output: $OUT"
 clean_tree "$standalone" "case 22d"
+run_scenario "$standalone" "$repo" "$req" cmd2_only
+[ "$RC" != 0 ] \
+  && ok "case 22e: cmd2 alone from a non-matching cwd stops (rc=$RC)" \
+  || bad "case 22e: cmd2 standalone PASSED from the main checkout (rc=0, out=$OUT)"
+grep -q 'not in the unit worktree' <<<"$OUT" \
+  && ok "case 22f: wrong-cwd STOP names the unit worktree" \
+  || bad "case 22f: wrong-cwd output lacks the STOP token: $OUT"
+[ "$(git -C "$standalone" rev-parse HEAD)" = "$req" ] \
+  && ok "case 22g: standalone tree untouched after the wrong-cwd STOP" \
+  || bad "case 22g: standalone HEAD moved to $(git -C "$standalone" rev-parse HEAD)"
+clean_tree "$standalone" "case 22h"
 
 # --- never-create, asserted directly --------------------------------------------------------
 nowcount=$(git -C "$repo" worktree list | wc -l)
