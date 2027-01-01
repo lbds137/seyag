@@ -1135,6 +1135,14 @@ def git_recs(text):
     return [v for a, v in run_vars(text) if a == ("git", "$V", "--hard")]
 
 
+def _git_dir_recs(text):
+    """Walk `text` with GIT_DIR seeded; return the GIT_DIR env value at each git command."""
+    st = State(BASE, {"GIT_DIR": "/real/repo"}, payload_cwd=BASE)
+    vals = []
+    walk(text, 0, st, Ctx(), lambda a, s, c: vals.append(s.env.get("GIT_DIR")) if a and a[0] == "git" else None)
+    return vals
+
+
 check(
     "t662: loop body rebind after use judges unknown at the body stage",
     git_recs("V=log; for i in 1 2; do git $V --hard; V=reset; done"),
@@ -1301,13 +1309,13 @@ check(
 # record carries the entry-null), but the walk itself applies the braced
 # arm's assignments in a single world, so the use still judges the body-end
 # value: the walk does not fork worlds at an and-or arm that is a braced
-# group (TASK-672). Its fix turns this row's second half into the forked
+# group (TASK-672: flips when fixed). Its fix turns this row's second half into the forked
 # pair of judged records; dropping the arm rule from the scan's `{` frames
 # (the discriminator below) removes the entry-null this row's first half
 # pins.
 _t662_n8 = run_vars("V=log; for i in 1 2; do false && { V=status; V=other; }; git $V --hard; V=reset; done")
 check(
-    "t662: an arm group's second assignment opens the scan window, which the walk's braced-arm application shadows at the use",
+    "t662: an arm group's second assignment opens the scan window, which the walk's braced-arm application shadows at the use (TASK-672: flips when fixed)",
     (
         [v for a, v in _t662_n8 if a == ("for", "i", "in", "1", "2")],
         [v for a, v in _t662_n8 if a == ("git", "$V", "--hard")],
@@ -1327,6 +1335,70 @@ check(
     git_recs("V=log; for i in 1 2; do { V=status; } & git $V --hard; V=reset; done"),
     [{"V": None, "i": None}, {"V": "status", "i": None}],
 )
+# A redirection after the group's `}` is a word to the classifier; without a
+# redirect carve-out it clears the group's pending records before the `|`
+# or `&` arrives, and the group's assignment reads unconditional again. The
+# scan fix lands the entry-null (the for-view pins it), but the walk applies
+# the child group's assignment in the single entry world when a redirection
+# or list suffix shifts the span, so the git view still reads the body-end
+# value — the walk does not fork worlds at these spans (TASK-674: flips when
+# fixed).
+_t662_rpipe = run_vars("V=log; for i in 1 2; do { V=status; } >/dev/null | cat; git $V --hard; V=reset; done")
+check(
+    "t662: a redirected piped group's scan window lands, which the walk's single-world child application shadows at the use (TASK-674: flips when fixed)",
+    (
+        [v for a, v in _t662_rpipe if a == ("for", "i", "in", "1", "2")],
+        [v for a, v in _t662_rpipe if a == ("git", "$V", "--hard")],
+    ),
+    (
+        [{"V": None, "i": None}],
+        [{"V": "status", "i": None}],
+    ),
+)
+_t662_rbg = run_vars("V=log; for i in 1 2; do { V=status; } 2>&1 & git $V --hard; V=reset; done")
+check(
+    "t662: a redirected backgrounded group's scan window lands, which the walk's single-world child application shadows at the use (TASK-674: flips when fixed)",
+    (
+        [v for a, v in _t662_rbg if a == ("for", "i", "in", "1", "2")],
+        [v for a, v in _t662_rbg if a == ("git", "$V", "--hard")],
+    ),
+    (
+        [{"V": None, "i": None}],
+        [{"V": "status", "i": None}],
+    ),
+)
+# A `}` pop must not drop the group's records from the open and-or list: the
+# trailing `&` backgrounds the whole list, group records included. The scan
+# fix lands the entry-null (the for-view pins it); the git view still reads
+# the body-end value because the walk applies the group's assignment in the
+# single entry world of the arm it opens — the braced and-or arm shape is
+# TASK-672's (flips when fixed).
+_t662_abg = run_vars("V=log; for i in 1 2; do { V=status; } && : & git $V --hard; V=reset; done")
+check(
+    "t662: an and-or list backgrounded after a group's arm keeps the group's records child, which the walk's single-world arm application shadows at the use (TASK-672: flips when fixed)",
+    (
+        [v for a, v in _t662_abg if a == ("for", "i", "in", "1", "2")],
+        [v for a, v in _t662_abg if a == ("git", "$V", "--hard")],
+    ),
+    (
+        [{"V": None, "i": None}],
+        [{"V": "status", "i": None}],
+    ),
+)
+# A nested for/select's retained form glues its header words onto its first
+# body command (the header's `;` is skipped), so the env-writes scan reads
+# that command as the keyword `for`/`select` and misses its env write — the
+# tracked env survives resolved into the next iteration.
+check(
+    "t662: a nested for body's env write voids tracked env at the outer loop entry",
+    _git_dir_recs("V=log; for i in 1 2; do git reset --hard; for j in a; do export GIT_DIR=/other; done; done"),
+    ["$"],
+)
+check(
+    "t662: a nested select body's env write voids tracked env at the outer loop entry",
+    _git_dir_recs("V=log; for i in 1 2; do git reset --hard; select j in a; do export GIT_DIR=/other; done; done"),
+    ["$"],
+)
 # Green at the pre-fix head (verified): a SINGLE command in an arm group
 # stays uncollected under either guard alone — the chain head or the arm
 # frame's inheritance (each is sufficient on its own) — so this row pins
@@ -1339,9 +1411,9 @@ check(
 )
 # The walk's phantom records for the nested header words (the nested for's
 # header reads as a command, and the nested done too) are pinned as the walk
-# produces them today; the walk-side defect that emits them is TASK-669's.
+# produces them today; the walk-side defect that emits them is TASK-669's (flips when fixed).
 check(
-    "t662: the nested for header's phantom records stay as the walk emits them",
+    "t662: the nested for header's phantom records stay as the walk emits them (TASK-669: flips when fixed)",
     [v for a, v in run_vars("V=log; for i in 1 2; do for j in $EMPTY; do V=status; done; git $V --hard; V=reset; done") if a in (("for", "j", "in", "$EMPTY"), ("done",))],
     [
         {"V": None, "i": None, "j": None},
