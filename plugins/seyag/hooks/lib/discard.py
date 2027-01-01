@@ -147,11 +147,16 @@ _PATH_LEADING_TILDE = re.compile(r"^~")
 # (`strip_quoted_indexed` collapses each quoted span — `"$WT_REAL"`, the
 # `$(pwd -P)` double-quoted region — into one QUOTED_SPAN placeholder), so the
 # gate the shipped block carries is matched structurally: exact token order,
-# whitespace-tolerant, nothing else. A gate inside quotes is gone from the view
-# and can never match, which is the point: inert text is no protection.
+# whitespace-tolerant, nothing else. All three spans are capture groups and
+# value-checked by the matcher: the `-n` side and the `=`'s right side must
+# read the shipped `$WT_REAL`, the `=`'s left side the shipped `$(pwd -P)` —
+# so an always-true comparison (any other left side) refuses. A gate inside
+# quotes is gone from the view and can never match, which is the point: inert
+# text is no protection.
 _STEP0_GATE_VIEW = re.compile(
-    r"\{\s*\[\s*-n\s+" + re.escape(QUOTED_SPAN) + r"\s*\]\s*&&\s*\[\s*"
-    + re.escape(QUOTED_SPAN) + r"\s*=\s*" + re.escape(QUOTED_SPAN) + r"\s*\]\s*;\s*\}"
+    r"\{\s*\[\s*-n\s+(" + re.escape(QUOTED_SPAN) + r")\s*\]\s*&&\s*\[\s*"
+    + r"(" + re.escape(QUOTED_SPAN) + r")\s*=\s*(" + re.escape(QUOTED_SPAN)
+    + r")\s*\]\s*;\s*\}"
 )
 # The gate together with its abort arm: the shipped block's gate is
 # `…; } || { echo "…"; exit 1; }`. A gate whose failure does not `exit` (no
@@ -209,13 +214,16 @@ _STEP0_SPAN_BAD = (
 # "$WT" 2>/dev/null)" ] || { echo …; exit 1; }` — and the tokenizer (which
 # does not descend into `$(…)` inside double quotes) splits the realpath
 # substitution's inner quotes, so the WT the gate asserts appears as the
-# literal `$WT` between two spans. The gate's first span is value-checked
-# `$WT` like the joined header's, and the `|| { echo …; exit 1; }` abort arm
-# is required exactly like the joined gate's.
+# literal `$WT` between two spans. All four spans are capture groups and
+# value-checked by the matcher: `-z`'s span the shipped `$WT`, the `=`'s
+# left side the shipped `$(pwd -P)`, and the two spans flanking the literal
+# `$WT` the shipped `"$(realpath "` / `" 2>/dev/null)"` — so an always-true
+# comparison refuses. The abort arm is required exactly like the joined
+# gate's.
 _STEP0_HEAL_GATE_ARM_VIEW = re.compile(
     r"\[\s*-z\s+(" + re.escape(QUOTED_SPAN) + r")\s*\]\s*\|\|\s*\[\s*"
-    + re.escape(QUOTED_SPAN) + r"\s*=\s*" + re.escape(QUOTED_SPAN)
-    + r"\$WT" + re.escape(QUOTED_SPAN) + r"\s*\]"
+    + r"(" + re.escape(QUOTED_SPAN) + r")\s*=\s*(" + re.escape(QUOTED_SPAN)
+    + r")\$WT(" + re.escape(QUOTED_SPAN) + r")\s*\]"
     + r"\s*\|\|\s*\{\s*echo\s+" + re.escape(QUOTED_SPAN) + r"\s*;\s*exit\s+1\s*;\s*\}"
 )
 # The heal command's head_sha binding, with its own abort arm.
@@ -673,7 +681,9 @@ def _step0_structure_matches(raw):
     (`WT_REAL=$(cd "$WT" … pwd -P) || WT_REAL=` — the cd argument one quoted
     span whose value is exactly `$WT`, not a literal or foreign dir), the
     identity gate immediately followed by its abort arm (`|| { echo …;
-    exit 1; }` — a gate whose failure does not exit refuses), the block's
+    exit 1; }` — a gate whose failure does not exit refuses; the `=` sides
+    value-checked `$WT_REAL` / `$(pwd -P)`, so an always-true comparison
+    refuses), the block's
     `else` keyword with no `cd`/`pushd`/`-C`/`WT_REAL=`/`WT=` token (nor
     git's own work-tree re-pointers `--work-tree`/`--git-dir`/
     `GIT_WORK_TREE=`/`GIT_DIR=`) between
@@ -704,17 +714,19 @@ def _step0_structure_matches(raw):
     header = _STEP0_IF_HEADER_VIEW.search(view)
     if header is None:
         return False
-    header_span_index = view.count(QUOTED_SPAN, 0, header.start(1))
-    if header_span_index >= len(values) or values[header_span_index] != "$WT":
+    if _step0_span_value(view, values, header) != "$WT":
         return False
     binding = _STEP0_BINDING_VIEW.search(view)
     if binding is None or header.start() > binding.start():
         return False
-    wt_span_index = view.count(QUOTED_SPAN, 0, binding.start(1))
-    if wt_span_index >= len(values) or values[wt_span_index] != "$WT":
+    if _step0_span_value(view, values, binding) != "$WT":
         return False
     arm = _STEP0_GATE_ARM_VIEW.search(view)
     if arm is None or binding.start() > arm.start():
+        return False
+    if _step0_span_value(view, values, arm, 2) != "$(pwd -P)" or _step0_span_value(
+        view, values, arm, 3
+    ) != "$WT_REAL":
         return False
     reset = _RESET_HARD_VIEW.search(view)
     if reset is None:
@@ -773,14 +785,12 @@ def _step0_pregate_joined_intact(view, values, gate_start):
     header = _STEP0_IF_HEADER_VIEW.search(pre)
     if header is None:
         return False
-    idx = pre.count(QUOTED_SPAN, 0, header.start(1))
-    if idx >= len(values) or values[idx] != "$WT":
+    if _step0_span_value(pre, values, header) != "$WT":
         return False
     binding = _STEP0_BINDING_VIEW.search(pre)
     if binding is None or header.start() > binding.start():
         return False
-    idx = pre.count(QUOTED_SPAN, 0, binding.start(1))
-    if idx >= len(values) or values[idx] != "$WT":
+    if _step0_span_value(pre, values, binding) != "$WT":
         return False
     arm = _STEP0_GATE_ARM_VIEW.search(pre)
     if arm is None or binding.start() > arm.start():
@@ -796,8 +806,11 @@ def _step0_heal_structure_matches(raw):
     skill's SECOND step-0 command (the self-heal) structural skeleton, in
     order: the `REQ=` assignment, the `WT=` literal assignment, the cd-less
     identity gate `[ -z "$WT" ] || [ "$(pwd -P)" = "$(realpath "$WT"
-    2>/dev/null)" ] || { echo …; exit 1; }` (abort arm required, its first
-    span value-checked `$WT`), the `head_sha=` binding with its own abort
+    2>/dev/null)" ] || { echo …; exit 1; }` (abort arm required; all four
+    spans value-checked — `$WT`, `$(pwd -P)`, and the shipped
+    `"$(realpath "` / `" 2>/dev/null)"` flanking the literal `$WT`, so an
+    always-true comparison refuses), the `head_sha=` binding with its own
+    abort
     arm, the heal `if` header, the four conditions (cat-file, status,
     branch case, log — each span value-checked), and the heal arm's
     `git reset --hard "$REQ"` (span value-checked), with clean spans between
@@ -820,8 +833,9 @@ def _step0_heal_structure_matches(raw):
     gate = _STEP0_HEAL_GATE_ARM_VIEW.search(view)
     if gate is None:
         return False
-    if _step0_span_value(view, values, gate) != "$WT":
-        return False
+    for grp, want in ((1, "$WT"), (2, "$(pwd -P)"), (3, "$(realpath "), (4, " 2>/dev/null)")):
+        if _step0_span_value(view, values, gate, grp) != want:
+            return False
     if not (
         _step0_pregate_assignments_only(view[: gate.start()])
         or _step0_pregate_joined_intact(view, values, gate.start())
