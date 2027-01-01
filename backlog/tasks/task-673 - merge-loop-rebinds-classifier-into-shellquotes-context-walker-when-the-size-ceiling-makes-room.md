@@ -1,11 +1,18 @@
 ---
+id: TASK-673
 title: "merge _body_commands into shell_quotes._pipelines_context when the size ceiling makes room"
-state: "To Do"
-priority: "low"
-assigned: ""
-tags: ["hooks", "delegation", "walk", "tech-debt"]
+status: To Do
+assignee: []
 created_date: '2027-01-01T16:10:00Z'
 updated_date: '2027-01-01T16:10:00Z'
+labels:
+  - hooks
+  - delegation
+  - walk
+  - tech-debt
+dependencies: []
+priority: low
+ordinal: 673000
 ---
 
 `loop_rebinds._body_commands` deliberately re-derives child/compound context instead of reusing `shell_quotes._pipelines_context`: the inputs differ (the rebind scan consumes a body token list that retains nested-loop keywords, `_pipelines_context` consumes whole pieces), and `shell_quotes.py` sits against its 3350-line ceiling so a shared helper there was unavailable. Both facts are documented in `_body_commands`'s docstring.

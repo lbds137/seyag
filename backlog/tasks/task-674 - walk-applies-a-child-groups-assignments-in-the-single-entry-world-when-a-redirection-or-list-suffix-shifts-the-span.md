@@ -1,11 +1,17 @@
 ---
+id: TASK-674
 title: "walk applies a child group's assignments in the single entry world when a redirection or list suffix shifts the span"
-state: "To Do"
-priority: "high"
-assigned: ""
-tags: ["hooks", "walk", "worlds"]
+status: To Do
+assignee: []
 created_date: '2027-01-01T16:40:00Z'
 updated_date: '2027-01-01T17:55:00Z'
+labels:
+  - hooks
+  - walk
+  - worlds
+dependencies: []
+priority: high
+ordinal: 674000
 ---
 
 The rebind scan correctly identifies these shapes (its `rebinds` contains the name, so the loop-entry bind lands — pinned by the walk probe's for-view rows), but the walk then applies the group's assignment straight-line in the single entry world, overwriting the entry-null before the use is judged:
