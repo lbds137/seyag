@@ -1,9 +1,11 @@
 ---
 id: TASK-675
 title: Retro-tag seyag's changelog versions (traceable commits only)
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - seyag
 created_date: '2027-01-01T18:00:00Z'
+updated_date: '2027-01-01T21:43:00Z'
 labels: []
 dependencies: []
 priority: medium
