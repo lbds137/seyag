@@ -1150,6 +1150,21 @@ export V=reset; git \$V --hard"
 # T10: the carried value is a one-item for list.
 ask  "T10: block then for-carried reset asks" "$REPO" "V=log; $(skill_cmd "$WT_AGENT")
 for V in reset; do git \$V --hard; done"
+# T11-T14: the rebind sits on a fork's not-taken arm (`||` keeps the success
+# world), inside a subshell, an if body that never runs, or a background
+# command: bash runs `git reset --hard` with the earlier V, so the count
+# must read a rebound name as unknown, never as the arm's value.
+ask  "T11: block then or-rebound git reset --hard asks" "$REPO" "V=reset; $(skill_cmd "$WT_AGENT")
+true || V=log; git \$V --hard"
+ask  "T12: block then subshell-rebound git reset --hard asks" "$REPO" "V=reset; $(skill_cmd "$WT_AGENT")
+( V=log ); git \$V --hard"
+ask  "T13: block then if-rebound git reset --hard asks" "$REPO" "V=reset; $(skill_cmd "$WT_AGENT")
+if false; then V=log; fi; git \$V --hard"
+ask  "T14: block then background-rebound git reset --hard asks" "$REPO" "V=reset; $(skill_cmd "$WT_AGENT")
+V=log & git \$V --hard"
+# The same or-rebound shape with no block in front: nothing to excuse, so
+# the walk's own ask stands on either side of the count rule.
+ask  "control: or-rebound git reset --hard with no block asks" "$REPO" 'V=reset; true || V=log; git $V --hard'
 # Pins (green without the count fix, must stay): an unresolvable rest
 # word asks under every judged verb, under a fanout runner, and inside a
 # substitution span, assignment- or export-bound.
@@ -1159,6 +1174,10 @@ ask  "pin: span-carried reset (V=reset; X=\$(git \$V --hard)) asks" "$REPO" 'V=r
 ask  "pin: span, export-bound (export V=reset; X=\$(git \$V --hard)) asks" "$REPO" 'export V=reset; X=$(git $V --hard)'
 ask  "pin: clean \$NOPE (unresolvable rest word) asks" "$REPO" 'git clean $NOPE'
 ask  "pin: switch \$NOPE (unresolvable rest word) asks" "$REPO" 'git switch $NOPE'
+# A quoted wrapper's text gets a copy of the state at its stage, so the
+# carried reset inside it counts (green on either side of the count rule).
+ask  "pin: block then wrapper-carried git reset --hard asks" "$REPO" "V=reset; $(skill_cmd "$WT_AGENT")
+bash -c \"git \$V --hard\""
 # The cause sentence caps the named word like the git words are capped: a
 # 200-character variable name reaches the reason cut to LABEL_MAX (160), so
 # the reason stays under the pinned sentences plus two capped words (1000).

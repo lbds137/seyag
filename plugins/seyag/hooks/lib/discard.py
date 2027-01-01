@@ -103,8 +103,9 @@ from shell_quotes import (
 from prose_skip import executed_spans, names_shell
 from shell_state import (
     State,
-    _loop_item_value,
+    _IDENT_RE,
     _track_vars,
+    bind_loop_header,
     apply_dir_builtin,
     expand_home,
     expand_judged_word,
@@ -212,9 +213,6 @@ REPO_ENV = ("GIT_DIR", "GIT_WORK_TREE")
 # one, every rest word is a judged word too (TASK-603). Keep in sync with
 # `destructive()`'s verb branches.
 JUDGED_VERBS = frozenset({"reset", "restore", "clean", "checkout", "switch"})
-
-# A loop variable name, as the walk's for/select header rule reads it.
-_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 class Context:
@@ -688,13 +686,24 @@ _ABSENT = object()  # a name absent from state.vars, as distinct from a None val
 
 
 def _bind_stage(argv, state):
-    """Bind into `state` what one stage's tokens change, exactly as the
-    judgment walk binds it (`shell_state._track_vars`: all-assignment stages,
+    """Bind into `state` what one stage's tokens change, as the judgment walk
+    binds it (`shell_state._track_vars`: all-assignment stages,
     export/declare/typeset/local/readonly, read, unset — a mixed stage such as
     `V=log git $V --hard` binds nothing, since that prefix only reaches git's
-    environment; plus the walk's for/select header rule). Returns the names
-    whose tracked value the stage changed. Used by `_scan_reset_hard`, which
-    keeps its own state so the count reads what the walker reads."""
+    environment; plus the walk's for/select header rule,
+    `bind_loop_header`). Returns the names whose tracked value the stage
+    changed. Used by `_scan_reset_hard`, which keeps its own state so the
+    count reads what the walker reads.
+    A name that was already tracked and this stage rebinds becomes unknown
+    rather than taking the new value: the judgment walk keeps forked worlds
+    (`||` keeps the success world; subshells, `&` and case arms merge the
+    entry back), so after a rebinding stage the earlier value may still hold
+    in a world that runs a later stage, and one linear state cannot hold
+    both — an unreadable word counts, over-counting asks and never excuses.
+    The trade is that a straight-line rebind (`V=reset; V=log; git $V
+    --hard`, where bash runs `log`) counts too."""
+    if not argv:
+        return []
     pre = dict(state.vars)
     _track_vars(argv, state)
     if (
@@ -702,20 +711,20 @@ def _bind_stage(argv, state):
         and len(argv) > 2
         and argv[2] == "in"
         and isinstance(argv[1], str)
-        and _NAME_RE.match(argv[1])
+        and _IDENT_RE.match(argv[1])
     ):
         items = []
         for t in argv[3:]:
             if t == "do":
                 break
-            items.append(t)
-        bound = None
-        if argv[0] == "for" and len(items) == 1:
-            bound = _loop_item_value(items[0], state)
-        state.vars[argv[1]] = bound
-        if argv[0] == "select":
-            state.vars["REPLY"] = None
-    return [n for n in set(pre) | set(state.vars) if pre.get(n, _ABSENT) != state.vars.get(n, _ABSENT)]
+            if isinstance(t, str):
+                items.append(t)
+        bind_loop_header(argv[0], argv[1], items, state)
+    changed = [n for n in set(pre) | set(state.vars) if pre.get(n, _ABSENT) != state.vars.get(n, _ABSENT)]
+    for n in changed:
+        if n in pre:
+            state.vars[n] = None
+    return changed
 
 
 def _scan_git_stage(subcmd, rest, state):
@@ -766,7 +775,8 @@ def _scan_reset_hard(text, shell_fed=None, state=None):
     stage order, bound exactly as the walk binds them (`_track_vars`, plus
     the walk's for/select header rule: TASK-603, so a variable-carried
     `reset --hard` counts): a stage's git words read resolved from the state
-    the stages before it left. A wrapper's text gets a copy of the state at
+    the stages before it left, a name bound again reading unknown
+    (`_bind_stage`). A wrapper's text gets a copy of the state at
     its stage; a substitution span, whose place in the order is not known
     here, gets the state this text STARTED with minus every name whose
     tracked value this text changes (by value diff, so an export, a
