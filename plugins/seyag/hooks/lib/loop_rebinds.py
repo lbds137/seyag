@@ -1,33 +1,39 @@
 """Which names a loop body expands before an UNCONDITIONAL in-body assignment
 of the same name — the names shell_state's loop entry binds unknown
-(TASK-662, PR #1069 review round 1).
+(TASK-662).
 
 The walk runs a loop body once on the loop-entry bindings, but from the
 second iteration on bash reads what the body's own assignment left, so a
 judgment made on the entry value vouches for a value only the first
 iteration runs. Counting every in-body assignment, though, over-asks and —
 worse — lets an assignment that may never run in this shell (an `&&`/`||`
-arm, a subshell, an `if`/`case` branch, a function-definition body) stand in
-the window of a later real rebind and hide it: a name enters `rebinds` only
-when a use of it precedes the first assignment that actually runs in this
-shell every time its statement is reached.
+arm, a subshell, an `if`/`case` branch, a nested loop body, a
+function-definition body) stand in the window of a later real rebind and
+hide it: a name enters `rebinds` only when a use of it precedes the first
+assignment that actually runs in this shell every time its statement is
+reached.
 
 An assignment is unconditional iff it is the chain head of its and-or list
 (not an `&&`/`||` arm), sits in no conditional compound frame (`if`/`case`
-branch, nested loop body, function-definition body; a bare `{ }` group is
-transparent), and runs in this shell (no `( )` subshell, no pipeline stage,
-no `&`-backgrounded list). Uses are frame- and child-agnostic — a use inside
-a branch or subshell still reads the shell's current value — and the real-
-wrapper gate stays: a non-builtin runner's argv assigns its child shell, so
-its uses and assignments alike are skipped.
+branch, nested loop body, function-definition body, or an `&&`/`||`-arm
+`{ }` group; a bare statement-level `{ }` group is transparent), and runs in
+this shell (no `( )` subshell, no pipeline stage, no `&`-backgrounded list,
+and not inside a `{ }` group a following `|` or `&` sends out of this
+shell). Uses are frame- and child-agnostic — a use inside a branch or
+subshell still reads the shell's current value — and the real-wrapper gate
+stays: a non-builtin runner's argv assigns its child shell, so its uses and
+assignments alike are skipped.
 
 Known gaps: `eval`/`source` strings are not parsed (their names are covered
 by the eval_like rule's over-count); same-text function calls and
 function-call text like `f` appearing as a plain command are not resolved to
 their definitions (the def body's interior assignments are already excluded
 by the frame rule; the call's words read as uses); arithmetic `for` headers
-are unscanned. This module imports only from shell_quotes and receives
-shell_state's helpers as parameters, so neither imports the other.
+are unscanned; a compound's condition (`if V=x; then`, a `while` condition)
+sits inside its frame, so its assignment stops counting although the
+condition runs whenever the compound is reached — a known under-count that
+only widens the ask window. This module imports only from shell_quotes and
+receives shell_state's helpers as parameters, so neither imports the other.
 """
 
 from shell_quotes import (
@@ -38,6 +44,87 @@ from shell_quotes import (
     strip_redirections,
     unwrap_runners,
 )
+
+# shell_quotes' openers table has no `select` and must not grow (its size
+# ceiling row is load-bearing for shared consumers), so the loop-entry scan
+# keeps its own copy extended with select — a select body is a conditional
+# frame exactly like a for body.
+_OPENERS = dict(_COMPOUND_OPENERS)
+_OPENERS["select"] = "done"
+
+_LOOP_OPENERS = frozenset(("for", "select", "while", "until"))
+
+
+def _loop_body_tokens(pieces, p_idx, start):
+    """Tokens and operators of the loop body opening at `pieces[p_idx][0][start]`
+    from its `do` through the matching `done` (nesting-aware), or None if
+    unclosed. A nested loop's opener word, its `do` and its matching `done`
+    are retained — the rebind classifier tracks their frames — while the
+    nested header's words (the bound name, `in`, the list, operators
+    included) are skipped: the header runs before each of the nested loop's
+    iterations, so its expansions are not body uses. An item spelled `do`
+    ends that skip early (the same fails-safe coarseness the bind site
+    documents for the outer header); a `done` with no `do` seen reads as a
+    plain command word."""
+    depth = 1
+    seen_do = False
+    in_header = False
+    body = []
+    for i in range(p_idx, len(pieces)):
+        piece, op = pieces[i]
+        toks = piece[start + 1 :] if i == p_idx else piece
+        head = True
+        in_time = False
+        ended = False
+        for tok in toks:
+            if in_header:
+                if not isinstance(tok, _Op) and tok == "do":
+                    in_header = False
+                    seen_do = True
+                    body.append(tok)
+                continue
+            if isinstance(tok, _Op):
+                head = False
+                in_time = False
+                body.append(tok)
+                continue
+            if head:
+                if in_time and tok in ("-p", "--"):
+                    if tok == "--":
+                        in_time = False
+                    continue
+                in_time = False
+                if tok == "time":
+                    in_time = True
+                    continue
+                if tok == "do":
+                    seen_do = True
+                    body.append(tok)
+                    continue
+                if tok == "done":
+                    if not seen_do:
+                        head = False
+                    elif depth == 1:
+                        ended = True
+                        break
+                    else:
+                        depth -= 1
+                        body.append(tok)
+                    continue
+                if tok in _LOOP_OPENERS:
+                    depth += 1
+                    body.append(tok)
+                    in_header = tok in ("for", "select")
+                    continue
+                if tok in ("!", "then"):
+                    continue
+                head = False
+            body.append(tok)
+        if ended:
+            return body
+        if not in_header:
+            body.append(op)
+    return None
 
 
 def _body_after_header(body):
@@ -56,15 +143,27 @@ def _body_commands(body):
     """One pass over a loop body's raw tokens: `(argv, chain_head,
     unconditional, child)` per simple command, in body order. `chain_head` is
     False for an `&&`/`||` arm; `unconditional` is False inside an
-    `if`/`case`/nested-loop/function-definition frame; `child` is True inside
-    a `( )` subshell, a multi-command pipeline stage, or a `&`-backgrounded
-    and-or list. Compound frames are tracked over the raw tokens (the parser
-    strips leading keywords and merges `&&` arms invisibly, so neither its
-    argvs nor their order carries frame or chain position). Closers
-    (`fi`/`done`/`esac`/`}`) and function-definition headers are not emitted
-    as commands."""
+    `if`/`case`/nested-loop/function-definition frame or an `&&`/`||`-arm
+    `{ }` group; `child` is True inside a `( )` subshell, a multi-command
+    pipeline stage, a `&`-backgrounded and-or list, or a `{ }` group whose
+    closer is followed by `|`, `|&` or `&`. Compound frames are tracked over
+    the raw tokens (the parser strips leading keywords and merges `&&` arms
+    invisibly, so neither its argvs nor their order carries frame or chain
+    position). Closers (`fi`/`done`/`esac`/`}`) and function-definition
+    headers are not emitted as commands.
+
+    This pass deliberately does not call shell_quotes' own context walker:
+    the two run over incompatible inputs — here, the op-token slices
+    `_loop_body_tokens` retained (nested `for`/`select`/`while`/`until`,
+    `do`, nested `done` survive in them), there, text-derived token pairs
+    whose compound words are stripped and whose `&&` arms merge into one
+    pipeline, so frame, chain and child position is unrecoverable from its
+    output. A shared helper in shell_quotes is also unavailable while that
+    module sits against its size ceiling; if it ever makes room, re-deriving
+    this pass there is the reuse to seek."""
     records = []  # [argv, chain_head, unconditional, child]
-    frames = []  # [closer word, conditional]
+    frames = []  # [closer word, conditional, flushed record ids]
+    pending_ids = []  # ids a `}` group flushed; the next `|`/`|&`/`&` marks them child
     funcdef_pending = False  # a def header was seen; its next frame is the body
     prev_op = None
     cur = []
@@ -82,6 +181,8 @@ def _body_commands(body):
             rid = len(records) - 1
             pipe_ids.append(rid)
             list_ids.append(rid)
+            for f in frames:
+                f[2].append(rid)
             cur = []
 
     i = 0
@@ -91,6 +192,11 @@ def _body_commands(body):
         tok = body[i]
         if isinstance(tok, _Op):
             flush()
+            if pending_ids:
+                if tok in ("|", "|&", "&"):
+                    for rid in pending_ids:
+                        records[rid][3] = True
+                pending_ids = []
             if tok in ("|", "|&"):
                 piped = True
             else:
@@ -100,7 +206,7 @@ def _body_commands(body):
                 piped = False
                 pipe_ids = []
                 if tok == "(":
-                    frames.append([")", funcdef_pending])
+                    frames.append([")", funcdef_pending, []])
                     funcdef_pending = False
                     list_ids = []
                 elif tok == ")":
@@ -119,19 +225,24 @@ def _body_commands(body):
             i += 1
             continue
         w = tok
+        pending_ids = []  # dropped at the next command word if no op marked them
         if at_cmd_start:
             if w in _COMPOUND_CLOSERS and frames and frames[-1][0] == w:
-                frames.pop()
+                popped = frames.pop()
                 list_ids = []
                 prev_op = None
+                if w == "}":
+                    pending_ids = popped[2]
                 i += 1
                 continue
-            if w in _COMPOUND_OPENERS:
+            if w in _OPENERS:
                 # a `{` frame is transparent (runs when reached) UNLESS it is
                 # the body of a function definition (`f() { ... }` /
-                # `function f { ... }`): a def body's assignments never run
-                # at the definition, so they must not count
-                frames.append([_COMPOUND_OPENERS[w], w != "{" or funcdef_pending])
+                # `function f { ... }`) or it follows `&&`/`||` (an arm
+                # group): a def body's assignments never run at the
+                # definition and an arm's may never run in this shell, so
+                # neither may count
+                frames.append([_OPENERS[w], w != "{" or funcdef_pending or prev_op in ("&&", "||"), []])
                 funcdef_pending = False
                 list_ids = []
                 i += 1
@@ -154,11 +265,30 @@ def _body_commands(body):
             while i < n and not isinstance(body[i], _Op) and body[i] in _LEADING_KEYWORDS:
                 kw = body[i]
                 i += 1
+                if kw in _OPENERS:
+                    # an opener eaten among the leading keywords (`do`, `!`,
+                    # `time`, `then` before it) still opens its frame —
+                    # `_loop_body_tokens` retains these words so the frame
+                    # can be seen; the same arm/def-body rule applies
+                    frames.append([_OPENERS[kw], kw != "{" or funcdef_pending or prev_op in ("&&", "||"), []])
+                    funcdef_pending = False
+                    list_ids = []
+                    continue
                 if kw == "time":
                     if i < n and not isinstance(body[i], _Op) and body[i] == "-p":
                         i += 1
                     if i < n and not isinstance(body[i], _Op) and body[i] == "--":
                         i += 1
+            if i < n and not isinstance(body[i], _Op) and body[i] in _OPENERS:
+                # an opener revealed by the strip loop (`do`, `!`, `then`,
+                # `time` eaten before it — the loop-openers among them were
+                # handled above) still opens its frame; `_loop_body_tokens`
+                # retains these words so the frame can be seen
+                frames.append([_OPENERS[body[i]], body[i] != "{" or funcdef_pending or prev_op in ("&&", "||"), []])
+                funcdef_pending = False
+                list_ids = []
+                i += 1
+                continue  # stays at command start
         while i < n and not isinstance(body[i], _Op):
             cur.append(body[i])
             i += 1
