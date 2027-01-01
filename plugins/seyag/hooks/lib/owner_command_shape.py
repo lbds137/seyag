@@ -34,7 +34,8 @@ _SHORT_DOUBLE_QUOTE_RE = re.compile(r'"[^"\n]{0,80}"|“[^”\n]{0,80}”')
 _BOLD_RE = re.compile(r"\*\*|__")
 
 _NEGATIVE_INTRO_RE = re.compile(
-    r"\b(?:for\s+example|e\.g\.|illustrative|example\s+(?:output|snippet|block|usage|command))\b"
+    r"\b(?:for\s+example|illustrative|example\s+(?:output|snippet|block|usage|command))\b"
+    r"|\be\.g\.(?!\w)"
     r"|^\s*(?:[-*+]\s+)?example\s*:"
     r"|\b(?:don['’]?t|do\s+not|never|no\s+need\s+to|not\s+to)\s+(?:run|paste|execute)\b"
     r"|\b(?:log\s+excerpt|quoted\s+excerpt|transcript\s+excerpt|traceback|stack\s*trace|error\s+message)\b"
@@ -118,7 +119,15 @@ def extract_intro_last(lines, open_idx, fenced_idxs):
     cleaned = _SHORT_DOUBLE_QUOTE_RE.sub("", cleaned)
     cleaned = _BOLD_RE.sub("", cleaned)
     parts = [p.strip() for p in _SENTENCE_SPLIT_RE.split(cleaned) if p.strip()]
-    return parts[-1] if parts else ""
+    # The split cuts after "e.g. " and leaves the marker its own sentence;
+    # a dangling e.g. joins the next part so intro_last carries it.
+    merged = []
+    for part in parts:
+        if merged and re.fullmatch(r"e\.g\.", merged[-1], re.I):
+            merged[-1] += " " + part
+        else:
+            merged.append(part)
+    return merged[-1] if merged else ""
 
 
 def _is_bang_handoff(lang, cmd_lines):
