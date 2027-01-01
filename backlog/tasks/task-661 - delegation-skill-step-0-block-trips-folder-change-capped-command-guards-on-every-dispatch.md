@@ -3,8 +3,9 @@ id: TASK-661
 title: >-
   delegation skill step-0 block trips folder-change-capped command guards on
   every dispatch
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag B
 created_date: '2027-01-01T01:24:00Z'
 updated_date: '2027-01-01T06:48:00Z'
 labels:
