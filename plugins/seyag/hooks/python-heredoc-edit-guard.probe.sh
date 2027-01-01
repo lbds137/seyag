@@ -739,6 +739,20 @@ CMDEOF
 run_sid 2 "scratch exemption: js unicode escape rebind blocks" \
   "node -e 'const fs=require(\"fs\");let p=\"$FX_SCR/$FX_SID/a.js\";\\u0070=\"repo.js\";fs.writeFileSync(p,fs.readFileSync(p))'"
 run_sid 2 "scratch exemption: non-ASCII identifier rebind blocks" "$(printf 'python3 - <<'\''EOF'\''\np = "%s"\n\xf0\x9d\x90\xa9 = "repo.txt"\ns = open(p).read()\nopen(p,'\''w'\'').write(s)\nEOF\n' "$FX_SCR/$FX_SID/x")"
+# named_rmw <name> <path> [extra line]: a read-modify-write whose target is the bare <name>.
+named_rmw() {
+  printf 'python3 - <<'\''EOF'\''\n%s = "%s"\n%s\nd = open(%s).read()\nopen(%s,'\''w'\'').write(d)\nEOF\n' \
+    "$1" "$2" "${3:-}" "$1" "$1"
+}
+# A name that is a segment of its own bound literal still resolves (#657 low 3).
+run_sid 0 "scratch exemption: name inside its bound literal" \
+  "$(named_rmw s "$FX_HARN/s/123/scratchpad/h.md")"
+run_sid 2 "scratch exemption: name inside its literal, outside roots, blocks" "$(named_rmw s /etc/s/hosts)"
+# Only the bound literal is skipped: a one-line literal scan would swallow this unpack rebind.
+run_sid 2 "scratch exemption: rebind behind a triple quote blocks" \
+  "$(named_rmw t "$FX_SCR/$FX_SID/x" "x = '''a'b''' ; (t, u) = (\"/etc/hosts\", 1) # '")"
+# Known over-block: the name inside any OTHER literal still counts as an occurrence.
+run_sid 2 "scratch exemption: name inside another literal blocks" "$(named_rmw w "$FX_SCR/$FX_SID/x")"
 # The literal text $CLAUDE_JOB_DIR is no longer substituted.
 run_sid 2 "scratch exemption: literal job dir variable blocks" "$(py_rmw '$CLAUDE_JOB_DIR/tmp/x.txt')"
 # Any session scratchpad under the per-user harness base qualifies (documented allowance).
