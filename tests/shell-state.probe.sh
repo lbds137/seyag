@@ -71,6 +71,13 @@ def run(text, state=None, depth=0):
     return records, ctx, state
 
 
+def run_vars(text):
+    """Walk `text`; return the (argv-tuple, vars-dict) record per visited command."""
+    recs = []
+    walk(text, 0, State(BASE, payload_cwd=BASE), Ctx(), lambda a, s, c: recs.append((tuple(a), dict(s.vars))))
+    return recs
+
+
 def cwd_of_last(text, state=None):
     return run(text, state)[0][-1][1]
 
@@ -1116,6 +1123,93 @@ check(
     "t614: reused ctx clears keep_bodies_leftovers on new depth-0 walk",
     (_first, _second, _t614_ctx.keep_bodies_leftovers),
     (True, False, set()),
+)
+
+# --- loop body rebinds (TASK-662) ---------------------------------------------
+# A loop body that expands a name it later assigns runs, from the second
+# iteration on, with the value its own assignment left — but the walk's single
+# pass judges the use with the loop-entry value forever. The fix binds such
+# names unknown at loop entry (over-counting asks); a body that assigns
+# before every use replays the same order each iteration and stays judged.
+def git_recs(text):
+    return [v for a, v in run_vars(text) if a == ("git", "$V", "--hard")]
+
+
+check(
+    "t662: loop body rebind after use judges unknown at the body stage",
+    git_recs("V=log; for i in 1 2; do git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}],
+)
+check(
+    "t662: the use before an in-body assignment judges unknown, the use after it replays the assignment",
+    git_recs("for i in 1 2; do git $V --hard; V=reset; git $V --hard; done"),
+    [{"V": None, "i": None}, {"V": "reset", "i": None}],
+)
+check(
+    "t662: while body rebind judges unknown",
+    git_recs("V=log; while :; do git $V --hard; V=reset; done"),
+    [{"V": None}],
+)
+check(
+    "t662: assign-before-use keeps the resolved judgment",
+    git_recs("for i in 1 2; do V=reset; git $V --hard; done"),
+    [{"V": "reset", "i": None}],
+)
+check(
+    "t662: straight-line rebind stays resolved",
+    git_recs("V=log; git $V --hard; V=reset; git $V --hard"),
+    [{"V": "log"}, {"V": "reset"}],
+)
+check(
+    "t662: a real wrapper's assignment does not trigger",
+    git_recs("V=log; for i in 1 2; do git $V --hard; bash -c 'V=reset'; done"),
+    [{"V": "log", "i": None}],
+)
+check(
+    "t662: an eval-carried assignment triggers",
+    git_recs("for i in 1 2; do git $V --hard; eval 'V=reset'; done"),
+    [{"V": None, "i": None}],
+)
+check(
+    "t662: loop-variable self-rebind judges unknown",
+    git_recs("for V in 1; do git $V --hard; V=x; done"),
+    [{"V": None}],
+)
+check(
+    "t662: post-loop worlds carry unknown and the body-end value",
+    [v for a, v in run_vars("V=log; for i in 1 2; do git $V --hard; V=reset; done") if a == ("done",)],
+    [{"V": None, "i": None}, {"V": "reset", "i": None}],
+)
+check(
+    "t662: a read-carried in-body assignment triggers",
+    git_recs("V=log; for i in 1 2; do git $V --hard; read V; done"),
+    [{"V": None, "i": None}],
+)
+check(
+    "t662: an unset-carried in-body assignment triggers",
+    git_recs("V=log; for i in 1 2; do git $V --hard; unset V; done"),
+    [{"V": None, "i": None}],
+)
+check(
+    "t662: a select body rebind judges unknown",
+    git_recs("V=log; select X in a b; do git $V --hard; V=reset; break; done"),
+    [{"V": None, "X": None, "REPLY": None}],
+)
+check(
+    "t662: a nested loop's rebind binds unknown at the outer body stage too",
+    git_recs("V=log; for i in 1 2; do for j in a b; do git $V --hard; V=reset; done; done"),
+    [{"V": None, "i": None, "j": None}],
+)
+# The one row that discriminates the refinement (`used_before & assigned`,
+# not `assigned` alone): the arm's assignment is counted by the scan but the
+# body pass never replays it on the success world, so entry-nulling it would
+# wrongly blank the entry value. Green-stable: base has no null machinery and
+# produces the same two worlds; flipping the refinement formula turns this
+# row red (the claim canary's caught case).
+check(
+    "t662: a not-taken fork arm's loop-carried assignment keeps the entry value",
+    git_recs("V=log; for i in 1 2; do true || V=x; git $V --hard; done"),
+    [{"V": "log", "i": None}, {"V": "x", "i": None}],
 )
 
 print("---")

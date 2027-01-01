@@ -199,6 +199,30 @@ deny() {
   fi
 }
 
+# ask_specific <label> <cwd> <command>: the hook asks with the SPECIFIC verdict
+# (no dropped-word "Cause:" sentence) — a variable-carried judged word that
+# resolves must not downgrade to an opaque ask.
+ask_specific() {
+  count=$((count + 1))
+  run_hook "$2" "$3"
+  if [ "$LAST_RC" != 0 ] || [ -n "$LAST_ERR" ]; then
+    echo "FAIL [$1]: rc=$LAST_RC stderr=$LAST_ERR (want rc 0, empty stderr)"
+    fail=1
+  elif jq -e '
+      (keys == ["hookSpecificOutput"])
+      and (.hookSpecificOutput | keys == ["hookEventName","permissionDecision","permissionDecisionReason"])
+      and .hookSpecificOutput.hookEventName == "PreToolUse"
+      and .hookSpecificOutput.permissionDecision == "ask"
+      and (.hookSpecificOutput.permissionDecisionReason | startswith("DISCARD GUARD"))
+      and (.hookSpecificOutput.permissionDecisionReason | contains("Cause:") | not)
+    ' >/dev/null 2>&1 <<<"$LAST_OUT"; then
+    echo "ok   [$1]: ask (specific)"
+  else
+    echo "FAIL [$1]: no specific ask JSON of the exact shape on stdout: $LAST_OUT"
+    fail=1
+  fi
+}
+
 # deny_cause <label> <cwd> <command> <cause-substring>: the hook denies (exact
 # JSON shape, no stderr) AND the reason names the expected tree-cause sentence.
 deny_cause() {
@@ -885,12 +909,12 @@ pass "R28: checkout HEAD@{1} (brace-bearing revision) passes" "$REPO" "git check
 # R29: peeling a branch to its commit; no reflog dependency.
 pass "R29: checkout main^{} (peeled revision) passes" "$REPO" "git checkout main^{}"
 
-# R30: git's own work-tree re-pointer inside the block's reset line: it sits
+# R30: git's own work-tree re-pointer inside the block's own reset: it sits
 # in span B (fi to reset), parse_git resolves only -C, so without the token
 # the allowance would excuse a reset pointed at the main checkout.
 wtree_block=$(skill_cmd "$WT_AGENT" | sed "s|git reset --hard \"\$REQ\"|git --work-tree='$REPO' reset --hard \"\$REQ\"|")
-[ "$wtree_block" != "$(skill_cmd "$WT_AGENT")" ] || { echo "FAIL [setup]: R30 reset-line replace changed nothing"; exit 1; }
-ask  "R30: git --work-tree re-pointer in the block's reset line, asks" "$REPO" "$wtree_block"
+[ "$wtree_block" != "$(skill_cmd "$WT_AGENT")" ] || { echo "FAIL [setup]: R30 block-reset replace changed nothing"; exit 1; }
+ask  "R30: git --work-tree re-pointer in the block's own reset, asks" "$REPO" "$wtree_block"
 
 # --- carried lows folded into the guard: span B runs from the fi to the END
 # --- of the view, so a literal re-pointer after the block refuses the
@@ -1240,6 +1264,18 @@ pass "pin: restore --staged f passes" "$REPO" "git restore --staged f"
 ask  "pin: restore --staged \$NOPE asks" "$REPO" 'git restore --staged $NOPE'
 ask  "pin: checkout HEAD -- \$T603_CLEAN with T603_CLEAN=f (clean path) keeps the ask" "$REPO" 'T603_CLEAN=f; git checkout HEAD -- $T603_CLEAN'
 ask  "pin: restore \$P (variable path) with P bound to a clean path keeps the ask" "$REPO" 'P=e/b; git restore $P'
+
+# TASK-662: a loop body that expands $V and only later assigns V runs, from
+# the second iteration on, with the value the body's own assignment left —
+# the walk's single pass used to judge the use with the loop-entry value
+# forever, so `git $V --hard` judged as the benign `git log` and passed
+# silently while bash runs `git reset --hard` on iteration two. The walk now
+# binds such names unknown at loop entry, so the judged word does not
+# resolve and the dropped-word ask fires (ask, never allow: this shape has
+# no allowance behind it). A body that assigns BEFORE every use replays the
+# same order each iteration and keeps its specific verdict.
+ask  "t662-loop-rebind-asks: loop body rebind after use asks" "$REPO" 'V=log; for i in 1 2; do git $V --hard; V=reset; done'
+ask_specific "t662-assign-before-use-stays-judged: judged V survives an in-body assign-before-use" "$REPO" 'V=reset; for i in 1 2; do git $V --hard; done'
 
 # T8: a second reset whose subcommand expands from the shell's V, while the
 # stage's own prefix assignment rebinds V only for git's environment. Bash
