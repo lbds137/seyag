@@ -64,7 +64,11 @@ def _loop_body_tokens(pieces, p_idx, start):
     are retained — the rebind classifier tracks their frames — while the
     nested header's words (the bound name, `in`, the list, operators
     included) are skipped: the header runs before each of the nested loop's
-    iterations, so its expansions are not body uses. An item spelled `do`
+    iterations, so its expansions are not body uses. A `{`/`else`/`elif`
+    frame word at head is likewise retained with `head` kept true, so a
+    nested loop opener directly after it within one piece still reads as an
+    opener (without the skip the nested opener reads plain and the nested
+    `done` ends the outer body early). An item spelled `do`
     ends that skip early (the same fails-safe coarseness the bind site
     documents for the outer header); a `done` with no `do` seen reads as a
     plain command word."""
@@ -120,6 +124,14 @@ def _loop_body_tokens(pieces, p_idx, start):
                     continue
                 if tok in ("!", "then"):
                     continue
+                if tok in ("{", "else", "elif"):
+                    # a group/if-else frame word can directly precede a nested
+                    # loop opener within one piece; without the skip the
+                    # nested opener reads plain and the nested `done` ends the
+                    # outer body early. The word is appended (not just
+                    # skipped) so the classifier sees the frame it opens.
+                    body.append(tok)
+                    continue
                 head = False
             body.append(tok)
         if ended:
@@ -132,9 +144,12 @@ def _loop_body_tokens(pieces, p_idx, start):
 def _body_after_header(body):
     """A for/select body with its header words (NAME, in, the list) sliced
     off: everything from the body's first operator on — or from its first
-    `do` word, whichever comes first (a positional-less `for i do …` has no
-    in-list operator, and without the `do` cut the whole body reads as
-    header and none of it scans). The header runs before
+    `do` word, whichever comes first. The do-cut engages only for a body
+    whose first `do` precedes every operator; no reachable body has that
+    form today (in-list headers carry the header `;`, and the positional-
+    less outer form returns None from `_loop_body_tokens`), so the cut is
+    dormant; it is kept for the walk-side positional-less fix (TASK-669:
+    flips when fixed). The header runs before
     every iteration, so its expansions are not body uses; a body with no
     operator and no `do` word at all is all header (returns empty), and an
     arithmetic header's parens mark
@@ -240,6 +255,11 @@ def _body_commands(body):
         # alike are not commands, so pending survives. The target of an apart
         # operator never reaches this check as its own command — the word
         # loop below consumes operator and target as one command.
+        # A redirection directly after a closer (`} > /dev/null`) is emitted
+        # as its own inert chain-head record (argv `['>', '/dev/null']`,
+        # head=True, cond=False, child=True) — `strip_redirections` leaves it
+        # wordless and `track_vars` assigns nothing, so it is harmless; do
+        # not assume every record here is a real simple command.
         if not (_REDIRECT_OPERATOR.match(w) or _REDIRECT_WORD.match(w)):
             pending_ids = []  # dropped at the next command word if no op marked them
         if at_cmd_start:
