@@ -1284,9 +1284,16 @@ ask  "t662-bypass-and-arm-asks: an &&-arm assignment before the use does not hid
 ask  "t662-bypass-subshell-asks: a subshell assignment before the use does not hide the rebind" "$REPO" 'V=main; for i in 1 2; do (V=status); git $V --hard; V=reset; done'
 # The classifier must see the nested loop's frame and a group's pipe or
 # background context, or the shape's assignment reads unconditional and the
-# iteration-2 rebind stays hidden behind it (same silent signature). The arm
-# group's own ask shape is withheld until the walk forks worlds at a braced
-# and-or arm (TASK-672) — pinning it now would pin a guard miss as ok.
+# iteration-2 rebind stays hidden behind it (same silent signature). A
+# redirection word after the group must not clear its pending records, and
+# a `}` pop must not drop the group from the open and-or list a trailing
+# `&` backgrounds. The ask shapes for the shadowed child groups are
+# withheld — pinning them now would pin a guard miss as ok (the N4
+# convention). Two shapes wait on the walk's world forking, each with a
+# `: flips when fixed` marker on its walk-probe pin: the braced and-or arm
+# (TASK-672: flips when fixed) and the redirected / list-suffixed child
+# group whose span shift collapses the walk to a single entry world
+# (TASK-674: flips when fixed).
 ask  "t662-nested-loop-asks: an assignment in a nested loop body does not hide the rebind" "$REPO" 'V=main; for i in 1 2; do while false; do V=status; done; git $V --hard; V=reset; done'
 ask  "t662-piped-group-asks: a piped group's assignment does not hide the rebind" "$REPO" 'V=main; for i in 1 2; do { V=status; } | cat; git $V --hard; V=reset; done'
 ask  "t662-bg-group-asks: a backgrounded group's assignment does not hide the rebind" "$REPO" 'V=main; for i in 1 2; do { V=status; } & git $V --hard; V=reset; done'
