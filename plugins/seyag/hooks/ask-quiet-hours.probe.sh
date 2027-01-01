@@ -235,26 +235,39 @@ expect_notice "zero-length window (start == end) notices as malformed"
 SID=qh-other run_hook "$TMP/stale_user.jsonl" "" SYG_ASK_QUIET_WINDOW="bogus"
 expect_notice "malformed window: another session notices again"
 
-# HOME and XDG_STATE_HOME unset: malformed-window notice fires twice, writes nothing under cwd.
+# HOME and XDG_STATE_HOME unset, or relative XDG_STATE_HOME (state_dir refuses a
+# relative value and emits without writing): the malformed-window notice fires
+# twice, writes nothing under cwd.
 QH_NOHOME="$TMP/qh-no-home-cwd"
 mkdir -p "$QH_NOHOME"
 QH_PAYLOAD=$(SID=qh-nohome payload "$TMP/stale_user.jsonl" "")
-for call in 1 2; do
-  OUT=$(
-    cd "$QH_NOHOME" || exit 99
-    printf '%s' "$QH_PAYLOAD" | env -u HOME -u XDG_STATE_HOME \
-      -u SYG_ASK_QUIET_NOW -u SYG_ASK_QUIET_OWNER_ACTIVE_MIN \
-      SYG_ASK_QUIET_WINDOW="bogus" bash "$HOOK" 2>"$TMP/stderr.out"
-  )
-  RC=$?
-  expect_notice "malformed window: HOME and XDG_STATE_HOME unset (call $call): notices"
+for mode in unset rel; do
+  if [ "$mode" = unset ]; then
+    extra=()
+    label="HOME and XDG_STATE_HOME unset"
+  else
+    extra=(XDG_STATE_HOME=rel-state)
+    label="relative XDG_STATE_HOME"
+  fi
+  for call in 1 2; do
+    OUT=$(
+      cd "$QH_NOHOME" || exit 99
+      printf '%s' "$QH_PAYLOAD" | env -u HOME -u XDG_STATE_HOME \
+        -u SYG_ASK_QUIET_NOW -u SYG_ASK_QUIET_OWNER_ACTIVE_MIN \
+        SYG_ASK_QUIET_WINDOW="bogus" ${extra[@]+"${extra[@]}"} bash "$HOOK" 2>"$TMP/stderr.out"
+    )
+    RC=$?
+    ERR=$(cat "$TMP/stderr.out")
+    NCASE=$((NCASE + 1))
+    expect_notice "malformed window: $label (call $call): notices"
+  done
+  if [ -z "$(find "$QH_NOHOME" -mindepth 1)" ]; then
+    echo "ok   [0]: malformed window: $label wrote nothing under cwd"
+  else
+    echo "FAIL: malformed window: wrote under cwd: $(find "$QH_NOHOME" -mindepth 1 | tr '\n' ' ')"
+    fail=1
+  fi
 done
-if [ -z "$(find "$QH_NOHOME" -mindepth 1)" ]; then
-  echo "ok   [0]: malformed window: HOME and XDG_STATE_HOME unset wrote nothing under cwd"
-else
-  echo "FAIL: malformed window: wrote under cwd: $(find "$QH_NOHOME" -mindepth 1 | tr '\n' ' ')"
-  fail=1
-fi
 
 # --- 3. window membership ------------------------------------------------------
 export SYG_ASK_QUIET_WINDOW="01:00-05:00"
