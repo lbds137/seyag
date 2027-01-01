@@ -9,12 +9,14 @@ exception, and run.sh's merge turns that into the usual fail-closed block.
 Every other hook keeps the fail-open result: nothing written, rc 0. So does a
 run outside run.sh (a wrapper called directly), where the variable is unset.
 
-A missing check module or a top-level load error fails open in the runners
-(`_load`), while a lazy import failure inside `check()` (other than
+A load failure in the runners — a missing check module or a module whose
+top level fails to load (`_load`) — is judged by the same rule as an
+exception out of `check()`: a named hook blocks with the cause, every other
+hook fails open. A lazy import failure inside `check()` (other than
 `SyntaxError`) fails closed like any other exception out of `check()`.
-A SyntaxError stays fail-open for every hook, like run.sh's own skip of a
-hook file with a syntax error: one half-saved lib file must not stop every
-tool call.
+A SyntaxError — at load time like run.sh's own skip of a hook file with a
+syntax error, or inside `check()` — stays fail-open for every hook: one
+half-saved lib file must not stop every tool call.
 """
 
 import os

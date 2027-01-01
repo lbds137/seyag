@@ -526,7 +526,12 @@ mkdir -p "$WBV/config"; cp "$REPO/plugins/seyag/config/knobs.tsv" "$WBV/config/"
 WB_RW_CMD="git worktree add -b worktree-bv .claude/worktrees/bv HEAD"
 for mode in 1 0; do
   jq -n --arg c "$WB_RW_CMD" --arg d "$WB_REPO" '{tool_name:"Bash",tool_input:{command:$c,description:"d",timeout:5},cwd:$d}' >"$WBV/payload"
-  CLAUDE_PROJECT_DIR="$PROJ" SYG_EVENT_BUNDLE=$mode \
+  # The row pins the guard's DEFAULT rewrite rule (the env RE unset, so
+  # worktree-bv matches ^worktree-agent-): clear the user-scope knobs the way
+  # fc_leg clears SYG_FAIL_CLOSED_HOOKS, so a machine's SYG_WORKTREE_BRANCH_RE
+  # cannot plain-allow the fixture branch and redden the row.
+  env -u SYG_WORKTREE_BRANCH_RE -u SYG_WORKTREE_BRANCH_REWRITE -u SYG_WORKTREE_STEER \
+    CLAUDE_PROJECT_DIR="$PROJ" SYG_EVENT_BUNDLE=$mode \
     bash "$WBV/hooks/run.sh" --event PreToolUse --only worktree-branch-guard \
     <"$WBV/payload" >"$WBV/out" 2>"$WBV/err"; wbv_rc=$?
   if [ "$wbv_rc" = 0 ] && [ ! -s "$WBV/err" ] \
@@ -1526,22 +1531,35 @@ else
   bad "bundle member failure matches fork fail-open: bundle rc/out/err ($(head -c 120 "$RF/out.b"))/($(head -c 120 "$RF/err.b")), fork ($(head -c 120 "$RF/out.f"))/($(head -c 120 "$RF/err.f")), cli rc $RF_CLI_RC, bundle rc $RF_EB_RC, json $(head -c 120 "$RF/eb.json")"
 fi
 
-# --- fail-closed crash rows: a check() that raises is a failed guard, not a
-# verdict. For a hook marked onFailure: block (or named in
-# SYG_FAIL_CLOSED_HOOKS) both modes block, naming the check and the exception;
-# SYG_FAIL_CLOSED_HOOKS=none turns that off. This replaces the earlier rule
-# that a raising fail-closed member allows: a guard that cannot judge must not
-# wave the call through. Kept fail-open: a SyntaxError (a half-saved lib file,
-# like run.sh's own skip of a hook with a syntax error) and a runner called
-# outside run.sh. run.sh tells the runners which hooks fail closed in
-# SYG_HOOK_FAIL_CLOSED and never passes an inherited value on.
+# --- fail-closed crash and load-failure rows: a check() that raises, a check
+# module that fails to import at the top level, and a hook with no check
+# module are all failed guards, not verdicts. For a hook marked onFailure:
+# block (or named in SYG_FAIL_CLOSED_HOOKS) both modes block, naming the check
+# and the cause; SYG_FAIL_CLOSED_HOOKS=none turns that off. This replaces the
+# earlier rules that a raising or unloadable fail-closed member allows: a
+# guard that cannot judge must not wave the call through. Kept fail-open: a
+# SyntaxError (at load time like run.sh's own skip of a hook file with a
+# syntax error, or inside check()) and a runner called outside run.sh. run.sh
+# tells the runners which hooks fail closed in SYG_HOOK_FAIL_CLOSED and never
+# passes an inherited value on.
 FC="$TMP/raisefc"; make_tree "$FC"
 cp "$RF/hooks/lib/checks/zraise.py" "$FC/hooks/lib/checks/zraise.py"
 cat > "$FC/hooks/lib/checks/zsyntax.py" <<'PYEOF'
 def check(t):
     compile("def broken(:", "half-saved.py", "exec")
 PYEOF
-for h in zraise zsyntax; do
+# Load-failure stubs: a module whose TOP LEVEL raises ImportError, a file that
+# is itself a load-time SyntaxError (zsyntax's compile() inside check() is a
+# different property), and znomodule — a wrapper with no check module at all.
+cat > "$FC/hooks/lib/checks/zloaderr.py" <<'PYEOF'
+import syg_probe_missing_module_xyz
+
+
+def check(t):
+    return (0, "", "")
+PYEOF
+printf 'def broken(:\n' > "$FC/hooks/lib/checks/zsynerr.py"
+for h in zraise zsyntax zloaderr zsynerr znomodule; do
   printf '#!/bin/bash\nDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\nexec python3 -I -B "$DIR/lib/cli_runner.py" checks/%s\n' "$h" > "$FC/hooks/$h.sh"
 done
 fc_manifest() { # NAME [onFailure]
@@ -1603,6 +1621,38 @@ fc_leg y
 fc_row "fail-closed check that hits a SyntaxError stays fail-open (bundle)" 0 y "!blocked" "!raised"
 fc_leg yf SYG_EVENT_BUNDLE=0
 fc_row "fail-closed check that hits a SyntaxError stays fail-open (fork)" 0 yf "!blocked" "!raised"
+# The load path consults the same rule. FC_LI_* pin the top-level ImportError,
+# FC_NM_* the name with no check module (its wrapper exists, checks/<n>.py does
+# not, so run.sh's bundle gate skips it and both rows run the fork wrapper).
+FC_LI_HDR="run.sh: fail-closed hook 'zloaderr' failed (exit 1); blocked"
+FC_LI_WHY="run.sh: check 'zloaderr' raised: ModuleNotFoundError: No module named 'syg_probe_missing_module_xyz'"
+FC_NM_HDR="run.sh: fail-closed hook 'znomodule' failed (exit 1); blocked"
+FC_NM_WHY="run.sh: check 'znomodule' raised: ImportError: no check module for 'znomodule'"
+fc_manifest zloaderr block
+fc_leg li
+fc_row "fail-closed check that fails to import blocks (bundle), naming the check and the cause" 2 li "$FC_LI_HDR" "$FC_LI_WHY"
+fc_leg lif SYG_EVENT_BUNDLE=0
+fc_row "fail-closed check that fails to import blocks (fork), naming the check and the cause" 2 lif "$FC_LI_HDR" "$FC_LI_WHY"
+fc_manifest zsynerr block
+fc_leg ly
+fc_row "fail-closed check that hits a load-time SyntaxError stays fail-open (bundle)" 0 ly "!blocked" "!SyntaxError"
+fc_leg lyf SYG_EVENT_BUNDLE=0
+fc_row "fail-closed check that hits a load-time SyntaxError stays fail-open (fork)" 0 lyf "!blocked" "!SyntaxError"
+fc_manifest zloaderr block
+fc_leg ln SYG_FAIL_CLOSED_HOOKS=none
+fc_row "SYG_FAIL_CLOSED_HOOKS=none over a load failure allows (bundle)" 0 ln "!blocked" "!syg_probe_missing_module_xyz"
+fc_leg lnf SYG_FAIL_CLOSED_HOOKS=none SYG_EVENT_BUNDLE=0
+fc_row "SYG_FAIL_CLOSED_HOOKS=none over a load failure allows (fork)" 0 lnf "!blocked" "!syg_probe_missing_module_xyz"
+fc_manifest znomodule block
+fc_leg nm
+fc_row "fail-closed hook with no check module blocks (bundle), naming the missing module" 2 nm "$FC_NM_HDR" "$FC_NM_WHY"
+fc_leg nmf SYG_EVENT_BUNDLE=0
+fc_row "fail-closed hook with no check module blocks (fork), naming the missing module" 2 nmf "$FC_NM_HDR" "$FC_NM_WHY"
+fc_manifest znomodule
+fc_leg nu
+fc_row "an unnamed hook with no check module allows (bundle)" 0 nu "!blocked" "!no check module"
+fc_leg nuf SYG_EVENT_BUNDLE=0
+fc_row "an unnamed hook with no check module allows (fork)" 0 nuf "!blocked" "!no check module"
 # The runners themselves: the variable names the hooks whose crash reports rc 1.
 printf '%s' 'irrelevant payload text' | SYG_HOOK_FAIL_CLOSED="other zraise" python3 -I -B "$FC/hooks/lib/cli_runner.py" checks/zraise \
   >"$FC/cli.out" 2>"$FC/cli.err"; FC_CLI_RC=$?
@@ -1617,6 +1667,55 @@ sys.exit(0 if (len(m) == 1 and m[0]["name"] == "zraise" and m[0]["rc"] == 1
   ok "runners report a listed hook's crash as rc 1 with the cause on stderr"
 else
   bad "runners report a listed hook's crash: cli rc $FC_CLI_RC err ($(head -c 200 "$FC/cli.err")), bundle rc $FC_EB_RC json $(head -c 200 "$FC/eb.json")"
+fi
+# The runners themselves, load-path half: a named hook's load failure reports
+# rc 1 with the cause; a load-time SyntaxError and an unnamed hook stay open
+# (rc 0, nothing written).
+eb_member() { # FILE NAME WANT_RC WANT_ERR: the single member's triple in a direct bundle JSONL
+  python3 -c 'import json, sys
+m = [json.loads(ln) for ln in open(sys.argv[1]) if ln.strip()]
+sys.exit(0 if (len(m) == 1 and m[0]["name"] == sys.argv[2] and m[0]["rc"] == int(sys.argv[3])
+               and m[0]["out"] == "" and m[0]["err"] == sys.argv[4]) else 1)' "$@"
+}
+printf '%s' 'irrelevant payload text' | SYG_HOOK_FAIL_CLOSED="zloaderr" python3 -I -B "$FC/hooks/lib/cli_runner.py" checks/zloaderr \
+  >"$FC/cli3.out" 2>"$FC/cli3.err"; FC_CLI3_RC=$?
+printf '%s' 'irrelevant payload text' | SYG_HOOK_FAIL_CLOSED="zloaderr" python3 -I -B "$FC/hooks/lib/event_bundle.py" zloaderr=45 \
+  >"$FC/eb3.json" 2>"$FC/eb3.err"; FC_EB3_RC=$?
+if [ "$FC_CLI3_RC" = 1 ] && [ "$(cat "$FC/cli3.err")" = "$FC_LI_WHY" ] \
+  && [ "$FC_EB3_RC" = 0 ] \
+  && eb_member "$FC/eb3.json" zloaderr 1 "$FC_LI_WHY
+"; then
+  ok "runners report a named hook's load ImportError as rc 1 with the cause"
+else
+  bad "runners report a named hook's load ImportError: cli rc $FC_CLI3_RC err ($(head -c 200 "$FC/cli3.err")), bundle rc $FC_EB3_RC json $(head -c 200 "$FC/eb3.json")"
+fi
+printf '%s' 'irrelevant payload text' | SYG_HOOK_FAIL_CLOSED="znomodule" python3 -I -B "$FC/hooks/lib/cli_runner.py" checks/znomodule \
+  >"$FC/cli4.out" 2>"$FC/cli4.err"; FC_CLI4_RC=$?
+printf '%s' 'irrelevant payload text' | SYG_HOOK_FAIL_CLOSED="znomodule" python3 -I -B "$FC/hooks/lib/event_bundle.py" znomodule=45 \
+  >"$FC/eb4.json" 2>"$FC/eb4.err"; FC_EB4_RC=$?
+if [ "$FC_CLI4_RC" = 1 ] && [ "$(cat "$FC/cli4.err")" = "$FC_NM_WHY" ] \
+  && [ "$FC_EB4_RC" = 0 ] \
+  && eb_member "$FC/eb4.json" znomodule 1 "$FC_NM_WHY
+"; then
+  ok "runners report a named hook's missing module as rc 1 with the cause"
+else
+  bad "runners report a named hook's missing module: cli rc $FC_CLI4_RC err ($(head -c 200 "$FC/cli4.err")), bundle rc $FC_EB4_RC json $(head -c 200 "$FC/eb4.json")"
+fi
+printf '%s' 'irrelevant payload text' | SYG_HOOK_FAIL_CLOSED="zsynerr" python3 -I -B "$FC/hooks/lib/cli_runner.py" checks/zsynerr \
+  >"$FC/cli5.out" 2>"$FC/cli5.err"; FC_CLI5_RC=$?
+printf '%s' 'irrelevant payload text' | SYG_HOOK_FAIL_CLOSED="zsynerr" python3 -I -B "$FC/hooks/lib/event_bundle.py" zsynerr=45 \
+  >"$FC/eb5.json" 2>"$FC/eb5.err"; FC_EB5_RC=$?
+printf '%s' 'irrelevant payload text' | env -u SYG_HOOK_FAIL_CLOSED python3 -I -B "$FC/hooks/lib/cli_runner.py" checks/zloaderr \
+  >"$FC/cli6.out" 2>"$FC/cli6.err"; FC_CLI6_RC=$?
+printf '%s' 'irrelevant payload text' | env -u SYG_HOOK_FAIL_CLOSED python3 -I -B "$FC/hooks/lib/event_bundle.py" zloaderr=45 \
+  >"$FC/eb6.json" 2>"$FC/eb6.err"; FC_EB6_RC=$?
+if [ "$FC_CLI5_RC" = 0 ] && [ ! -s "$FC/cli5.out" ] && [ ! -s "$FC/cli5.err" ] \
+  && [ "$FC_EB5_RC" = 0 ] && eb_member "$FC/eb5.json" zsynerr 0 "" \
+  && [ "$FC_CLI6_RC" = 0 ] && [ ! -s "$FC/cli6.out" ] && [ ! -s "$FC/cli6.err" ] \
+  && [ "$FC_EB6_RC" = 0 ] && eb_member "$FC/eb6.json" zloaderr 0 ""; then
+  ok "runners keep a named hook's load-time SyntaxError fail-open"
+else
+  bad "runners keep a named hook's load-time SyntaxError fail-open: named cli rc $FC_CLI5_RC err ($(head -c 200 "$FC/cli5.err")), bundle rc $FC_EB5_RC json $(head -c 200 "$FC/eb5.json"), unnamed cli rc $FC_CLI6_RC err ($(head -c 200 "$FC/cli6.err")), bundle rc $FC_EB6_RC json $(head -c 200 "$FC/eb6.json")"
 fi
 
 # --- slot-mapping row: two members with distinct verdicts each land in their own slot ---

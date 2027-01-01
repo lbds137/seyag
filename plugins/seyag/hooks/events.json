@@ -144,7 +144,8 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" live-checkout-guard",
-            "runner": "python"
+            "runner": "python",
+            "onFailure": "block"
           },
           {
             "type": "command",
@@ -251,7 +252,8 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" live-checkout-guard",
-            "runner": "python"
+            "runner": "python",
+            "onFailure": "block"
           },
           {
             "type": "command",

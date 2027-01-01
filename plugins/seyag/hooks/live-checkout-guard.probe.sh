@@ -540,6 +540,20 @@ check_bash 0 "delegation step-0 self-heal compound allows from live root" "$STEP
 check_bash 0 "delegation step-0 bare reset control allows from live root" \
   "cd $NESTED_WT || exit 1
 git reset --hard HEAD" "$LIVE"
+# TASK-665 fold: the same step-0 compound spelled with WT='' (the delegation
+# skill's isolation dispatch, whose else branch holds the unresolvable
+# `gd`/`gcd` substitutions). With the leading cd into the nested worktree the
+# trailing reset is judged at the cd target — a linked worktree, not a live
+# root — and allows; the identical shape WITHOUT a resolvable cd keeps the
+# payload cwd at the live root, the substitutions fall back to it, and the
+# reset blocks there. The control proves the row above passes for the right
+# reason. Judged from the clone-style live root the probe builds ($LIVE),
+# never from a linked worktree (which silently allows everything).
+STEP0_WT_EMPTY=${STEP0_CMD/"WT='$NESTED_WT'"/"WT=''"}
+check_bash 0 "delegation step-0 self-heal compound with WT empty (isolation dispatch) allows from live root" "$STEP0_WT_EMPTY" "$LIVE"
+STEP0_NOCD=${STEP0_CMD#*$'\n'}
+STEP0_NOCD=${STEP0_NOCD/"WT='$NESTED_WT'"/"WT=''"}
+check_bash 2 "delegation step-0 WT-empty shape without a resolvable cd blocks at the live payload cwd" "$STEP0_NOCD" "$LIVE"
 
 # --- TASK-660: a target an earlier `git clone` in the same command creates ----
 # Mirror of the TASK-561 init rows: the clone's last positional is the
@@ -1074,6 +1088,40 @@ then
   echo "ok   [drift]: JUDGED_SUBCMDS equals the set judge_subcommand dispatches on"
 else
   echo "FAIL [drift]: JUDGED_SUBCMDS differs from judge_subcommand's dispatch set (python3 exit $?)"
+  fail=1
+fi
+
+# --- 11. Wiring: events.json marks every live-checkout-guard entry fail-closed.
+# TASK-663: a crashed or unloadable live-checkout-guard check must block the
+# call it judged, which only happens when run.sh names the hook via
+# SYG_HOOK_FAIL_CLOSED — set when the entry carries "onFailure": "block".
+# The positive control (discard-guard, a known-marked sibling) keeps a broken
+# jq program from passing vacuously.
+count=$((count + 1))
+WIRING=$(jq -nr --slurpfile ej "$SCRIPT_DIR/events.json" '
+  [$ej[0].hooks[][] | (.hooks // [])[]?
+    | (((.command // "") | tostring
+        | capture("hooks/run\\.sh\" *(?<n>[A-Za-z0-9._-]+)") | .n) // "") as $n
+    | select($n != "") | $n] as $all
+  | ([$all[] | select(. == "live-checkout-guard")]) as $lc
+  | ([$all[] | select(. == "discard-guard")]) as $dg
+  | if (($lc | length) != 2) then
+      "live-checkout-guard entry count is \(($lc | length)), want 2"
+    elif ([$ej[0].hooks[][] | (.hooks // [])[]?
+            | select((.command // "") | test("hooks/run\\.sh\" live-checkout-guard"))
+            | ((.onFailure // "") != "block")] | any) then
+      "a live-checkout-guard entry lacks onFailure block"
+    elif (($dg | length) == 0) then
+      "positive control: no discard-guard entry found"
+    elif ([$ej[0].hooks[][] | (.hooks // [])[]?
+            | select((.command // "") | test("hooks/run\\.sh\" discard-guard"))
+            | ((.onFailure // "") != "block")] | any) then
+      "positive control: a discard-guard entry lacks onFailure block"
+    else "" end' 2>&1)
+if [ -z "$WIRING" ]; then
+  echo "ok   [wiring]: events.json marks every live-checkout-guard entry onFailure block (2 entries; control: discard-guard)"
+else
+  echo "FAIL [wiring]: events.json live-checkout-guard wiring: $WIRING"
   fail=1
 fi
 
