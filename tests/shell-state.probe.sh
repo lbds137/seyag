@@ -1753,9 +1753,10 @@ check(
 # — and the later real rebind stayed hidden. The module does not exist at
 # base, so the row's red evidence is that capture, not a base run.
 try:
-    from loop_rebinds import scan_loop_rebinds as _t662_slr
+    from loop_rebinds import _loop_body_tokens as _t662_lbt, scan_loop_rebinds as _t662_slr
     from shell_state import (
         _BUILTIN_RUNNERS as _t662_br,
+        _Op as _t662_op,
         VAR_REF_RE as _t662_vr,
         _tokens_of as _t662_to,
         _track_vars as _t662_tv,
@@ -1771,6 +1772,43 @@ if _t662_slr is not None:
             builtin_runners=_t662_br, state_factory=State,
         )),
         ["V"],
+    )
+    # The same property, third def spelling: `function NAME ( )`. Before the
+    # `function` branch consumed the optional parens, the `(` `)` pair opened
+    # a bogus subshell frame that cleared funcdef_pending, so the def body's
+    # `{` came out transparent and its assignment closed the window (red at
+    # the pre-fix head: rebinds []). The `function NAME` spelling takes no
+    # row of its own: its classifier output already matched this property at
+    # the pre-fix head (skip-2 reaches the `{` with funcdef_pending intact),
+    # so a row pinning it could never go red — the M-R7a revert canary
+    # leaves it green by design.
+    check(
+        "t662: a function-definition body's assignment does not close a rebind window (function NAME ( ) spelling)",
+        sorted(_t662_slr(
+            _t662_to("function f ( ) { V=status; }; git $V --hard; V=reset")[0], (),
+            track_vars=_t662_tv, var_ref_re=_t662_vr,
+            builtin_runners=_t662_br, state_factory=State,
+        )),
+        ["V"],
+    )
+    # A direct row for the `_widest_done_tail` fallback, which had zero
+    # discriminating rows (the round-6 honesty note): on a synthetic piece
+    # list whose body scan meets a `done` before any `do` (the ambiguous
+    # case-pattern shape), the body ends at the LAST `done` the remaining
+    # pieces hold — here in the second piece — and keeps nothing after it.
+    # With the fallback disabled the body stands at its ambiguous early end
+    # (`[';', 'do']`) and the row goes red (mutation M-R7b).
+    check(
+        "t662: a done-before-do body end widens through the LAST done (_widest_done_tail)",
+        _t662_lbt(
+            [
+                (["for", "done", _t662_op(";"), "do", "done", _t662_op(";"), "echo", "mid", _t662_op(";"), "done"], _t662_op(";")),
+                (["echo", "b", _t662_op(";"), "done", _t662_op(";"), "echo", "c"], _t662_op(";")),
+            ],
+            0,
+            0,
+        ),
+        [";", "do", ";", "echo", "mid", ";", "done", ";", "echo", "b", ";", "done"],
     )
 
 print("---")
