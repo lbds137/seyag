@@ -34,7 +34,11 @@
 #   baseline). Two exceptions resolve to a new repository instead (TASK-561): a
 #   `$NAME` assigned once from `mktemp -d` (its parent outside every live root,
 #   NAME written nowhere else, every later command one of a small safe set)
-#   and a path an earlier `git init` or `git clone` in the same command creates outside every live root. The judging code is
+#   and a path an earlier `git init` or `git clone` in the same command creates outside every live root. The exception
+#   trusts the command to succeed: a same-payload symlink swap or a failed
+#   clone leaves the recorded path pointing where it was checked at judge
+#   time, not where a mutation later runs — the judge-time checks (outside
+#   every live root, not already existing non-empty) are the boundary. The judging code is
 #   lib/live_checkout.py, imported (not piped)
 #   so its bytecode is cached; its docstring has the contract. When either the
 #   repository or the work tree is a live root:
