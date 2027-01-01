@@ -485,6 +485,23 @@ def _loop_item_value(item, state):
     return val
 
 
+def bind_loop_header(kw, vname, items, st):
+    """One for/select header's binding into one world state. A one-item `for`
+    list binds the name to its item when the walk can follow it
+    (`_loop_item_value`); every other list leaves it unknown. `select` never
+    binds — an invalid reply (or EOF) runs the body with the name empty,
+    which the walk would misjudge as the item — and it rewrites REPLY to
+    None. The name and items are the caller's:
+    the walk binds whatever non-operator word follows `for`; scanning callers
+    validate the name before calling."""
+    bound = None
+    if kw == "for" and len(items) == 1:
+        bound = _loop_item_value(items[0], st)
+    st.vars[vname] = bound
+    if kw == "select":  # select also rewrites REPLY
+        st.vars["REPLY"] = None
+
+
 def _disable_vars(state):
     """Mark `state` as having an active nameref: disable variable expansion,
     null tracked `vars`, seed `TRACKED_ENV` keys as None so callers scanning
@@ -1287,17 +1304,7 @@ def walk(
                             if isinstance(t, str):
                                 items.append(t)
                     for st in worlds + S + F + list_entry:
-                        # A one-item `for` list binds the name to its item when
-                        # the walk can follow it (_loop_item_value); every
-                        # other list leaves it unknown. `select` never binds:
-                        # an invalid reply (or EOF) runs the body with the
-                        # name empty, which the walk would misjudge as the item.
-                        bound = None
-                        if w == "for" and len(items) == 1:
-                            bound = _loop_item_value(items[0], st)
-                        st.vars[vname] = bound
-                        if w == "select":  # select also rewrites REPLY
-                            st.vars["REPLY"] = None
+                        bind_loop_header(w, vname, items, st)
                 body = _loop_body_tokens(pieces, piece_index, idx)
                 if body:
                     has_void, has_dyn, exp_k, unset_k = _scan_env_writes(
