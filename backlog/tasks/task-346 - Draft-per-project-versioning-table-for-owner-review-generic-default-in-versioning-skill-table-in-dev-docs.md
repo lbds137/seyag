@@ -3,16 +3,15 @@ id: TASK-346
 title: >-
   Draft per-project versioning table for owner review (generic default in
   versioning skill, table in the private notes repo)
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - seyag-a
 created_date: '2026-12-03T22:20:00Z'
-updated_date: '2027-01-01T17:24:00Z'
+updated_date: '2027-01-01T17:59:00Z'
 labels: []
 dependencies: []
 priority: medium
 ordinal: 346000
-blocked_on:
-  - owner:"review the filled versioning table"
 ---
 
 ## Ask (owner-approved draft)
@@ -41,4 +40,6 @@ Review leftovers that belong to this task (read against the code 2026-12-17, sti
 2027-01-01 08:32 EST (Seyag A): shape APPROVED — relayed by the coordinator (its session ask, the owner's pick "Yes, that shape (Recommended)", 08:28 EST, verbatim question quoted in the relay; relay ruling checked, non-destructive, binds). Rows fill after the current unit per the coordinator's directive; the filled table returns to the owner before any project changes. Wait moved to the final-table review.
 
 2027-01-01 12:23 EST (Seyag A): the rows are filled and queued to the coordinator session for relay to the owner (its fleet inbox; its relay gate is closed — its week resets Sun 01-03 01:00 EST — so delivery lands at the next session-start drain or then). Evidence read fresh this turn from local checkouts: manifests, release tooling, workflow files, READMEs, CHANGELOG heads; the tzurot DM-mechanism cites remain the draft's 12-03 code-read. No repo changes anywhere; the versioning-skill edit and the L157.1 which-date residue stay gated on her final-table review (blocked_on unchanged).
+
+2027-01-01 12:59 EST (Seyag A): ACCEPTED — the owner reviewed via the coordinator's ask (12:42 EST); picks verbatim: "Yes, with that change (Recommended)" (table accepted, machloket-server amended to its own scheme: independent fork, own semver 0.x, first version 0.1.0 at the public opening 2027-01-11, notes and tags in its GitHub releases) and "Yes, only Seyag's (Recommended)" (retro tags: seyag only). blocked_on cleared; remaining work: the versioning-skill edit (generic default + exception mechanism) plus the L157.1 which-date line. Accepted table landed in the private notes repo's versioning plan (b3957c83f); the coordinator's factual corrections of 12:53 EST folded in. Retro-tags and the TASK-953 seyag half filed as their own cards.
 <!-- SECTION:NOTES:END -->
