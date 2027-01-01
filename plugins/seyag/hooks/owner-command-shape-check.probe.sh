@@ -120,10 +120,14 @@ stop 0 "negative intro: Here is the output:" $'Here is the output:\n```bash\nech
 
 stop 0 "negative intro: Log excerpt:" $'Log excerpt:\n```bash\necho one\necho two\n```'
 
-# the split cuts after "e.g. ", so intro_last must carry the marker.
+# a dotted e.g. never splits off, wherever it sits in the sentence.
 stop 0 "negative intro: e.g. run this:" $'e.g. run this:\n```bash\necho one\necho two\n```'
 
 stop 0 "negative intro: trailing e.g.: on a bang block" $'Commands, e.g.:\n```\n! cd /tmp\n! ls -la\n```'
+
+stop 0 "negative intro: mid-sentence e.g. before run this:" $'Check it with a probe, e.g. run this:\n```bash\necho one\necho two\n```'
+
+stop 0 "negative intro: e.g. ends its line, run intro next line" $'Run the checks, e.g.\nrun this:\n```bash\necho one\necho two\n```'
 
 # stop_found LABEL TEXT PATTERN...: like stop 2, then each pattern must appear
 # in the hook's stderr (the Found: list).
@@ -145,7 +149,8 @@ stop_found() { # $1=label $2=text $3...
 # bounds pinned as found: console output lines count as commands
 # (the low-2 fix will change this row), 4+-space indented fences are not
 # parsed (low 4), two flagged blocks both reach Found:, and a `(`-led bang
-# line is a negation, not a handoff.
+# line still counts as a handoff: _BANG_START_RE bundles `(` into the token,
+# so the bare `(` in _NEGATION_TOKENS only sees a spaced `! ( cmd`.
 stop 2 "console fence with output lines counts them (rides #1014 low 2)" \
   $'Run this in your terminal:\n```console\n$ echo one\none\n$ echo two\ntwo\n```'
 
