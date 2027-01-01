@@ -189,7 +189,7 @@ def _banner(root, def_branch, reason, hold=""):
         "Why: this checkout's files are the code every session loads; switching branches, stashing, committing, or leaving tracked edits in it makes that state live in every session on the machine.\n"
         "Fix: do the work in a linked worktree (git fetch origin && git worktree add -b "
         + _branch_label() + " " + root + "/.claude/worktrees/<name> origin/" + def_branch
-        + ") and commit/push from there; for Edit/Write, edit the same path inside that worktree.\n"
+        + ") and commit/push from there; to sync the live checkout itself after a release, git pull --ff-only (no refspec) is the allowed form; for Edit/Write, edit the same path inside that worktree.\n"
         "Bypass (only for an action the owner approved): SYG_ALLOW_LIVE_CHECKOUT=1\n"
     )
 

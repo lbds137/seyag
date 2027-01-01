@@ -238,11 +238,25 @@ if grep -qF "$LIVE_REAL" <<<"$LAST_ERR" \
   && grep -qF "default branch: main" <<<"$LAST_ERR" \
   && grep -qF "this checkout's files are the code every session loads" <<<"$LAST_ERR" \
   && grep -qF "git fetch origin && git worktree add -b worktree-agent-<name> $LIVE_REAL/.claude/worktrees/<name> origin/main" <<<"$LAST_ERR" \
+  && grep -qF "git pull --ff-only" <<<"$LAST_ERR" \
   && grep -qF "edit the same path inside that worktree" <<<"$LAST_ERR" \
   && [[ "$LAST_LINE" == *SYG_ALLOW_LIVE_CHECKOUT=1* ]]; then
-  echo "ok   [banner]: block message names live root, default branch, why, worktree fix, and bypass on last line"
+  echo "ok   [banner]: block message names live root, default branch, why, worktree fix, ff-only sync form, and bypass on last line"
 else
   echo "FAIL [banner]: block message missing required elements: $LAST_ERR"
+  fail=1
+fi
+
+# A raw walk-handed word holding a literal newline must keep the reason on one
+# line: a split reason's tail would parse as a bogus hold banner.
+check_bash 2 "a judged word holding a literal newline still blocks" \
+  $'git checkout $(echo a\necho b)' "$LIVE"
+count=$((count + 1))
+if [ "$(awk 'END{print NR}' "$TMP/hook.err")" = 5 ] \
+  && awk 'NR==1 && /unresolvable word/ {found=1} END{exit !found}' "$TMP/hook.err"; then
+  echo "ok   [reason single-line]: a raw word holding a newline keeps the reason on one line"
+else
+  echo "FAIL [reason single-line]: the reason line split or lost the deny: $LAST_ERR"
   fail=1
 fi
 
@@ -477,6 +491,51 @@ check_bash 2 "git worktree add ../elsewhere && git commit in live root still blo
   "git worktree add ../elsewhere && git commit -m x" "$LIVE"
 check_bash 2 "git worktree add on existing non-empty tracked dir then git -C <dir> commit still blocks" \
   "git worktree add plugins; git -C plugins commit -am x" "$LIVE"
+
+# --- TASK-659: the delegation skill's step-0 self-heal, judged as text only ---
+# The skill's worktree-contract block runs `git reset --hard "$REQ"` after an
+# `if` whose else branch holds unresolvable `gd=$(cd "$(git rev-parse ...)")`
+# assignments. The walk must not pin the substitutions' after-worlds (their
+# payload-cwd fallback) onto the trailing reset, which would judge it at the
+# live root and block the heal. Nothing here executes the judged command.
+STEP0_CMD=$(cat <<EOF
+cd "$NESTED_WT" || exit 1
+REQ=$INIT_SHA
+WT='$NESTED_WT'
+if [ -n "\$WT" ]; then
+  case "\$WT" in /*) ;; *) echo "STOP: WT must be an absolute path (got: \$WT)"; exit 1 ;; esac
+  WT_REAL=\$(cd "\$WT" 2>/dev/null && pwd -P) || WT_REAL=
+  { [ -n "\$WT_REAL" ] && [ "\$(pwd -P)" = "\$WT_REAL" ]; } || { echo "STOP: not in the unit worktree (\$WT) - a missing or mismatched worktree is STOP-and-report, never git worktree add"; exit 1; }
+else
+  gd=\$(cd "\$(git rev-parse --git-dir 2>/dev/null)" 2>/dev/null) || gd=
+  gcd=\$(cd "\$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null) || gcd=
+  [ -n "\$gd" ] && [ -n "\$gcd" ] && [ "\$gd" != "\$gcd" ] || { echo 'STOP: not in a linked worktree - isolation was lost; stop and report'; exit 1; }
+fi
+head_sha=\$(git rev-parse HEAD 2>/dev/null) || { echo 'STOP: git rev-parse HEAD failed (not a git repository, or an unborn/corrupt HEAD) - STOP-and-report'; exit 1; }
+if [ "\$head_sha" != "\$(git rev-parse --verify -q "\$REQ^{commit}")" ]; then
+  git cat-file -e "\$REQ^{commit}" 2>/dev/null \
+    && st_out=\$(git status --porcelain 2>/dev/null) && [ -z "\$st_out" ] \
+    && case "\$(git branch --show-current)" in worktree-agent-*) true ;; *) false ;; esac \
+    && log_out=\$(git log --oneline "\$REQ..HEAD" 2>/dev/null) && [ -z "\$log_out" ] \
+    && git reset --hard "\$REQ" \
+    || { echo 'STOP: base differs and a self-heal condition fails'; exit 1; }
+fi
+EOF
+)
+check_bash 0 "delegation step-0 self-heal compound allows from live root" "$STEP0_CMD" "$LIVE"
+check_bash 0 "delegation step-0 bare reset control allows from live root" \
+  "cd $NESTED_WT || exit 1
+git reset --hard HEAD" "$LIVE"
+
+# --- TASK-660: a target an earlier `git clone` in the same command creates ----
+# Mirror of the TASK-561 init rows: the clone's last positional is the
+# destination directory, recorded as a new repository when it lies outside
+# every live root, so `git -C` / `cd` into it in the same command is judged
+# there, not at the payload cwd.
+check_bash 0 "git clone then git -C into the just-created target allows" \
+  "git clone -q $ORIGIN $TMP/clone-t && git -C $TMP/clone-t checkout -q -B main $INIT_SHA" "$LIVE"
+check_bash 0 "git clone then cd into the just-created target allows" \
+  "git clone -q $ORIGIN $TMP/clone-t2 && cd $TMP/clone-t2 && git commit -m x" "$LIVE"
 
 # --- 6. Edit / Write / MultiEdit / NotebookEdit & check-ignore 128 ------------
 check_file 2 "Edit of a tracked file in live root blocks" Edit "$LIVE/tracked.txt" "$LIVE"

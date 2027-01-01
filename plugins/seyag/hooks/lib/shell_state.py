@@ -162,6 +162,13 @@ def expand_or_none(word, state):
     return None if "$" in w or "`" in w else w
 
 
+def _ifs_bearing(raw, val):
+    """True when a RAW word holding `$` expands to a value with IFS
+    whitespace: bash may split it into several words, so the walk binds it
+    unknown — the rule expand_judged_word and _loop_item_value share."""
+    return "$" in raw and any(c in val for c in " \t\n")
+
+
 def expand_judged_word(word, state):
     """`expand_or_none(word, state)`, or None when the RAW word contains `$`
     and the resolution holds IFS whitespace (space, tab, newline): the rule
@@ -172,7 +179,7 @@ def expand_judged_word(word, state):
     unresolvable (never split). A literal word without `$` that holds a tab
     or space stays resolvable."""
     w = expand_or_none(word, state)
-    if w is None or ("$" in word and any(c in w for c in " \t\n")):
+    if w is None or _ifs_bearing(word, w):
         return None
     return w
 
@@ -480,7 +487,7 @@ def _loop_item_value(item, state):
     val = expand_vars(item, state)
     if not val or unresolvable_cd_target(val):
         return None
-    if "$" in item and any(c in val for c in " \t\n"):
+    if _ifs_bearing(item, val):
         return None
     return val
 
@@ -1301,7 +1308,7 @@ def walk(
                         for t in piece[idx + 3:]:
                             if t == "do":
                                 break
-                            if isinstance(t, str):
+                            if not isinstance(t, _Op):
                                 items.append(t)
                     for st in worlds + S + F + list_entry:
                         bind_loop_header(w, vname, items, st)
@@ -1405,11 +1412,18 @@ def walk(
                 if entry is not None:
                     worlds = _dedup([st.copy() for st in entry] + worlds)
             elif op == "(":
-                frames.append(("(", [st.copy() for st in worlds]))
+                frames.append(("(subst" if piece and piece[-1].endswith("$") else "(", [st.copy() for st in worlds]))
             elif op == ")":
-                if frames and frames[-1][0] == "(":
-                    entry = frames.pop()[1]
-                    worlds = _dedup([st.copy() for st in entry] + worlds)
+                if frames and frames[-1][0] in ("(", "(subst"):
+                    kind, entry = frames.pop()
+                    if kind == "(subst":
+                        # An unquoted $(...) interior is a child shell — the parent's cwd/env/vars never change, so its
+                        # after-worlds must not survive the ')': an else-branch substitution's unresolvable cd once pinned
+                        # its payload-cwd fallback onto every later command and blocked the delegation step-0 self-heal
+                        # from a live checkout (TASK-659). Interior states are already judged during the interior walk.
+                        worlds = [st.copy() for st in entry]
+                    else:
+                        worlds = _dedup([st.copy() for st in entry] + worlds)
             list_entry = [st.copy() for st in worlds]
             S = [st.copy() for st in worlds]
             F = []
