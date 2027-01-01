@@ -99,7 +99,15 @@ def _loop_body_tokens(pieces, p_idx, start):
     toward a silent early cut. A body that never sees a `do` at all (the
     positional-less `for i do …` outer form) still returns None — its
     zero-iteration shape is walk-side TASK-669's, and no `done` of its can
-    end a body the scan never opened."""
+    end a body the scan never opened.
+
+    Known gap: a case arm whose PATTERN spells a loop keyword mis-tracks the
+    frame counting — `case $x in a) :;; done) :;; esac` truncates the body at
+    the pattern word `done`, and a `for)` pattern swallows the body so this
+    scan returns None. Both shapes are contrived, both stay silent (masked
+    walk-side by TASK-670), and no rows pin them: pinning a silent allow is
+    forbidden, and the ask the truncation hides does not fire either —
+    captured in the TASK-669 card instead."""
     depth = 1
     seen_do = False
     in_header = False
@@ -348,7 +356,8 @@ def _body_commands(body):
             if w in _OPENERS:
                 # a `{` frame is transparent (runs when reached) UNLESS it is
                 # the body of a function definition (`f() { ... }` /
-                # `function f { ... }`) or it follows `&&`/`||` (an arm
+                # `function f { ... }` / `function f ( ) { ... }`) or it
+                # follows `&&`/`||` (an arm
                 # group): a def body's assignments never run at the
                 # definition and an arm's may never run in this shell, so
                 # neither may count
@@ -360,6 +369,19 @@ def _body_commands(body):
             if w == "function" and i + 1 < n and not isinstance(body[i + 1], _Op):
                 funcdef_pending = True
                 i += 2  # `function NAME`
+                if (
+                    i + 1 < n
+                    and isinstance(body[i], _Op)
+                    and body[i] == "("
+                    and isinstance(body[i + 1], _Op)
+                    and body[i + 1] == ")"
+                ):
+                    # the optional parens of the third def spelling
+                    # `function NAME ( )`: they are the def header's, not a
+                    # subshell — consuming them here keeps funcdef_pending
+                    # alive for the body opener, the same treatment the other
+                    # two spellings (`NAME ( )`, `function NAME`) get
+                    i += 2
                 continue
             if (
                 i + 2 < n
