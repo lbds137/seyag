@@ -176,7 +176,7 @@ def _resolve_target(expr, cmd):
         # A bare name counts only when it is bound exactly once in the text, and never
         # when the text has a function/parameter shadow, non-ASCII / \u escape, or
         # dynamic namespace/eval call that could rebind it unseen.
-        if (re.search(r"\b(?:def|lambda|function)\b|=>|\b(?:globals|locals|vars|exec|eval)\s*\(|\\u", cmd)
+        if (re.search(r"\b(?:def|lambda|function)\b|=>|\b(?:globals|locals|vars|exec|eval|setattr)\s*\(|__dict__|\bsys\.modules\b|\\u", cmd)
                 or any(ord(c) > 127 for c in cmd)):
             return None
         binds = list(re.finditer(

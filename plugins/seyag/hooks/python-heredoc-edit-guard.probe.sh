@@ -11,7 +11,7 @@ set -uo pipefail
 # Hooks run here directly, not via run.sh: keep bytecode out of hooks/lib.
 export PYTHONDONTWRITEBYTECODE=1
 
-SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 HOOK="$SCRIPT_DIR/python-heredoc-edit-guard.sh"
 
 FAILURES=0
@@ -769,8 +769,13 @@ open(t,'w').write(d)
 EOF
 CMDEOF
 )"
-run_sid 0 "scratch exemption: name inside its bound Path() literal" \\
+run_sid 0 "scratch exemption: name inside its bound Path() literal" \
   "python3 -c 'from pathlib import Path; s = Path(\"$FX_HARN/s/123/scratchpad/h.md\"); s.write_text(s.read_text())'"
+# A rebind that never spells the name.
+run_sid 2 "scratch exemption: setattr module rebind blocks" \
+  "$(named_rmw t "$FX_SCR/$FX_SID/x" "import sys; setattr(sys.modules['__main__'], chr(116), '/etc/hosts')")"
+run_sid 2 "scratch exemption: __dict__ module rebind blocks" \
+  "$(named_rmw t "$FX_SCR/$FX_SID/x" "import __main__; __main__.__dict__[chr(116)] = '/etc/hosts'")"
 # Known over-block: the name inside any OTHER literal still counts as an occurrence.
 run_sid 2 "scratch exemption: name inside another literal blocks" "$(named_rmw w "$FX_SCR/$FX_SID/x")"
 # The literal text $CLAUDE_JOB_DIR is no longer substituted.
