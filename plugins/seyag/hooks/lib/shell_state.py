@@ -1412,6 +1412,10 @@ def walk(
                 if entry is not None:
                     worlds = _dedup([st.copy() for st in entry] + worlds)
             elif op == "(":
+                # Only a `$(...)-opener piece marks "(subst": `<(...)` and
+                # `>(...)` process substitutions also run in child shells but
+                # keep the entry+after merge — conservative, can only
+                # over-block, never miss.
                 frames.append(("(subst" if piece and piece[-1].endswith("$") else "(", [st.copy() for st in worlds]))
             elif op == ")":
                 if frames and frames[-1][0] in ("(", "(subst"):
