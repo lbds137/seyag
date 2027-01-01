@@ -1,7 +1,8 @@
 ---
 id: TASK-269
 title: 'Limitation disposition: every "not supported" claim gets a "could we build it?" check'
-status: To Do
+status: In Progress
+assignee: [seyag-a]
 priority: medium
 labels: [rules, hooks, continuous-improvement]
 created_date: '2026-11-27'
@@ -25,3 +26,9 @@ Motivating shape (generic): a relay CLI refused a two-question ask ("single-ques
 
 - The rule clause lands, and it reads well beside the existing disposition rule.
 - The hook has probes: a positive case (a limitation with no id, which nudges), a negative case (a limitation plus a task id, which stays silent) and a false-positive guard (quoted tool output that contains "refuses", which stays silent).
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2027-01-01 07:58 EST: claimed by seyag-a (z.ai lane; the lane gate went green at 07:56 after the 5h window reset). Shape decided at pickup: rule clause in core.md disposition rule + advisory Stop hook; the optional workaround detector is not built in this unit (disposition on the card when the unit closes).
+<!-- SECTION:NOTES:END -->
