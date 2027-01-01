@@ -1,10 +1,11 @@
 ---
 id: TASK-668
 title: 'backlog-lint: validate blocked_on entry shapes (TASK-343 lint half, lane B)'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - Seyag B
 created_date: '2027-01-01T10:48:00Z'
-updated_date: '2027-01-01T10:48:00Z'
+updated_date: '2027-01-01T23:51:00Z'
 labels:
   - bin
   - tests
