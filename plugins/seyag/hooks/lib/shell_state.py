@@ -863,6 +863,47 @@ def _scan_env_writes(argvs, void_names, _depth=0):
     return has_void, has_dyn_cmd, exported_keys, unset_keys
 
 
+def _scan_loop_rebinds(body):
+    """The names a loop body expands before the body assigns them, so the
+    body's judgments are iteration-dependent: the walk runs the body once on
+    the loop-entry bindings, but from the second iteration on bash reads what
+    the body's own assignment left, so the single pass vouches for a value
+    only the first iteration runs (TASK-662). The loop-entry states bind the
+    returned names unknown; a body that assigns before every use replays the
+    same order each iteration and needs nothing. The scan does not parse
+    `eval`/`source` strings (names they assign are covered by the eval_like
+    rule's over-count), and same-text function calls remain the module
+    docstring's known gap."""
+    used_before = set()
+    assigned = set()
+    eval_like = False
+    for argv in (a for p in _pipelines(body) for a in p):
+        unwrapped, info = unwrap_runners(argv)
+        if unwrapped and not (set(info["runners"]) <= _BUILTIN_RUNNERS):
+            continue  # a real wrapper (bash -c) assigns its child shell, not this one
+        # a pure-assignment argv unwraps to []: `_track_vars` reads it below,
+        # the same order `_track_vars` itself uses (assignments before the
+        # runner gate)
+        if unwrapped and unwrapped[0] in ("eval", "source", "."):
+            # its string argument assigns this shell what no scan can read
+            eval_like = True
+        for word in strip_redirections(unwrapped):
+            for m in VAR_REF_RE.finditer(word):
+                name = m.group(1) or m.group(2)
+                if name not in assigned:
+                    used_before.add(name)
+        probe = State(None)
+        _track_vars(argv, probe)
+        assigned |= set(probe.vars)
+    rebinds = used_before & assigned
+    if eval_like:
+        # an unreadable in-body writer makes every use-before-any-assignment
+        # iteration-dependent; the walk already nulls tracked vars AFTER
+        # eval/source, so only the pre-writer uses are the gap
+        rebinds |= used_before
+    return rebinds
+
+
 def _anchor_snapshot(st):
     """`(cwd, sorted env items, unknown)` for recording/replaying deferral anchors."""
     return (st.cwd, tuple(sorted(st.env.items())), st.unknown)
@@ -1287,6 +1328,11 @@ def walk(
                                 for k in unset_k:
                                     if k in st.env:
                                         st.env[k] = "$"
+                        rebinds = _scan_loop_rebinds(body)
+                        if rebinds:
+                            for st in worlds + S + F + list_entry:
+                                for k in rebinds:
+                                    st.vars[k] = None
                 cur = _dedup(F + S) if list_op else worlds
                 frames.append((w, [st.copy() for st in cur]))
                 idx += 1
@@ -1328,6 +1374,11 @@ def walk(
                             for k in unset_k:
                                 if k in st.env:
                                     st.env[k] = "$"
+                    rebinds = _scan_loop_rebinds(body)
+                    if rebinds:
+                        for st in worlds + S + F + list_entry:
+                            for k in rebinds:
+                                st.vars[k] = None
                 cur = _dedup(F + S) if list_op else worlds
                 frames.append(("for", [st.copy() for st in cur]))
                 break
