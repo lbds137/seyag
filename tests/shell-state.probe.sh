@@ -1200,12 +1200,13 @@ check(
     git_recs("V=log; for i in 1 2; do for j in a b; do git $V --hard; V=reset; done; done"),
     [{"V": None, "i": None, "j": None}],
 )
-# The one row that discriminates the refinement (`used_before & assigned`,
-# not `assigned` alone): the arm's assignment is counted by the scan but the
-# body pass never replays it on the success world, so entry-nulling it would
-# wrongly blank the entry value. Green-stable: base has no null machinery and
-# produces the same two worlds; flipping the refinement formula turns this
-# row red (the claim canary's caught case).
+# The arm-world pin: an arm assignment (`true || V=x`) is judged at the use
+# as the fork's own world, so an arm-only body keeps the entry value — no
+# ask, no entry-null. Green-stable: base and the current tree produce the
+# same two worlds. It is not the unconditional-only refinement's
+# discriminator (the sets hold only unconditional assignments now, so it
+# stays green under every mutation); the `&&`-arm bypass row below pins the
+# chain-head rule.
 check(
     "t662: a not-taken fork arm's loop-carried assignment keeps the entry value",
     git_recs("V=log; for i in 1 2; do true || V=x; git $V --hard; done"),
