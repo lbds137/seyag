@@ -9,7 +9,7 @@ In a project that versions, the session driving a merge bumps the version and la
 
 ## Defer to the project
 
-The project's CLAUDE.md names its version file (`plugin.json`, `package.json`, `manifest.json`, ...) and where notes land (`CHANGELOG.md` or the release PR body); it may also pin the version scheme. Unnamed → ask the owner; do not guess. If the notes file already carries a format preamble, the preamble wins over everything below.
+The project's CLAUDE.md names its version file (`plugin.json`, `package.json`, `manifest.json`, ...) and where notes land (`CHANGELOG.md` or the release PR body); it may also pin the version scheme. A scheme recorded for the project outside this skill — in its CLAUDE.md or the project's versioning notes — wins over the defaults below the same way, including a record that the project does not version at all: a project with no version field and no consumer of one takes no bump and no notes, and adopts the defaults here when a consumer appears. Unnamed → ask the owner; do not guess. If the notes file already carries a format preamble, the preamble wins over everything below.
 
 ## Version scheme
 
@@ -20,7 +20,7 @@ The project's CLAUDE.md names its version file (`plugin.json`, `package.json`, `
 
 ## Notes format
 
-One `## <version> - <YYYY-MM-DD>` section per release, newest first. Under it, `###` categories in this fixed order, empty ones omitted: Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests. Items are `- **scope:** description (#PR)`. Add a compare link when the forge has one.
+One `## <version> - <YYYY-MM-DD>` section per release, newest first; the date is the day the version lands — the merge day, not the day the notes were drafted. Under it, `###` categories in this fixed order, empty ones omitted: Breaking Changes, Features, Bug Fixes, Improvements, Chores, Tests. Items are `- **scope:** description (#PR)`. Add a compare link when the forge has one.
 
 ## Citing the PR number
 
