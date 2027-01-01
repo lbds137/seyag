@@ -36,6 +36,7 @@ queued-message-receipt	turn-shape
 bare-token-binding-reminder	turn-shape
 ask-command-echo-check	ask-command-echo
 owner-command-shape-check	owner-command-shape
+limitation-disposition-check	limitation-disposition
 ask-pretext-guard	ask-pretext
 ask-pretext-reminder	ask-pretext-reminder
 ask-quiet-hours	ask-quiet-hours
@@ -90,7 +91,7 @@ quoted-cmdsub-guard	quoted-cmdsub
 pipe-status-guard	pipe-status
 role-start	role-start
 role-file-size-guard	role-file-size
-@profile	full	session driver-lines rules compact-notice compact-streak context-budget route turn-shape context context-block guards-shell guards-outbound guards-commit guards-pr pr-parity pr-watch dispatch api-credit launch-record classifier-ledger handoff-pick-check stale-pick prose-pick next-unit ask-command-echo owner-command-shape ask-pretext ask-pretext-reminder ask-quiet-hours status-claim-cite clock-stamp section-write dispatch-spec subagent-alias live-checkout discard worktree-branch push-tree force-push push-bypass command-rules handback-tasks memory-route security lesson-claim unchecked-admission backlog-priority long-job-chain local-suite quoted-cmdsub pipe-status repo-declaration role-start role-file-size
+@profile	full	session driver-lines rules compact-notice compact-streak context-budget route turn-shape context context-block guards-shell guards-outbound guards-commit guards-pr pr-parity pr-watch dispatch api-credit launch-record classifier-ledger handoff-pick-check stale-pick prose-pick next-unit ask-command-echo owner-command-shape limitation-disposition ask-pretext ask-pretext-reminder ask-quiet-hours status-claim-cite clock-stamp section-write dispatch-spec subagent-alias live-checkout discard worktree-branch push-tree force-push push-bypass command-rules handback-tasks memory-route security lesson-claim unchecked-admission backlog-priority long-job-chain local-suite quoted-cmdsub pipe-status repo-declaration role-start role-file-size
 @profile	guards	driver-lines guards-shell guards-outbound guards-commit guards-pr pr-parity context context-block dispatch route session api-credit launch-record classifier-ledger live-checkout discard worktree-branch push-tree force-push push-bypass command-rules handback-tasks backlog-priority long-job-chain local-suite quoted-cmdsub section-write pipe-status role-file-size
 @profile	none	session driver-lines api-credit launch-record classifier-ledger
-@optin	security repo-declaration role-start owner-command-shape
+@optin	security repo-declaration role-start owner-command-shape limitation-disposition
