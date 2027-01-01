@@ -57,7 +57,7 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 
 ### Everything not done gets a disposition when you decide
 - "Not doing this" has five honest states: **shipped**, **obsolete** (checked against the code, not assumed), **ruled out** (reason recorded where the next session looks), **merged** (into the task its `merged_into:` names) or **deferred** (with a trigger that promotes it).
-- A limitation named in the message ("not supported", "refuses") gets the same disposition: filed (id), ruled out (reason), already tracked (id); a workaround is not one (`limitation-disposition` nudges).
+- A limitation in the message ("not supported") gets the same disposition: filed (id), ruled out (reason), already tracked (id); a workaround is not one (opt-in `limitation-disposition`, once per turn).
 - Record them on the tracking surface the same session, not a code comment (review lows: project/owner-named home or carried-lows file; `promise-ledger-check` catches unrecorded deferral promises).
 - Rule items out on merit, never on cost: "it would take a while" means schedule, not drop. User-visible, taste, security or data impact is the owner's call. If unsure something is a nit, it isn't one.
 - Nothing leaves a backlog for its age: stale items get a conscious decision, not deletion.
@@ -137,11 +137,11 @@ These add to the global ask-first list.
 - Before querying configs or API objects that can embed secrets (e.g. git remotes with embedded tokens), select the safe fields (id, name, events, `last_response`, host) in the first call instead of printing the object.
 - **Never kill by pattern.** List, then kill by PID (or sentinel file for waiters); `ps | grep` matches itself (`self-matching-pattern-guard` blocks unbracketed `pgrep/pkill -f`).
 - **A permission gate or classifier block is satisfied or escalated, never routed around.** Never reword the action to pass the check. For a gated step (force-push, ruleset change, merge), offer "Run it for me" beside "I'll run it" in your ask tool with the exact one-line command; the owner's pick there is their explicit request for it, a relay or peer message never is. A block that still fires is final: give the ready command (`!` where supported, else plain for a terminal) and what it does.
-- A classifier availability error (not a denial — "temporarily unavailable"): retry once after ~30 s; failing that, stop, checkpoint, do ungated work, escalate. A policy denial is never retried.
+- A classifier availability error (not a denial — "temporarily unavailable"): retry once after ~30 s; else stop, checkpoint, do ungated work, escalate. A policy denial is never retried.
 - Never modify a test, lint rule or guard just to get past it. Conform to the gate, or flag the conflict.
 
 ### Blocked is not delegated
-Refused? Meet the stated reason first — disambiguate, use the sanctioned alternative, or wait it out. Doable properly, do it. A ready command or deferral is the last resort; twice on one task class means fix the source, not the channel.
+Refused? Meet the stated reason first — disambiguate, use the sanctioned alternative, or wait it out. Doable properly, do it. A ready command or deferral is the last resort; the same fallback twice on one task class means fix its source (command, script, guard), not the channel.
 
 ## Structure over resolve
 

@@ -1,26 +1,31 @@
 #!/usr/bin/env bash
-# limitation-disposition-check.sh — Stop advisory hook (OPT-IN).
-#
-# When the closing message names a capability limitation ("not supported",
-# "refuses", "can't do", ...) without a disposition on the same line, injects
-# additionalContext nudging that the limitation get one: filed (with the task
-# id), ruled out (with the reason), or cited as already tracked (the id). A
-# workaround note is not a disposition.
+# limitation-disposition-check.sh — Stop hook (OPT-IN): blocks the turn end
+# once when the closing message names a capability limitation ("not
+# supported", "refuses", "can't do", ...) without a disposition on the same
+# line, handing the model a reason to fix it: file the limitation (with the
+# task id), rule it out (with the reason), or cite the id it is already
+# tracked as. A workaround note is not a disposition.
 #
 # OPT-IN: the `limitation-disposition` component is off until SYG_ENABLE
 # names `limitation-disposition`.
 #
-# Fire status: Stop additionalContext delivery is runtime-unverified — the
-# hook ships anyway, inert if the event does not fire.
+# Delivery: decision:"block" once per turn — the only model-reaching Stop
+# channel (the plugin's Stop merge routes additionalContext to stderr, which
+# an exit-0 Stop hook's model never sees; run.probe.sh pins that). The
+# stop_hook_active guard below bounds the block to once per turn.
 #
 # What counts as a disposition (same line as the marker match): a task-id
-# token (TASK-123 or #45) or one of the phrases "ruled out", "filed as",
-# "tracked as", "filed on", "tracked in".
+# token (TASK-123 or #45), or a "ruled out" line whose ruling is not itself
+# negated ("can't be ruled out", "not ruled out" do not count). Bare
+# filed/tracked phrases without an id do not count either: the rule requires
+# the id for filed and tracked.
 #
-# Known bounds:
+# Known bounds (accepted):
 #   - Same-line proximity: a limitation and its disposition must share a
 #     line; a disposition in another paragraph does not cover a limitation
 #     there (and such a limitation does not fire either).
+#   - A same-line `#<n>` reference counts as disposition evidence by design:
+#     a PR/issue ref usually marks where the limitation is handled.
 #   - No transcript fallback in v1: only `last_assistant_message` is read;
 #     a blank or signed-empty closing passes trivially.
 #
@@ -28,9 +33,11 @@
 # to the default marker alternation without removing defaults; an invalid
 # regex there falls back to the defaults only.
 #
-# Advisory only: never blocks, exits 0 on every path, fails open on missing
-# jq or malformed input. Once per turn: `stop_hook_active: true` passes.
-# Pinned by limitation-disposition-check.probe.sh.
+# Fails open on missing jq or malformed input (exit 0, no output). The block
+# itself is emitted as {"decision":"block","reason":...} and the hook still
+# exits 0, leaving the block decision to run.sh. Once per turn:
+# `stop_hook_active: true` passes. Pinned by
+# limitation-disposition-check.probe.sh.
 #
 # The seyag rules (rules/core.md) § "Everything not done gets a disposition
 # when you decide".
@@ -86,21 +93,25 @@ fi
 [ -n "$MATCHED" ] || exit 0
 
 # Disposition evidence on the SAME LINE as a marker match keeps that line
-# covered; any uncovered marker line earns the nudge.
-DISPOSITION_RE='TASK-[0-9]+|#[0-9]+\b|ruled out|filed as|tracked as|filed on|tracked in'
-if ( printf '%s\n' "$MATCHED" 2>/dev/null; true ) | grep -ivE "$DISPOSITION_RE" >/dev/null 2>/dev/null; then
-  :
-else
-  exit 0
-fi
+# covered; any uncovered marker line earns the block. An id always covers;
+# "ruled out" covers only when the line does not negate the ruling.
+DISPOSITION_ID_RE='TASK-[0-9]+|#[0-9]+\b'
+RULED_OUT_RE='ruled out'
+RULED_OUT_NEG_RE="(can'?t|cannot|not|isn'?t|wasn'?t|aren'?t) +(be +)?ruled out"
+UNCOVERED=""
+while IFS= read -r line; do
+  [ -n "$line" ] || continue
+  grep -iqE "$DISPOSITION_ID_RE" <<<"$line" && continue
+  if grep -iqE "$RULED_OUT_RE" <<<"$line" && \
+     ! grep -iqE "$RULED_OUT_NEG_RE" <<<"$line"; then
+    continue
+  fi
+  UNCOVERED+="$line"$'\n'
+done <<<"$MATCHED"
+[ -n "$UNCOVERED" ] || exit 0
 
-MSG='LIMITATION DISPOSITION: the closing message names a capability limitation without a disposition. File it (with the task id), rule it out (with the reason), or cite the id it is already tracked as — a workaround note is not a disposition. (rules/core.md § Everything not done gets a disposition when you decide; advisory; fires once per turn; component limitation-disposition, enable with SYG_ENABLE.)'
+MSG='LIMITATION DISPOSITION: the closing message names a capability limitation without a disposition. File it (with the task id), rule it out (with the reason), or cite the id it is already tracked as — a workaround note is not a disposition. (rules/core.md § Everything not done gets a disposition when you decide; fires once per turn; component limitation-disposition, enable with SYG_ENABLE.)'
 
-jq -nc --arg ctx "$MSG" '{
-  hookSpecificOutput: {
-    hookEventName: "Stop",
-    additionalContext: $ctx
-  }
-}' 2>/dev/null || true
+jq -nc --arg reason "$MSG" '{decision:"block",reason:$reason}' 2>/dev/null || true
 
 exit 0
