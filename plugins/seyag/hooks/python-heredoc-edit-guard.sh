@@ -174,7 +174,7 @@ SCRIPT_EXT_RE='\.(py|mjs|js|cjs|pl)\b'
 grep -Pq "$INTERP_RE" <<<"$GUARD_CMD" 2>/dev/null
 INTERP_RC=$?
 
-HOOK_DIR="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
+HOOK_DIR="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 exec_module() {
   # The captured INPUT is re-fed on stdin (the read above consumed the
   # payload); the herestring appends one newline, which the JSON parser

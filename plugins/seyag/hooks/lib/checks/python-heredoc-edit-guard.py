@@ -190,10 +190,15 @@ def _resolve_target(expr, cmd):
         bound = re.match(r"\s*(" + LIT + "|" + PATH_CALL + ")" + TAIL, rhs)
         if not bound:
             return None
-        # The bound literal's own span is no rebind: the name can be a segment of its path (`/s/`).
-        ok_spans = [binds[0].span(), tuple(binds[0].end() + i for i in bound.span(1))] + [
+        ok_spans = [binds[0].span()] + [
             m.span(1) for p in WRITES + READS for m in re.finditer(p, cmd)
             if re.sub(r"\s+", "", m.group(1)) == expr]
+        # The name can be a segment of the bound path (`/s/`). LIT cannot tell where a Python
+        # string really ends, so that span is skipped only when its body is bare path
+        # characters, which cannot rebind anything even if it is really code.
+        inner = 2 if bound.group(2) else 1  # group 2 is the literal inside Path()
+        if re.fullmatch(r"""[rRbB]?(["'])[\w./-]*\1""", bound.group(inner)):
+            ok_spans.append(tuple(binds[0].end() + i for i in bound.span(inner)))
         for o in re.finditer(r"(?<![\w.$])" + re.escape(expr) + r"(?!\w)", cmd):
             if not any(a <= o.start() and o.end() <= b for a, b in ok_spans):
                 return None
