@@ -6,13 +6,13 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-12-03T22:20:00Z'
-updated_date: '2026-12-17T20:08:00Z'
+updated_date: '2027-01-01T17:24:00Z'
 labels: []
 dependencies: []
-blocked_on:
-  - owner:"review the filled versioning table"
 priority: medium
 ordinal: 346000
+blocked_on:
+  - owner:"review the filled versioning table"
 ---
 
 ## Ask (owner-approved draft)
@@ -39,4 +39,6 @@ Review leftovers that belong to this task (read against the code 2026-12-17, sti
 2027-01-01 07:04 EST (Seyag A, z.ai): re-read the card and plans/versioning-table-draft.md in the private notes repo — the proposed shape and the Tzurot DM-mechanism evidence (Deck, 2026-12-03) already sit in the draft; its Rows-to-fill note lands the per-project rows only after the owner reviews the shape, and the Ask gates any repo change on that same review. Blocker now written as data in frontmatter. When the unit unblocks, refresh the stale inventory rows first — the seyag row still reads 0.3.267 while the CHANGELOG head is 0.15.0 (2026-12-29).
 2027-01-01 08:06 EST (Seyag A): the Tzurot half of the wait is moot — origin-probed (`gh release list`): Tzurot left beta before 2026-12-27 (latest release v3.8.0, 2026-12-30, Latest-flagged; v3.5.1..v3.8.0 carry no prerelease flags). Deck instructed the re-ask cover the shape only, with a recommendation, and the draft's inventory be refreshed first: done — rows are origin truth as of 01-01 (commit 0a9369879 in the private notes repo; leket is really at v0.26.8 with 93 tags, etzah at 5.0.0 in setup.py, yagpdb has no version field and no version tags).
 2027-01-01 08:32 EST (Seyag A): shape APPROVED — relayed by the coordinator (its session ask, the owner's pick "Yes, that shape (Recommended)", 08:28 EST, verbatim question quoted in the relay; relay ruling checked, non-destructive, binds). Rows fill after the current unit per the coordinator's directive; the filled table returns to the owner before any project changes. Wait moved to the final-table review.
+
+2027-01-01 12:23 EST (Seyag A): the rows are filled and queued to the coordinator session for relay to the owner (its fleet inbox; its relay gate is closed — its week resets Sun 01-03 01:00 EST — so delivery lands at the next session-start drain or then). Evidence read fresh this turn from local checkouts: manifests, release tooling, workflow files, READMEs, CHANGELOG heads; the tzurot DM-mechanism cites remain the draft's 12-03 code-read. No repo changes anywhere; the versioning-skill edit and the L157.1 which-date residue stay gated on her final-table review (blocked_on unchanged).
 <!-- SECTION:NOTES:END -->
