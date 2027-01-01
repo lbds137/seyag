@@ -31,4 +31,5 @@ Motivating shape (generic): a relay CLI refused a two-question ask ("single-ques
 
 <!-- SECTION:NOTES:BEGIN -->
 2027-01-01 07:58 EST: claimed by seyag-a (z.ai lane; the lane gate went green at 07:56 after the 5h window reset). Shape decided at pickup: rule clause in core.md disposition rule + advisory Stop hook; the optional workaround detector is not built in this unit (disposition on the card when the unit closes).
+2027-01-01 10:0x EST: Stays open: the Done transition and the two Acceptance boxes tick after the unit's PR merges, not on it — the PR's two commits carry a recorded green suite run on their exact tree, and a card commit on the branch would move the tree off that recorded run; the transition lands on main by the backlog-only path once the PR is merged.
 <!-- SECTION:NOTES:END -->
