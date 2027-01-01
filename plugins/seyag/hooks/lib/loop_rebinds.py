@@ -225,14 +225,25 @@ def _body_commands(body):
             i += 1
             continue
         w = tok
-        pending_ids = []  # dropped at the next command word if no op marked them
+        # a redirection word is not a command: it must not drop the previous
+        # group's pending records before the `|`/`&` that marks them arrives
+        # (first char < or >, or a digit first char with < or > in the word —
+        # `2>&1`, `>log`, `<<EOF`; a command word like `2to3` has neither)
+        if not (w[:1] in ("<", ">") or (w[:1].isdigit() and ("<" in w or ">" in w))):
+            pending_ids = []  # dropped at the next command word if no op marked them
         if at_cmd_start:
             if w in _COMPOUND_CLOSERS and frames and frames[-1][0] == w:
                 popped = frames.pop()
-                list_ids = []
                 prev_op = None
                 if w == "}":
+                    # the group's records stay in the open and-or list: a
+                    # trailing `&` backgrounds the whole list, group included.
+                    # fi/done/esac pops keep the reset — their frames are
+                    # conditional, so the child flag would be redundant there.
                     pending_ids = popped[2]
+                    list_ids.extend(popped[2])
+                else:
+                    list_ids = []
                 i += 1
                 continue
             if w in _OPENERS:
