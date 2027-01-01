@@ -21,7 +21,9 @@ _NAME_RE = re.compile(r"\A[A-Za-z0-9._-]+\Z")
 
 def _load(name):
     """The check module for `name`, or None when the name is not a bare hook
-    name or the file is missing (the caller fails open)."""
+    name or the file is missing; a module whose top level raises passes the
+    exception through (the caller consults the fail-closed rule about load
+    failures, fail_closed.py)."""
     if not _NAME_RE.match(name):
         return None
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "checks", name + ".py")
@@ -48,22 +50,37 @@ def main(argv):
         # bundle mode, whose single process runs later members (children
         # inherit no sys.path, and run -I).
         sys.path.insert(0, lib_dir)
-        module = _load(name)
-        if module is None:
-            return 0
-        payload = os.fsdecode(sys.stdin.buffer.read())
         try:
-            rc, out, err = module.check(payload)
+            module = _load(name)
+            if module is None:
+                # A missing check module is a load failure like a top-level
+                # ImportError: raised so the same rule decides, with a
+                # synthesized ImportError standing in for the load error
+                # (event_bundle.py synthesizes the identical exception, so
+                # the two modes stay byte-identical).
+                raise ImportError("no check module for '%s'" % name)
+            else:
+                payload = os.fsdecode(sys.stdin.buffer.read())
+                try:
+                    rc, out, err = module.check(payload)
+                except Exception as exc:
+                    # A check() that raised: fail open (nothing written, rc 0),
+                    # unless run.sh named this hook fail-closed; then rc 1 and
+                    # the cause. Imported only here: the usual call pays
+                    # nothing for the rule.
+                    import fail_closed
+                    rc, out, err = fail_closed.crash_result(name, exc, fail_closed.names())
         except Exception as exc:
-            # A check() that raised: fail open (nothing written, rc 0), unless
-            # run.sh named this hook fail-closed; then rc 1 and the cause.
-            # Imported only here: the usual call pays nothing for the rule.
+            # A load failure (no module file, a bad name, a top-level import
+            # or syntax error): fail open (nothing written, rc 0) for every
+            # hook, unless run.sh named this hook fail-closed; then rc 1 and
+            # the cause, like a check() crash. A check module maps its own
+            # conventions inside check().
             import fail_closed
             rc, out, err = fail_closed.crash_result(name, exc, fail_closed.names())
     except Exception:
-        # Fail open: a module that is missing or does not load allows the
-        # tool call, for every hook. A check module maps its own conventions
-        # inside check().
+        # The rule itself failed (fail_closed did not import or crashed): fail
+        # open, for every hook — a broken fail-closed lib must not block.
         return 0
     finally:
         try:

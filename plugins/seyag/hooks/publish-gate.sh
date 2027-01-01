@@ -138,7 +138,9 @@
 #     subshell scope, run-time values and stdin-fed operands apply here too.
 #
 # FAIL-OPEN / FAIL-CLOSED: no jq/python3, unparsable JSON, or top-level lib load
-# errors (SyntaxError, ImportError, matching lib/fail_closed.py) → exit 0 (allow).
+# errors (SyntaxError, ImportError) → exit 0 (allow) — this wrapper's own
+# loader, kept fail-open for every hook whatever the runners' fail-closed rule
+# (lib/fail_closed.py) decides about a named check module's load failure.
 # A runtime python error exits non-zero (blocking under events.json
 # "onFailure": "block" and run.sh fail-closed). A command with no WORD-BOUNDED
 # `gh` mention skips straight past a cheap bash prefilter without spawning
@@ -178,7 +180,9 @@ import re
 import subprocess
 import sys
 
-# Top-level lib load errors (SyntaxError, ImportError) fail open, matching lib/fail_closed.py.
+# Top-level lib load errors (SyntaxError, ImportError) fail open — this
+# wrapper's own loader, kept fail-open regardless of the runners' rule
+# (lib/fail_closed.py) about a named hook's load failure.
 sys.path.insert(0, os.environ["HOOK_LIB"])
 try:
     from shell_quotes import strip_redirections, unwrap_runners
