@@ -44,8 +44,10 @@ from shell_quotes import (
     heredoc_body_spans,
     heredoc_openers,
     masked_view,
+    resolve_placeholders,
     span_overruns_quotes,
     strip_quoted,
+    strip_quoted_indexed,
     substitution_span_offsets,
     substitution_spans_matching,
 )
@@ -186,6 +188,8 @@ def _scan(cmd):
     # A quoted `"$?"` is a status read the quote strip would erase to the
     # placeholder; unquote that one token first (gate-discard reads it).
     cmd = re.sub(r'"(\$\?|\$\{\?\})"', r"\1", cmd)
+    # Kept unblanked for the one test that reads inside a quoted word.
+    unblanked_cmd = cmd
     scanned = strip_quoted(cmd)
     if scanned is not None:
         cmd = scanned
@@ -668,20 +672,41 @@ def _scan(cmd):
     # Commands that only read what they are given, as the first stage or a later
     # one, so a gate name in them is an argument and not a run. sed and awk are
     # left out on purpose, although that over-blocks: both can run their input.
-    # `git grep -O` / `--open...` runs a program (`-o` does not).
+    # Other filters (sort, uniq, cut, tr) are left out too and over-block:
+    # `sort --compress-program` runs a program, and the rest are not needed yet.
     READER_STAGE = re.compile(
         r"^\s*" + _STAGE_LEAD + r"(?:cat|ls|wc|stat|file|head|tail|diff|grep|egrep|fgrep|shellcheck"
-        r"|git(?:\s+-C\s+\S+)?\s+(?:log|diff|show|status|blame|ls-files"
-        r"|grep(?!.*?\s(?:-[A-Za-z]*O|--op))))(?=\s|$)"
+        r"|git(?:\s+-C\s+\S+)?\s+(?:log|diff|show|status|blame|ls-files|grep))(?=\s|$)"
     )
+    # `git grep -O` / `--open...` runs a program (`-o` does not). Tested on
+    # every word of the command as bash decodes it (quotes, `$'...'`), which
+    # over-blocks a pattern such as `-e -TODO`, or a `-O` word elsewhere.
+    # Not seen: a word bash builds at run time (`$x`, `{-Osh,}`, a glob).
+    GIT_GREP = re.compile(r"\bgit\b.*?\sgrep(?=\s|$)")
+    OPENS_A_PAGER = re.compile(r"-[A-Za-z]*O|--op")
     # A substitution, or a background `&` (not `2>&1`, `&>`, `<&`): either can run
     # a second command inside what looks like a reader's stage.
     HIDES_A_COMMAND = re.compile(r"\$\(|`|<\(|>\(|(?<![<>&])&(?![>&])")
 
 
+    def has_pager_word():
+        parsed = strip_quoted_indexed(unblanked_cmd, bash_words=True)
+        if parsed is None:
+            return True
+        view, values = parsed
+        index = 0
+        for token in view.split():
+            word, index = resolve_placeholders(token, values, index)
+            if OPENS_A_PAGER.match(word):
+                return True
+        return False
+
+
     def reader_only(stages):
         """True when stages[0] reads files and no later stage can run what it prints."""
         if not READER_STAGE.match(stage_head(stages[0])) or HIDES_A_COMMAND.search("|".join(stages)):
+            return False
+        if any(GIT_GREP.search(stage) for stage in stages) and has_pager_word():
             return False
         return all(
             READER_STAGE.match(stage_head(later))
