@@ -1091,7 +1091,11 @@ deny "R54b: unchanged tagged file whose blob was never stored denies" "$L44" "gi
 # --- its unrolled reference). The step-0 allowance's reset count expands the
 # --- same way, so a second, variable-carried reset keeps the ask. A
 # --- non-destructive verb carried by a variable (`git log $NOPE`) stays
-# --- silent. ---
+# --- silent. The reset count binds variables exactly as the walk binds
+# --- them (its own `_track_vars`, plus its one-item `for` header rule), so
+# --- a second `reset --hard` carried through a prefix assignment, an export
+# --- or a loop variable is counted and keeps the ask (T8-T10); the judged
+# --- path does not change, and the pins below hold without the count fix. ---
 
 # T1: a subcommand carried by a variable, chained after the verbatim block
 # (base: silent — `destructive()` read the raw `$V`).
@@ -1133,6 +1137,44 @@ pass "pin: restore --staged f passes" "$REPO" "git restore --staged f"
 ask  "pin: restore --staged \$NOPE asks" "$REPO" 'git restore --staged $NOPE'
 ask  "pin: checkout HEAD -- \$T603_CLEAN with T603_CLEAN=f (clean path) keeps the ask" "$REPO" 'T603_CLEAN=f; git checkout HEAD -- $T603_CLEAN'
 ask  "pin: restore \$P (variable path) with P bound to a clean path keeps the ask" "$REPO" 'P=e/b; git restore $P'
+
+# T8: a second reset whose subcommand expands from the shell's V, while the
+# stage's own prefix assignment rebinds V only for git's environment. Bash
+# runs `git reset --hard`; the count must see it (a prefix bind would
+# read `log`).
+ask  "T8: block then prefix-carried git reset --hard asks" "$REPO" "V=reset; $(skill_cmd "$WT_AGENT")
+V=log git \$V --hard"
+# T9: the carried value set by an export: bound like any assignment.
+ask  "T9: block then export-carried reset asks" "$REPO" "V=log; $(skill_cmd "$WT_AGENT")
+export V=reset; git \$V --hard"
+# T10: the carried value is a one-item for list.
+ask  "T10: block then for-carried reset asks" "$REPO" "V=log; $(skill_cmd "$WT_AGENT")
+for V in reset; do git \$V --hard; done"
+# Pins (green without the count fix, must stay): an unresolvable rest
+# word asks under every judged verb, under a fanout runner, and inside a
+# substitution span, assignment- or export-bound.
+ask  "pin: reset --soft \$NOPE (unresolvable flag-or-target) asks" "$REPO" 'git reset --soft $NOPE'
+ask  "pin: xargs git checkout \$NOPE (unresolvable ref, fanout) asks" "$REPO" 'git ls-files -m | xargs git checkout $NOPE'
+ask  "pin: span-carried reset (V=reset; X=\$(git \$V --hard)) asks" "$REPO" 'V=reset; X=$(git $V --hard)'
+ask  "pin: span, export-bound (export V=reset; X=\$(git \$V --hard)) asks" "$REPO" 'export V=reset; X=$(git $V --hard)'
+ask  "pin: clean \$NOPE (unresolvable rest word) asks" "$REPO" 'git clean $NOPE'
+ask  "pin: switch \$NOPE (unresolvable rest word) asks" "$REPO" 'git switch $NOPE'
+# The cause sentence caps the named word like the git words are capped: a
+# 200-character variable name reaches the reason cut to LABEL_MAX (160), so
+# the reason stays under the pinned sentences plus two capped words (1000).
+count=$((count + 1))
+longname=$(printf 'N%.0s' $(seq 1 200))
+run_hook "$REPO" "git restore \$$longname"
+reason=$(jq -r '.hookSpecificOutput.permissionDecisionReason' <<<"$LAST_OUT" 2>/dev/null)
+full="\$$longname"
+trunc="\$${longname:0:159}"
+if [ "$LAST_RC" = 0 ] && [ -n "$reason" ] && [[ "$reason" != *"$full"* ]] \
+  && [[ "$reason" == *"the judged word '$trunc' does not resolve"* ]] && (( ${#reason} < 1000 )); then
+  echo "ok   [cause sentence caps the named word]"
+else
+  echo "FAIL [cause sentence cap]: ${reason:0:300}"
+  fail=1
+fi
 
 # --- non-Bash, malformed, empty ---
 count=$((count + 1))

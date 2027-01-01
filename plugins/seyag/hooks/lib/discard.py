@@ -103,6 +103,8 @@ from shell_quotes import (
 from prose_skip import executed_spans, names_shell
 from shell_state import (
     State,
+    _loop_item_value,
+    _track_vars,
     apply_dir_builtin,
     expand_home,
     expand_judged_word,
@@ -207,11 +209,12 @@ REPO_OPTS = ("--git-dir", "--work-tree")
 REPO_ENV = ("GIT_DIR", "GIT_WORK_TREE")
 
 # The git verbs `destructive()` reads: once the (expanded) subcommand names
-# one, every rest word is a judged word too (TASK-603).
+# one, every rest word is a judged word too (TASK-603). Keep in sync with
+# `destructive()`'s verb branches.
 JUDGED_VERBS = frozenset({"reset", "restore", "clean", "checkout", "switch"})
 
-# An assignment word, as the walk's `_assign_word` binds it (`shell_state`).
-_ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)(\+?)=(.*)$", re.S)
+# A loop variable name, as the walk's for/select header rule reads it.
+_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 class Context:
@@ -681,24 +684,38 @@ def _bare(text):
     return re.sub(r"[\"'\\]", "", text)
 
 
-def _bind_assignments(argv, state):
-    """Bind `argv`'s leading `NAME=value` words into `state` the way the
-    walk's `_assign_word` does (value expanded, None when empty or
-    unresolvable), returning the names bound. Used by `_scan_reset_hard`,
-    which reads no walk state and keeps its own."""
-    bound = []
-    for w in argv:
-        m = _ASSIGN_RE.match(w)
-        if not m:
-            break
-        name, plus, val = m.group(1), m.group(2), m.group(3)
-        if plus or state.vars_disabled:
-            state.vars[name] = None
-        else:
-            val = expand_vars(val, state)
-            state.vars[name] = None if not val or unresolvable_cd_target(val) else val
-        bound.append(name)
-    return bound
+_ABSENT = object()  # a name absent from state.vars, as distinct from a None value
+
+
+def _bind_stage(argv, state):
+    """Bind into `state` what one stage's tokens change, exactly as the
+    judgment walk binds it (`shell_state._track_vars`: all-assignment stages,
+    export/declare/typeset/local/readonly, read, unset — a mixed stage such as
+    `V=log git $V --hard` binds nothing, since that prefix only reaches git's
+    environment; plus the walk's for/select header rule). Returns the names
+    whose tracked value the stage changed. Used by `_scan_reset_hard`, which
+    keeps its own state so the count reads what the walker reads."""
+    pre = dict(state.vars)
+    _track_vars(argv, state)
+    if (
+        argv[0] in ("for", "select")
+        and len(argv) > 2
+        and argv[2] == "in"
+        and isinstance(argv[1], str)
+        and _NAME_RE.match(argv[1])
+    ):
+        items = []
+        for t in argv[3:]:
+            if t == "do":
+                break
+            items.append(t)
+        bound = None
+        if argv[0] == "for" and len(items) == 1:
+            bound = _loop_item_value(items[0], state)
+        state.vars[argv[1]] = bound
+        if argv[0] == "select":
+            state.vars["REPLY"] = None
+    return [n for n in set(pre) | set(state.vars) if pre.get(n, _ABSENT) != state.vars.get(n, _ABSENT)]
 
 
 def _scan_git_stage(subcmd, rest, state):
@@ -745,14 +762,16 @@ def _scan_reset_hard(text, shell_fed=None, state=None):
     would under-count and could excuse a deeply wrapped second reset).
     `shell_fed` (None: decided here by `names_shell(text)`) is carried down
     the recursion, so a span nested in text a shell runs is counted too.
-    `state` (None: fresh) carries the assignments the scanned text binds, in
-    stage order: a stage's git words read resolved from the assignments
-    before it and from its own leading `NAME=value` words (TASK-603, so a
-    variable-carried `reset --hard` counts). A wrapper's text gets a copy of
-    the state at its stage; a substitution span, whose place in the order is
-    not known here, gets the state this text STARTED with minus every name
-    this text assigns — never a later value, which could read a real reset
-    as another verb."""
+    `state` (None: fresh) carries the variables the scanned text binds, in
+    stage order, bound exactly as the walk binds them (`_track_vars`, plus
+    the walk's for/select header rule: TASK-603, so a variable-carried
+    `reset --hard` counts): a stage's git words read resolved from the state
+    the stages before it left. A wrapper's text gets a copy of the state at
+    its stage; a substitution span, whose place in the order is not known
+    here, gets the state this text STARTED with minus every name whose
+    tracked value this text changes (by value diff, so an export, a
+    declaration, a read target or a loop binding counts too) — never a later
+    value, which could read a real reset as another verb."""
     if shell_fed is None:
         shell_fed = names_shell(text)
     if state is None:
@@ -765,7 +784,7 @@ def _scan_reset_hard(text, shell_fed=None, state=None):
     for stages in pipelines:
         for argv in stages:
             stage_words.append((argv, " ".join(argv)))
-            rebound.update(_bind_assignments(argv, state))
+            rebound.update(_bind_stage(argv, state))
             unwrapped, _ = unwrap_runners(argv)
             if not unwrapped:
                 continue
@@ -1032,6 +1051,8 @@ def _single_is_path(eff_dir, word):
     `paths_verdict`'s literalism). Called with a word `judge_git` already
     read resolved (TASK-603); a word that did not resolve never reaches
     here — it asks."""
+    # Unreachable from judge_git since TASK-603 (an unresolved word asks before
+    # this call); kept for a direct caller passing a raw word.
     if "$" in word or "`" in word:
         return False
     if _LITERAL_BAD.search(word) or _PATH_LEADING_TILDE.search(word):
@@ -1150,7 +1171,7 @@ def judge_git(unwrapped, state, payload_cwd, session_id, raw="", fanout=False, r
     if wt_v == "deny" and wt_cause:
         sentences.append(wt_cause)
     if dropped is not None:
-        sentences.append(f"Cause: the judged word '{dropped}' does not resolve, so the git words it carries cannot be read.")
+        sentences.append(f"Cause: the judged word '{dropped[:LABEL_MAX]}' does not resolve, so the git words it carries cannot be read.")
     sentences.append("Off switch: SYG_DISABLE=discard.")
     reason = " ".join(sentences)
     if wt_v == "deny":
