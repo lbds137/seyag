@@ -41,6 +41,8 @@ from shell_quotes import (
     _COMPOUND_OPENERS,
     _LEADING_KEYWORDS,
     _Op,
+    _REDIRECT_OPERATOR,
+    _REDIRECT_WORD,
     strip_redirections,
     unwrap_runners,
 )
@@ -129,12 +131,16 @@ def _loop_body_tokens(pieces, p_idx, start):
 
 def _body_after_header(body):
     """A for/select body with its header words (NAME, in, the list) sliced
-    off: everything from the body's first operator on. The header runs before
-    every iteration, so its expansions are not body uses (F5); a body with no
-    operator at all is all header, and an arithmetic header's parens mark
+    off: everything from the body's first operator on — or from its first
+    `do` word, whichever comes first (a positional-less `for i do …` has no
+    in-list operator, and without the `do` cut the whole body reads as
+    header and none of it scans). The header runs before
+    every iteration, so its expansions are not body uses; a body with no
+    operator and no `do` word at all is all header (returns empty), and an
+    arithmetic header's parens mark
     their interior child, so nothing in them counts — both fail safe."""
     for i, tok in enumerate(body):
-        if isinstance(tok, _Op):
+        if isinstance(tok, _Op) or tok == "do":
             return body[i + 1 :]
     return []
 
@@ -162,7 +168,7 @@ def _body_commands(body):
     module sits against its size ceiling; if it ever makes room, re-deriving
     this pass there is the reuse to seek."""
     records = []  # [argv, chain_head, unconditional, child]
-    frames = []  # [closer word, conditional, flushed record ids]
+    frames = []  # [closer word, conditional, flushed record ids, saved enclosing and-or list]
     pending_ids = []  # ids a `}` group flushed; the next `|`/`|&`/`&` marks them child
     funcdef_pending = False  # a def header was seen; its next frame is the body
     prev_op = None
@@ -206,12 +212,14 @@ def _body_commands(body):
                 piped = False
                 pipe_ids = []
                 if tok == "(":
-                    frames.append([")", funcdef_pending, []])
+                    frames.append([")", funcdef_pending, [], list(list_ids)])
                     funcdef_pending = False
                     list_ids = []
                 elif tok == ")":
                     if frames and frames[-1][0] == ")":
-                        frames.pop()
+                        popped = frames.pop()
+                        list_ids = popped[3]
+                        list_ids.extend(popped[2])
                 elif tok == "&":
                     for rid in list_ids:
                         records[rid][3] = True
@@ -226,24 +234,28 @@ def _body_commands(body):
             continue
         w = tok
         # a redirection word is not a command: it must not drop the previous
-        # group's pending records before the `|`/`&` that marks them arrives
-        # (first char < or >, or a digit first char with < or > in the word —
-        # `2>&1`, `>log`, `<<EOF`; a command word like `2to3` has neither)
-        if not (w[:1] in ("<", ">") or (w[:1].isdigit() and ("<" in w or ">" in w))):
+        # group's pending records before the `|`/`&` that marks them arrives.
+        # The classification is shell_quotes' shared pair (strip_redirections'
+        # rules): an operator apart from its target and a glued redirect word
+        # alike are not commands, so pending survives. The target of an apart
+        # operator never reaches this check as its own command — the word
+        # loop below consumes operator and target as one command.
+        if not (_REDIRECT_OPERATOR.match(w) or _REDIRECT_WORD.match(w)):
             pending_ids = []  # dropped at the next command word if no op marked them
         if at_cmd_start:
             if w in _COMPOUND_CLOSERS and frames and frames[-1][0] == w:
                 popped = frames.pop()
                 prev_op = None
+                # the enclosing and-or list resumes: the compound's own
+                # records rejoin it, so a trailing `&` backgrounds the whole
+                # list, the arm head before the compound included. A `}`
+                # group's records also stay pending for the next `|`/`&`
+                # (fi/done/esac pops do not — their frames are conditional,
+                # so the child flag would be redundant there).
+                list_ids = popped[3]
+                list_ids.extend(popped[2])
                 if w == "}":
-                    # the group's records stay in the open and-or list: a
-                    # trailing `&` backgrounds the whole list, group included.
-                    # fi/done/esac pops keep the reset — their frames are
-                    # conditional, so the child flag would be redundant there.
                     pending_ids = popped[2]
-                    list_ids.extend(popped[2])
-                else:
-                    list_ids = []
                 i += 1
                 continue
             if w in _OPENERS:
@@ -253,7 +265,7 @@ def _body_commands(body):
                 # group): a def body's assignments never run at the
                 # definition and an arm's may never run in this shell, so
                 # neither may count
-                frames.append([_OPENERS[w], w != "{" or funcdef_pending or prev_op in ("&&", "||"), []])
+                frames.append([_OPENERS[w], w != "{" or funcdef_pending or prev_op in ("&&", "||"), [], list(list_ids)])
                 funcdef_pending = False
                 list_ids = []
                 i += 1
@@ -281,7 +293,7 @@ def _body_commands(body):
                     # `time`, `then` before it) still opens its frame —
                     # `_loop_body_tokens` retains these words so the frame
                     # can be seen; the same arm/def-body rule applies
-                    frames.append([_OPENERS[kw], kw != "{" or funcdef_pending or prev_op in ("&&", "||"), []])
+                    frames.append([_OPENERS[kw], kw != "{" or funcdef_pending or prev_op in ("&&", "||"), [], list(list_ids)])
                     funcdef_pending = False
                     list_ids = []
                     continue
@@ -295,7 +307,7 @@ def _body_commands(body):
                 # `time` eaten before it — the loop-openers among them were
                 # handled above) still opens its frame; `_loop_body_tokens`
                 # retains these words so the frame can be seen
-                frames.append([_OPENERS[body[i]], body[i] != "{" or funcdef_pending or prev_op in ("&&", "||"), []])
+                frames.append([_OPENERS[body[i]], body[i] != "{" or funcdef_pending or prev_op in ("&&", "||"), [], list(list_ids)])
                 funcdef_pending = False
                 list_ids = []
                 i += 1

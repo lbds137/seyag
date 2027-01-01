@@ -821,18 +821,32 @@ def _apply_loop_entry(body, worlds, S, F, list_entry, void_names, skip_names=fro
     `skip_names` are the header-bound names that never enter `rebinds` (the
     header re-binds them every iteration, so a body assignment to them never
     reaches the next iteration's use). The env-scan input drops the retained
-    compound keywords (for/select/done): the retained form glues a nested
+    compound keywords (for/select/done) at a command start (a retained `do`
+    re-opens one): the retained form glues a nested
     loop's header onto its first body command, which would hide that
     command's env writes. The rebind scanner lives in
     lib/loop_rebinds.py; only unconditional in-body assignments count — an
     `&&`/`||` arm, a subshell, an `if` branch or a function-definition body
     must not hide a later real rebind behind it."""
     # The retained body form keeps nested compound keywords (for/select/done)
-    # whose header `;` was skipped — a nested loop's header words glue onto its
-    # first body command, and the env scan would read that command as the
-    # keyword and miss its env write. Drop the keywords from the env-scan
-    # input only; the rebind scan keeps `scan_body` untouched.
-    argvs = [a for p in _pipelines([t for t in body if not (isinstance(t, str) and t in ("for", "select", "done"))]) for a in p]
+    # whose header `;` was skipped — at a command start the env scan would
+    # read the keyword as the command and miss the next command's env write.
+    # Drop them at a command start only (mid-argv words like `export done=…`
+    # are data, not keywords); a retained `do` re-opens a command start, so
+    # the keyword glued after it is still dropped. The rebind scan keeps
+    # `scan_body` untouched.
+    scan_tokens = []
+    at_start = True
+    for t in body:
+        if isinstance(t, _Op):
+            at_start = True  # an operator opens the next command position
+            scan_tokens.append(t)
+            continue
+        if at_start and t in ("for", "select", "done"):
+            continue  # the retained compound keyword: drop from the env-scan input
+        at_start = t == "do"  # a retained `do` opens the next command position
+        scan_tokens.append(t)
+    argvs = [a for p in _pipelines(scan_tokens) for a in p]
     has_void, has_dyn, exp_k, unset_k = _scan_env_writes(argvs, void_names)
     if has_void or has_dyn or exp_k or unset_k:
         for st in worlds + S + F + list_entry:

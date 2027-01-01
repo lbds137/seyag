@@ -1385,6 +1385,125 @@ check(
         [{"V": "status", "i": None}],
     ),
 )
+# A compound opener resets the open and-or list; without the enclosing list
+# carried on the frame and restored at the pop, an arm head BEFORE the
+# compound drops out of the list and a trailing `&` cannot mark it child —
+# its assignment reads unconditional and hides the later rebind. The scan
+# fix lands the entry-null (the for-view pins it); the git view stays
+# shadowed by the walk's single-world application (TASK-674: flips when
+# fixed). One row per opener kind.
+_t662_f1a = run_vars("V=log; for i in 1 2; do V=status && { :; } & git $V --hard; V=reset; done")
+check(
+    "t662: an arm head before a braced group stays in the enclosing and-or list the trailing & backgrounds (the scan window lands; the git view stays shadowed) (TASK-674: flips when fixed)",
+    (
+        [v for a, v in _t662_f1a if a == ("for", "i", "in", "1", "2")],
+        [v for a, v in _t662_f1a if a == ("git", "$V", "--hard")],
+    ),
+    (
+        [{"V": None, "i": None}],
+        [{"V": "status", "i": None}],
+    ),
+)
+_t662_f1b = run_vars("V=log; for i in 1 2; do V=status && if :; then :; fi & git $V --hard; V=reset; done")
+check(
+    "t662: an arm head before an if compound stays in the enclosing and-or list the trailing & backgrounds (the scan window lands; the git view stays shadowed) (TASK-674: flips when fixed)",
+    (
+        [v for a, v in _t662_f1b if a == ("for", "i", "in", "1", "2")],
+        [v for a, v in _t662_f1b if a == ("git", "$V", "--hard")],
+    ),
+    (
+        [{"V": None, "i": None}],
+        [{"V": "status", "i": None}],
+    ),
+)
+_t662_f1c = run_vars("V=log; for i in 1 2; do V=status && case x in x) : ;; esac & git $V --hard; V=reset; done")
+check(
+    "t662: an arm head before a case compound stays in the enclosing and-or list the trailing & backgrounds (the scan window lands; the git view stays shadowed) (TASK-674: flips when fixed)",
+    (
+        [v for a, v in _t662_f1c if a == ("for", "i", "in", "1", "2")],
+        [v for a, v in _t662_f1c if a == ("git", "$V", "--hard")],
+    ),
+    (
+        [{"V": None, "i": None}],
+        [{"V": "status", "i": None}],
+    ),
+)
+_t662_f1d = run_vars("V=log; for i in 1 2; do V=status && for j in a; do :; done & git $V --hard; V=reset; done")
+check(
+    "t662: an arm head before a nested for stays in the enclosing and-or list the trailing & backgrounds (the scan window lands; the git view stays shadowed) (TASK-674: flips when fixed)",
+    (
+        [v for a, v in _t662_f1d if a == ("for", "i", "in", "1", "2")],
+        [v for a, v in _t662_f1d if a == ("git", "$V", "--hard")],
+    ),
+    (
+        # the j: 'a' in the git view is the walk's own binding of the nested
+        # header name to its item value, there once the entry-null lands
+        [{"V": None, "i": None}],
+        [{"V": "status", "i": None, "j": "a"}],
+    ),
+)
+_t662_f1e = run_vars("V=log; for i in 1 2; do V=status && ( : ) & git $V --hard; V=reset; done")
+check(
+    "t662: an arm head before a subshell stays in the enclosing and-or list the trailing & backgrounds (the scan window lands; the git view stays shadowed) (TASK-674: flips when fixed)",
+    (
+        [v for a, v in _t662_f1e if a == ("for", "i", "in", "1", "2")],
+        [v for a, v in _t662_f1e if a == ("git", "$V", "--hard")],
+    ),
+    (
+        [{"V": None, "i": None}],
+        [{"V": "status", "i": None}],
+    ),
+)
+# Redirect spellings the glued-word shape does not cover: a target apart from
+# its operator is consumed by the same command's word loop (it never reaches
+# the pending check as its own command), and `&>` rides the and-or list the
+# `}` pop restored. The scan window lands (for-view); the git view stays
+# shadowed (TASK-674: flips when fixed).
+_t662_rspace = run_vars("V=log; for i in 1 2; do { V=status; } > /dev/null | cat; git $V --hard; V=reset; done")
+check(
+    "t662: a spaced redirect target after a group keeps the group child (the scan window lands; the git view stays shadowed) (TASK-674: flips when fixed)",
+    (
+        [v for a, v in _t662_rspace if a == ("for", "i", "in", "1", "2")],
+        [v for a, v in _t662_rspace if a == ("git", "$V", "--hard")],
+    ),
+    (
+        [{"V": None, "i": None}],
+        [{"V": "status", "i": None}],
+    ),
+)
+_t662_amp = run_vars("V=log; for i in 1 2; do { V=status; } &>/dev/null & git $V --hard; V=reset; done")
+check(
+    "t662: an &> redirect after a group keeps the group child (the scan window lands; the git view stays shadowed) (TASK-674: flips when fixed)",
+    (
+        [v for a, v in _t662_amp if a == ("for", "i", "in", "1", "2")],
+        [v for a, v in _t662_amp if a == ("git", "$V", "--hard")],
+    ),
+    (
+        [{"V": None, "i": None}],
+        [{"V": "status", "i": None}],
+    ),
+)
+# A positional-less `for i do …` body never runs in the hook's context (no
+# positional params, zero iterations — live bash agrees), and the scan now
+# sees its body use. The judged records are still the walk's zero-iteration
+# emission: the header glues into one phantom record carrying the use
+# (TASK-669: flips when fixed), the body statements are walked with their
+# assignments applied, and no git record exists to judge — pinned as the
+# walk emits them today.
+check(
+    "t662: a positional-less for body's judged records stay as the walk emits them (TASK-669: flips when fixed)",
+    [
+        (a, v)
+        for a, v in run_vars("V=log; for i do git $V --hard; V=reset; done")
+        if a in (("for", "i", "do", "git", "$V", "--hard"), ("V=reset",), ("done",))
+    ],
+    [
+        (("for", "i", "do", "git", "$V", "--hard"), {"V": "log", "i": None}),
+        (("V=reset",), {"V": "reset", "i": None}),
+        (("done",), {"V": "log", "i": None}),
+        (("done",), {"V": "reset", "i": None}),
+    ],
+)
 # A nested for/select's retained form glues its header words onto its first
 # body command (the header's `;` is skipped), so the env-writes scan reads
 # that command as the keyword `for`/`select` and misses its env write — the
