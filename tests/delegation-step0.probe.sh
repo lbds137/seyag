@@ -3,8 +3,11 @@
 # ("## Worktree contract") and manual Transfer fallback block
 # ("## When the worker reports" -> "**Transfer**").
 # Extracts the FIRST ```bash fence of SKILL.md's "## Worktree contract" section
-# and pins:
-#   - structure: the block carries a WT= line and a CONDITIONAL guard
+# - step 0 ships as TWO self-contained commands, split on the marker comment
+#   line inside the fence (command 1 = identity guard, command 2 = base
+#   self-heal) - and pins:
+#   - structure: both split parts are non-empty (a rejoined or drifted block
+#     fails here) and command 1 carries a WT= line and a CONDITIONAL guard
 #     (if [ -n "$WT" ]). A FILLED WT must be absolute (a relative path is
 #     refused) and its exact-tree check stops on any tree but the unit's own
 #     (wrong sibling, missing tree, the driver's tree, a cwd inside a
@@ -12,12 +15,14 @@
 #     (git-dir != git-common-dir): a main checkout stops - including a
 #     lost-isolation resume sitting at base. Neither branch ever creates a
 #     worktree;
-#   - behavior: a stale base heals in both modes (filled and empty WT); an
+#   - behavior: the two parts run as SEPARATE bash invocations; a stale base
+#     heals in both modes (filled and empty WT); an
 #     at-base tree passes clean or dirty; a worker commit, a stale dirty
 #     tree, a wrong branch, an unreachable SHA, and a failing git log or
 #     git status during heal all stop with rc != 0, the worker's tree
-#     untouched;
-#   - a FILLED WT at a non-repo directory and an EMPTY WT outside any repo both stop with their proper STOP token and no git fatal or cd noise on the output, and the block stays set-e-safe (a set -euo pipefail wrapper still prints both STOPs);
+#     untouched; command 2 alone, without command 1 in the same shell, still
+#     heals a prepared matching tree;
+#   - a FILLED WT at a non-repo directory and an EMPTY WT outside any repo both stop with their proper STOP token and no git fatal or cd noise on the output, and both commands stay set-e-safe (a set -euo pipefail wrapper still prints both STOPs);
 #   - prose: the extracted section says a worker never creates the worktree
 #     and names this probe, and the file carries no copy of the OLD
 #     "pwd | grep -q" guard.
@@ -65,6 +70,27 @@ block=$(printf '%s\n' "$section" | awk '/^```bash$/{f=1; next} /^```$/{if (f) ex
   || { bad "extraction: no bash fence in section '## Worktree contract'"; exit 1; }
 
 printf '%s\n' "$block" > "$TMP/block.sh"
+
+# --- split: the fence holds TWO self-contained commands separated by the marker line ----
+MARKER='# --- step 0 runs as TWO shell calls: folder-change-capped guards judge per command ---'
+cmd1=$(printf '%s\n' "$block" | awk -v m="$MARKER" 'index($0, m) == 1 {exit} {print}')
+cmd2=$(printf '%s\n' "$block" | awk -v m="$MARKER" 'seen {print} index($0, m) == 1 {seen=1}')
+
+printf '%s\n' "$cmd1" > "$TMP/cmd1.sh"
+printf '%s\n' "$cmd2" > "$TMP/cmd2.sh"
+
+marker_count=$(printf '%s\n' "$block" | grep -cF -- "$MARKER")
+[ "$marker_count" = 1 ] \
+  && ok "structure: the split marker appears exactly once" \
+  || bad "structure: the split marker is missing or duplicated (count: $marker_count) - the block drifted"
+
+[ -n "$cmd1" ] \
+  && ok "structure: command 1 (identity guard) is non-empty" \
+  || bad "structure: command 1 is empty - the block was rejoined or the marker drifted"
+
+[ -n "$cmd2" ] \
+  && ok "structure: command 2 (base self-heal) is non-empty" \
+  || bad "structure: command 2 is empty - the block was rejoined or the marker drifted"
 
 # positive controls: the extraction caught the real self-heal block, not a
 # stranger (else the scenarios below would be vacuous)
@@ -114,6 +140,7 @@ grep -q 'WT must be an absolute path' <<<"$block" \
 #   isotree     at c0, agent branch   (stale base, empty-WT isolation heal case)
 #   logfail     at c0, agent branch   (stale base, git log fails with rc 128 during heal)
 #   stfail      at c0, agent branch   (stale base, git status fails with rc 128 during heal)
+#   standalone  at c0, agent branch   (stale base; command 2 heals it ALONE, no command 1)
 # repo2: a second repo with no worktrees - its checkout is a MAIN checkout
 # whose HEAD sha is unreachable from repo1 (empty-WT and relative-WT cwd).
 repo="$TMP/repo1"
@@ -148,6 +175,7 @@ printf 'base dirt\n' >> "$repo/.claude/worktrees/atbasedirty/track.txt"
 git -C "$repo" worktree add -q -b worktree-agent-isotree "$repo/.claude/worktrees/isotree" "$c0"
 git -C "$repo" worktree add -q -b worktree-agent-logfail "$repo/.claude/worktrees/logfail" "$c0"
 git -C "$repo" worktree add -q -b worktree-agent-stfail "$repo/.claude/worktrees/stfail" "$c0"
+git -C "$repo" worktree add -q -b worktree-agent-standalone "$repo/.claude/worktrees/standalone" "$c0"
 
 unit="$repo/.claude/worktrees/unit"
 sibling="$repo/.claude/worktrees/sibling"
@@ -160,17 +188,38 @@ atbasedirty="$repo/.claude/worktrees/atbasedirty"
 isotree="$repo/.claude/worktrees/isotree"
 logfail="$repo/.claude/worktrees/logfail"
 stfail="$repo/.claude/worktrees/stfail"
+standalone="$repo/.claude/worktrees/standalone"
 committed_head=$(git -C "$committed" rev-parse HEAD)
 wtcount=$(git -C "$repo" worktree list | wc -l)
 
-# run_scenario WT CWD REQ: substitute the block's REQ=/WT= lines, run the
-# script from CWD, leave the exit code in RC and the combined output in OUT.
+# run_scenario WT CWD REQ [STRICT]: substitute the two commands' REQ=/WT=
+# lines, then run command 1 and command 2 as SEPARATE bash invocations from
+# CWD (the real transport: folder-change-capped guards judge per command).
+# RC and OUT carry the first failing command's exit code and output, or
+# command 2's when both pass. STRICT runs both parts under bash -euo
+# pipefail. Extra env for the git shims comes from the caller's variable
+# prefix.
 RC=1
 OUT=""
 run_scenario() {
-  local wt=$1 cwd=$2 r=$3
-  sed -e "s|^REQ=.*|REQ=$r|" -e "s|^WT=.*|WT='$wt'|" "$TMP/block.sh" > "$TMP/step0.sh"
-  OUT=$(cd "$cwd" && bash "$TMP/step0.sh" 2>&1)
+  local wt=$1 cwd=$2 r=$3 mode=${4:-default} rc1
+  sed -e "s|^REQ=.*|REQ=$r|" -e "s|^WT=.*|WT='$wt'|" "$TMP/cmd1.sh" > "$TMP/step0-c1.sh"
+  sed -e "s|^REQ=.*|REQ=$r|" -e "s|^WT=.*|WT='$wt'|" "$TMP/cmd2.sh" > "$TMP/step0-c2.sh"
+  if [ "$mode" = strict ]; then
+    OUT=$(cd "$cwd" && bash -euo pipefail "$TMP/step0-c1.sh" 2>&1)
+  else
+    OUT=$(cd "$cwd" && bash "$TMP/step0-c1.sh" 2>&1)
+  fi
+  rc1=$?
+  if [ "$rc1" -ne 0 ]; then
+    RC=$rc1
+    return 0
+  fi
+  if [ "$mode" = strict ]; then
+    OUT=$(cd "$cwd" && bash -euo pipefail "$TMP/step0-c2.sh" 2>&1)
+  else
+    OUT=$(cd "$cwd" && bash "$TMP/step0-c2.sh" 2>&1)
+  fi
   RC=$?
 }
 
@@ -407,9 +456,7 @@ else
 fi
 
 # --- 18. set -euo pipefail wrapper, empty WT outside a repo: the captures stay set-e-safe (TASK-329 R1 review S2) ----------
-sed -e "s|^REQ=.*|REQ=$req|" -e "s|^WT=.*|WT=''|" "$TMP/block.sh" > "$TMP/step0-se.sh"
-OUT=$(cd "$plain" && bash -euo pipefail "$TMP/step0-se.sh" 2>&1)
-RC=$?
+run_scenario "" "$plain" "$req" strict
 [ "$RC" != 0 ] \
   && ok "case 18a: set-e wrapper, empty WT non-repo stops (rc=$RC)" \
   || bad "case 18a: set-e wrapper PASSED the guard (rc=0, out=$OUT)"
@@ -418,9 +465,7 @@ grep -q 'not in a linked worktree' <<<"$OUT" \
   || bad "case 18b: set-e wrapper exited with no STOP (silent set -e death): $OUT"
 
 # --- 19. set -euo pipefail wrapper, filled WT at a MISSING path: WT_REAL capture set-e-safe (TASK-329 R1 review S2 sweep) ----------
-sed -e "s|^REQ=.*|REQ=$req|" -e "s|^WT=.*|WT='$plain/nope'|" "$TMP/block.sh" > "$TMP/step0-se2.sh"
-OUT=$(cd "$plain" && bash -euo pipefail "$TMP/step0-se2.sh" 2>&1)
-RC=$?
+run_scenario "$plain/nope" "$plain" "$req" strict
 [ "$RC" != 0 ] \
   && ok "case 19a: set-e wrapper, missing WT path stops (rc=$RC)" \
   || bad "case 19a: set-e missing-WT PASSED the guard (rc=0, out=$OUT)"
@@ -440,9 +485,7 @@ exec "$REAL_GIT" "$@"
 EOF
 chmod +x "$TMP/shim-log/git"
 
-sed -e "s|^REQ=.*|REQ=$req|" -e "s|^WT=.*|WT='$logfail'|" "$TMP/block.sh" > "$TMP/step0-logfail.sh"
-OUT=$(cd "$logfail" && REAL_GIT="$REAL_GIT" PATH="$TMP/shim-log:$PATH" bash "$TMP/step0-logfail.sh" 2>&1)
-RC=$?
+REAL_GIT="$REAL_GIT" PATH="$TMP/shim-log:$PATH" run_scenario "$logfail" "$logfail" "$req"
 [ "$RC" != 0 ] \
   && ok "case 20a: failing git log stops under default bash (rc=$RC)" \
   || bad "case 20a: failing git log PASSED vacuously under default bash (rc=0, out=$OUT)"
@@ -456,8 +499,7 @@ grep -q 'base differs' <<<"$OUT" \
 if [ "$(git -C "$logfail" rev-parse HEAD)" != "$c0" ]; then
   git -C "$logfail" reset -q --hard "$c0"
 fi
-OUT=$(cd "$logfail" && REAL_GIT="$REAL_GIT" PATH="$TMP/shim-log:$PATH" bash -euo pipefail "$TMP/step0-logfail.sh" 2>&1)
-RC=$?
+REAL_GIT="$REAL_GIT" PATH="$TMP/shim-log:$PATH" run_scenario "$logfail" "$logfail" "$req" strict
 [ "$RC" != 0 ] \
   && ok "case 20d: failing git log stops under set -euo pipefail (rc=$RC)" \
   || bad "case 20d: failing git log PASSED vacuously under set -euo pipefail (rc=0, out=$OUT)"
@@ -479,9 +521,7 @@ exec "$REAL_GIT" "$@"
 EOF
 chmod +x "$TMP/shim-st/git"
 
-sed -e "s|^REQ=.*|REQ=$req|" -e "s|^WT=.*|WT='$stfail'|" "$TMP/block.sh" > "$TMP/step0-stfail.sh"
-OUT=$(cd "$stfail" && REAL_GIT="$REAL_GIT" PATH="$TMP/shim-st:$PATH" bash "$TMP/step0-stfail.sh" 2>&1)
-RC=$?
+REAL_GIT="$REAL_GIT" PATH="$TMP/shim-st:$PATH" run_scenario "$stfail" "$stfail" "$req"
 [ "$RC" != 0 ] \
   && ok "case 21a: failing git status stops under default bash (rc=$RC)" \
   || bad "case 21a: failing git status PASSED vacuously under default bash (rc=0, out=$OUT)"
@@ -495,8 +535,7 @@ grep -q 'base differs' <<<"$OUT" \
 if [ "$(git -C "$stfail" rev-parse HEAD)" != "$c0" ]; then
   git -C "$stfail" reset -q --hard "$c0"
 fi
-OUT=$(cd "$stfail" && REAL_GIT="$REAL_GIT" PATH="$TMP/shim-st:$PATH" bash -euo pipefail "$TMP/step0-stfail.sh" 2>&1)
-RC=$?
+REAL_GIT="$REAL_GIT" PATH="$TMP/shim-st:$PATH" run_scenario "$stfail" "$stfail" "$req" strict
 [ "$RC" != 0 ] \
   && ok "case 21d: failing git status stops under set -euo pipefail (rc=$RC)" \
   || bad "case 21d: failing git status PASSED vacuously under set -euo pipefail (rc=0, out=$OUT)"
@@ -507,6 +546,24 @@ grep -q 'base differs' <<<"$OUT" \
   && ok "case 21f: stfail HEAD stays c0 under set -euo pipefail" \
   || bad "case 21f: stfail HEAD moved to $(git -C "$stfail" rev-parse HEAD) under set -euo pipefail"
 clean_tree "$stfail" "case 21g"
+
+# --- 22. command 2 standalone in a prepared matching tree: self-containment (TASK-661) ----
+# No command 1 has run in this shell: command 2 alone heals the stale
+# worktree-agent-standalone tree (same dispatch base, clean, agent branch)
+# and prints the log line.
+sed -e "s|^REQ=.*|REQ=$req|" -e "s|^WT=.*|WT=''|" "$TMP/cmd2.sh" > "$TMP/step0-cmd2-only.sh"
+OUT=$(cd "$standalone" && bash "$TMP/step0-cmd2-only.sh" 2>&1)
+RC=$?
+[ "$RC" = 0 ] \
+  && ok "case 22a: cmd2 alone in a stale matching tree exits 0 (self-contained)" \
+  || bad "case 22a: cmd2 standalone failed (rc=$RC, out=$OUT)"
+[ "$(git -C "$standalone" rev-parse HEAD)" = "$req" ] \
+  && ok "case 22b: standalone tree healed to REQ without command 1" \
+  || bad "case 22b: standalone HEAD $(git -C "$standalone" rev-parse HEAD) != REQ"
+grep -q "c1 second commit" <<<"$OUT" \
+  && ok "case 22c: standalone output carries the git log -1 line" \
+  || bad "case 22c: no log line in standalone output: $OUT"
+clean_tree "$standalone" "case 22d"
 
 # --- never-create, asserted directly --------------------------------------------------------
 nowcount=$(git -C "$repo" worktree list | wc -l)
