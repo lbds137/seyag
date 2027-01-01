@@ -1307,6 +1307,17 @@ ask  "t662-bg-group-asks: a backgrounded group's assignment does not hide the re
 # to land, or the hook stays silent where bash really rebinds.
 ask  "t662-brace-nested-loop-asks: a nested loop opened after a { group does not hide the rebind" "$REPO" 'V=log; for i in 1 2; do { for j in a; do :; done; }; git $V --hard; V=reset; done'
 ask  "t662-else-nested-loop-asks: a nested loop opened after else does not hide the rebind" "$REPO" 'V=log; for i in 1 2; do if false; then :; else while false; do :; done; fi; git $V --hard; V=reset; done'
+# Round 7 (TASK-662 R6): a nested loop opener in a piped stage head
+# (`printf x | while read l`, the realistic `git ls-files | while read f`
+# spelling included) or in a `function` definition body used to read plain,
+# so the nested `done` ended the OUTER body scan early and the hook stayed
+# SILENT while bash rebinds V on iteration 2. The command-position rule
+# (after any operator — pieces are not split at pipes — and after a frame
+# word, `function` keeping its NAME at command position) makes the opener
+# push depth, the entry binds V unknown, and the dropped-word ask fires.
+ask  "t662-piped-while-asks: a nested loop opened in a piped stage head does not hide the rebind" "$REPO" 'V=log; for i in 1 2; do printf x | while read l; do :; done; git $V --hard; V=reset; done'
+ask  "t662-lsfiles-piped-while-asks: the realistic ls-files | while spelling does not hide the rebind" "$REPO" 'V=log; for i in 1 2; do git ls-files | while read f; do :; done; git $V --hard; V=reset; done'
+ask  "t662-function-nested-loop-asks: a nested loop opened in a function definition body does not hide the rebind" "$REPO" 'V=log; for i in 1 2; do function f { for j in a; do :; done; }; git $V --hard; V=reset; done'
 
 # T8: a second reset whose subcommand expands from the shell's V, while the
 # stage's own prefix assignment rebinds V only for git's environment. Bash

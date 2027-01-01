@@ -49,7 +49,12 @@ from shell_quotes import (
     unwrap_runners,
     wrapped_command_strings,
 )
-from loop_rebinds import _body_after_header, _loop_body_tokens, scan_loop_rebinds
+from loop_rebinds import (
+    _CMD_POSITION_WORDS,
+    _body_after_header,
+    _loop_body_tokens,
+    scan_loop_rebinds,
+)
 from open_quote import heredoc_scan_text, neutralize_unbalanced_bodies
 from prose_skip import executed_spans, names_shell
 
@@ -821,7 +826,7 @@ def _apply_loop_entry(body, worlds, S, F, list_entry, void_names, skip_names=fro
     `skip_names` are the header-bound names that never enter `rebinds` (the
     header re-binds them every iteration, so a body assignment to them never
     reaches the next iteration's use). The env-scan input drops the retained
-    compound keywords (for/select/done) at a command start: the retained
+    compound keywords (for/select/done) at a command position: the retained
     form glues a nested
     loop's header onto its first body command, which would hide that
     command's env writes. The rebind scanner lives in
@@ -829,20 +834,27 @@ def _apply_loop_entry(body, worlds, S, F, list_entry, void_names, skip_names=fro
     `&&`/`||` arm, a subshell, an `if` branch or a function-definition body
     must not hide a later real rebind behind it."""
     # The retained body form keeps nested compound keywords (for/select/done)
-    # whose header `;` was skipped — at a command start the env scan would
-    # read the keyword as the command and miss the next command's env write.
-    # Drop them at a command start only: an operator alone opens the next
-    # command position, and a mid-argv `do` is data like any word. The
-    # rebind scan keeps `scan_body` untouched.
+    # whose header `;` the scan skipped — at a command position the env scan
+    # would read the keyword as the first word of its glued command (`for do
+    # export K=v` is one argv) and miss the env write behind it. Drop them at
+    # a command position only: the body start, after an operator, or after a
+    # frame word — `_CMD_POSITION_WORDS` is the same set `_loop_body_tokens`'
+    # `head` rule keeps command position across, so a `{`-adjacent `for`
+    # still reads at command position and is dropped, while a mid-argv `do`
+    # is data like any word. The rebind scan keeps `scan_body` untouched.
     scan_tokens = []
-    at_start = True
+    at_cmd_pos = True
     for t in body:
         if isinstance(t, _Op):
-            at_start = True  # an operator opens the next command position
+            at_cmd_pos = True  # an operator opens the next command position
             scan_tokens.append(t)
             continue
-        if at_start and t in ("for", "select", "done"):
+        if t in _CMD_POSITION_WORDS:
+            scan_tokens.append(t)  # a frame word keeps the command position
+            continue
+        if at_cmd_pos and t in ("for", "select", "done"):
             continue  # the retained compound keyword: drop from the env-scan input
+        at_cmd_pos = False
         scan_tokens.append(t)
     argvs = [a for p in _pipelines(scan_tokens) for a in p]
     has_void, has_dyn, exp_k, unset_k = _scan_env_writes(argvs, void_names)

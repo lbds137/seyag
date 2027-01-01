@@ -56,6 +56,14 @@ _OPENERS["select"] = "done"
 
 _LOOP_OPENERS = frozenset(("for", "select", "while", "until"))
 
+# The frame words a command position survives: the body start, an operator
+# and any of these leave the next word at command position. One set drives
+# both consumers of the command-position rule — `_loop_body_tokens`' `head`
+# and shell_state's env-scan filter — so the two cannot drift (TASK-662 R6).
+_CMD_POSITION_WORDS = frozenset(
+    ("{", "then", "else", "elif", "do", "!", "time", "function")
+)
+
 
 def _loop_body_tokens(pieces, p_idx, start):
     """Tokens and operators of the loop body opening at `pieces[p_idx][0][start]`
@@ -64,25 +72,48 @@ def _loop_body_tokens(pieces, p_idx, start):
     are retained — the rebind classifier tracks their frames — while the
     nested header's words (the bound name, `in`, the list, operators
     included) are skipped: the header runs before each of the nested loop's
-    iterations, so its expansions are not body uses. A `{`/`else`/`elif`
-    frame word at head is likewise retained with `head` kept true, so a
-    nested loop opener directly after it within one piece still reads as an
-    opener (without the skip the nested opener reads plain and the nested
-    `done` ends the outer body early). An item spelled `do`
-    ends that skip early (the same fails-safe coarseness the bind site
-    documents for the outer header); a `done` with no `do` seen reads as a
-    plain command word."""
+    iterations, so its expansions are not body uses.
+
+    One command-position rule (TASK-662 R6) governs which word reads as a
+    candidate opener or frame word: the next word sits at command position
+    at the body start, after any operator (explicitly including `|`/`|&` —
+    pieces are not split at pipes, so a pipeline stage head is a command
+    position: `printf x | while read l; do :; done` must push depth for its
+    piped `while`, or the nested `done` ends the OUTER body early and the
+    scan truncates before the use and the rebind), and after a frame word
+    (`_CMD_POSITION_WORDS`; a `function` head keeps the NAME word at command
+    position too, so the `{` after it opens the function frame). Retained
+    forms by word: `{`/`else`/`elif` are appended (the classifier sees the
+    frame they open), `!`/`then` skip, `do` appends and sets seen_do,
+    `time`/`-p`/`--` skip, `function` and its NAME append. An item spelled
+    `do` ends the header skip early (the same fails-safe coarseness the bind
+    site documents for the outer header); a `done` with no `do` seen reads
+    as a plain command word.
+
+    A `done` read before any `do` (seen_do False) means the scan has lost
+    its frame bearings — a frame it mis-tracked may already have swallowed
+    the real matching `done`, so the end it picks cannot be trusted. Such a
+    body is widened conservatively (TASK-662 R6): it ends at the LAST `done`
+    the remaining pieces hold (`_widest_done_tail`) instead of cutting at
+    the ambiguous point, so the guard errs toward the wider body and never
+    toward a silent early cut. A body that never sees a `do` at all (the
+    positional-less `for i do …` outer form) still returns None — its
+    zero-iteration shape is walk-side TASK-669's, and no `done` of its can
+    end a body the scan never opened."""
     depth = 1
     seen_do = False
     in_header = False
     body = []
+    ambiguous = False
+    func_name_pending = False
     for i in range(p_idx, len(pieces)):
         piece, op = pieces[i]
         toks = piece[start + 1 :] if i == p_idx else piece
         head = True
         in_time = False
         ended = False
-        for tok in toks:
+        end_toks = 0
+        for j, tok in enumerate(toks):
             if in_header:
                 if not isinstance(tok, _Op) and tok == "do":
                     in_header = False
@@ -90,8 +121,9 @@ def _loop_body_tokens(pieces, p_idx, start):
                     body.append(tok)
                 continue
             if isinstance(tok, _Op):
-                head = False
+                head = True  # any operator (pieces keep `|`/`|&` inline) opens the next command position
                 in_time = False
+                func_name_pending = False
                 body.append(tok)
                 continue
             if head:
@@ -109,9 +141,14 @@ def _loop_body_tokens(pieces, p_idx, start):
                     continue
                 if tok == "done":
                     if not seen_do:
+                        # a `done` before any `do`: the frame tracking has
+                        # lost its bearings, so wherever this scan ends is
+                        # not trustworthy — the end is widened below
                         head = False
+                        ambiguous = True
                     elif depth == 1:
                         ended = True
+                        end_toks = j + 1
                         break
                     else:
                         depth -= 1
@@ -124,21 +161,50 @@ def _loop_body_tokens(pieces, p_idx, start):
                     continue
                 if tok in ("!", "then"):
                     continue
+                if tok == "function":
+                    body.append(tok)
+                    func_name_pending = True
+                    continue
                 if tok in ("{", "else", "elif"):
                     # a group/if-else frame word can directly precede a nested
-                    # loop opener within one piece; without the skip the
-                    # nested opener reads plain and the nested `done` ends the
-                    # outer body early. The word is appended (not just
-                    # skipped) so the classifier sees the frame it opens.
+                    # loop opener within one piece; the word is appended (not
+                    # just skipped) so the classifier sees the frame it opens.
                     body.append(tok)
                     continue
-                head = False
             body.append(tok)
+            if func_name_pending:
+                func_name_pending = False  # `function NAME`: the NAME sits at command position too
+            else:
+                head = False
         if ended:
+            if ambiguous:
+                tail = _widest_done_tail(pieces, i, end_toks, p_idx, start)
+                if tail is not None:
+                    body.extend(tail)
             return body
         if not in_header:
             body.append(op)
     return None
+
+
+def _widest_done_tail(pieces, from_piece, from_tok, p_idx, start):
+    """The tokens from `pieces[from_piece]` after its `from_tok`-th token
+    through the LAST plain `done` word the remaining pieces hold, each
+    piece's trailing operator kept in its place — the conservative span an
+    ambiguous body end is widened to (TASK-662 R6). None when no later
+    `done` exists: the ambiguous end is then the last `done` there is, and
+    the body stands as located."""
+    tail = []
+    cut = None
+    for i in range(from_piece, len(pieces)):
+        piece, op = pieces[i]
+        toks = piece[start + 1 :] if i == p_idx else piece
+        for tok in toks[from_tok:] if i == from_piece else toks:
+            tail.append(tok)
+            if not isinstance(tok, _Op) and tok == "done":
+                cut = len(tail)
+        tail.append(op)
+    return None if cut is None else tail[:cut]
 
 
 def _body_after_header(body):
@@ -176,7 +242,8 @@ def _body_commands(body):
     This pass deliberately does not call shell_quotes' own context walker:
     the two run over incompatible inputs — here, the op-token slices
     `_loop_body_tokens` retained (nested `for`/`select`/`while`/`until`,
-    `do`, nested `done` survive in them), there, text-derived token pairs
+    `do`, nested `done`, and the frame words `{`/`else`/`elif`/`function`
+    survive in them), there, text-derived token pairs
     whose compound words are stripped and whose `&&` arms merge into one
     pipeline, so frame, chain and child position is unrecoverable from its
     output. A shared helper in shell_quotes is also unavailable while that
