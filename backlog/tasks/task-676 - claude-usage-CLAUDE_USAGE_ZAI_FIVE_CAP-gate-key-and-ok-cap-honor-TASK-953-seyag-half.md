@@ -3,9 +3,11 @@ id: TASK-676
 title: >-
   claude-usage: CLAUDE_USAGE_ZAI_FIVE_CAP gate key and --ok cap honor (TASK-953
   seyag half)
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - seyag-a
 created_date: '2027-01-01T18:00:00Z'
+updated_date: '2027-01-01T18:36:00Z'
 labels: []
 dependencies: []
 priority: medium
@@ -22,3 +24,9 @@ The seyag half of the coordinator's cross-repo TASK-953 (its repo's side owns th
 
 Probe rows in tests/claude-usage.probe.sh: the new key parses from the gates file and --ok honors the higher cap on the zai-5h meter.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2027-01-01 13:35 EST (Seyag A): claimed. Deck brief grounded against the code: the --ok cap honor ALREADY ships (plugins/seyag/bin/claude-usage:669 caps the caller PCT; tests/claude-usage.probe.sh:690-691 pin it; green suite ran it) — the seyag half is the gates-file key (apply_gates_file gate_keys lacks ZAI_FIVE_CAP) plus the re-parse that lets a file-set value reach the gate (zai_five_cap parses at load only, outside parse_week_statics, so apply_gates_file:409 re-run never refreshes it), plus sibling-parity validation/note in the moved block and probe pins. Deviation from the DP TASK-953 brief goes to Deck post-merge.
+<!-- SECTION:NOTES:END -->
