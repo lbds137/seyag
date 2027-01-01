@@ -10,8 +10,7 @@ bundle mode never runs the wrapper's bash side): the structural scan
 (`_scan` below, the old
 inline heredoc verbatim in shape — the shared quote-scanner helpers, the
 per-rule pipelines for git / gh / suite / job / state, and rule 5's gate and
-gate-discard sub-checks; a gate name that is only a file reader's argument does
-not count) returns a verdict token, and the seven block
+gate-discard sub-checks) returns a verdict token, and the seven block
 banners (the old wrapper's stderr heredocs, plus the keep-tail line in four)
 ride the rc-2 stderr. With SYG_LOSSY_PIPE_REWRITE=1 a git, gh, suite or job
 block may also carry a rewritten tool_input on stdout (`_rewrite` below;
@@ -666,9 +665,14 @@ def _scan(cmd):
     # keep-tail loses no output, so no lossy set lists it, but its exit status
     # hides the gate's as any filter's does.
     KEEP_TAIL = re.compile(r"^\s*(?:\S*/)?keep-tail(?![-\w])")
+    # Commands that only read what they are given, as the first stage or a later
+    # one, so a gate name in them is an argument and not a run. sed and awk are
+    # left out on purpose, although that over-blocks: both can run their input.
+    # `git grep -O` / `--open...` runs a program (`-o` does not).
     READER_STAGE = re.compile(
         r"^\s*" + _STAGE_LEAD + r"(?:cat|ls|wc|stat|file|head|tail|diff|grep|egrep|fgrep|shellcheck"
-        r"|git(?:\s+-C\s+\S+)?\s+(?:log|diff|show|status|blame|ls-files|grep))(?=\s|$)"
+        r"|git(?:\s+-C\s+\S+)?\s+(?:log|diff|show|status|blame|ls-files"
+        r"|grep(?!.*?\s(?:-[A-Za-z]*O|--op))))(?=\s|$)"
     )
     # A substitution, or a background `&` (not `2>&1`, `&>`, `<&`): either can run
     # a second command inside what looks like a reader's stage.
@@ -681,7 +685,6 @@ def _scan(cmd):
             return False
         return all(
             READER_STAGE.match(stage_head(later))
-            or FILTERS.match(stage_head(later))
             or KEEP_TAIL.match(stage_head(later))
             for later in stages[1:]
         )
@@ -714,12 +717,10 @@ def _scan(cmd):
                 consumed = BARE_CLOSE_BRACE.match(parts[idx + 2]) is not None and parts[idx + 3] in ("&&", "||")
             if consumed and not PIPEFAIL_SET.search(before):
                 for i, stage in enumerate(stages[:-1]):
-                    if reader_only(stages[i:]):
-                        continue
                     if GATE_TARGET.search(stage) and any(
                         FILTERS.match(stage_head(later)) or KEEP_TAIL.match(stage_head(later))
                         for later in stages[i + 1 :]
-                    ):
+                    ) and not reader_only(stages[i:]):
                         return True
             before += segment + nxt
         return False

@@ -1063,6 +1063,17 @@ run_gate - 2 "gate: reader list excludes git bisect" 'git bisect run mem-gate | 
 run_gate - 2 "gate: reader then a background & does not hide a gate" 'cat x & mem-gate | tail -1 && echo go'
 run_gate - 2 "gate: reader on a process substitution still blocks" 'cat <(mem-gate) | tail -1 && echo go'
 run_gate - 0 "gate: reader with 2>&1 still passes" 'cat bin/mem-gate 2>&1 | tail -1 && echo ok'
+run_gate - 2 "gate: reader feeding awk system() blocks" "ls bin/mem-gate | awk '{system(\$0)}' | tail -1 && echo go"
+run_gate - 2 "gate: reader feeding sed e blocks" 'cat bin/mem-gate | sed e | tail -1 && echo go'
+run_gate - 2 "gate: reader feeding a plain sed over-blocks (sed can run its input)" 'cat bin/mem-gate | sed -n 1,5p && echo ok'
+run_gate - 2 "gate: git grep -O runs a program, blocks" 'git grep -Osh mem-gate | tail -1 && echo go'
+run_gate - 2 "gate: git grep bundled -nO blocks" 'git grep -nOsh mem-gate | tail -1 && echo go'
+run_gate - 2 "gate: git grep --open-files-in-pager blocks" 'git grep --open-files-in-pager=sh mem-gate | tail -1 && echo go'
+run_gate - 2 "gate: git grep abbreviated --open blocks" 'git -C /x grep --open=sh mem-gate | tail -1 && echo go'
+run_gate - 0 "gate: git grep -o (only-matching) still passes" 'git grep -o mem-gate | head -3 && echo ok'
+run_gate - 0 "gate: reader then keep-tail passes" 'cat bin/mem-gate | keep-tail 3 && echo ok'
+run_gate - 0 "gate: head as the first reader passes" 'head -5 bin/mem-gate | grep x && echo ok'
+run_gate - 0 "gate: tail as the first reader passes" 'tail -5 bin/mem-gate | grep x && echo ok'
 run_gate - 2 "gate: git family verdict unchanged" 'git push | tail'
 GIT_FAMILY_ERR=$(printf '%s' 'git push | tail' \
   | jq -Rs '{tool_name:"Bash",tool_input:{command:.}}' \
