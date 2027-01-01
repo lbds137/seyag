@@ -78,7 +78,7 @@ Where a project's own CLAUDE.md or `.claude/rules/` conflicts with these rules, 
 - Count a probe's side effects in its cost: owner-visible, session-ending or large-mount-walking probes wait for the owning session's own test or the owner's go-ahead (`broad-walk-guard` blocks the common walk shapes).
 
 ### Advisors give the principle; the code gives the target
-- Reviewers, bots, council and design docs can be wrong, and name the right principle more often than the target. Check the source, schema and tests, take the target from the code you read, and record the correction. Never implement a sketch against code you haven't read.
+- Reviewers, bots, council and design docs can be wrong, and name the right principle more often than the target. Check the source, schema and tests, take the right target from the code you read, and record the correction. Never implement a sketch against code you haven't read.
 - A comment or note naming an artifact ("the snapshot test pins this") is a pointer: resolve it with a grep before acting on it.
 
 ### Reviews are collaborators
