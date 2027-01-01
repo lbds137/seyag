@@ -5,7 +5,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2027-01-01T13:45:00Z'
-updated_date: '2027-01-01T13:45:00Z'
+updated_date: '2027-01-01T18:53:30Z'
 labels:
   - hooks
 dependencies: []
@@ -16,9 +16,11 @@ ordinal: 669000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-shell_state.walk judges a for/select loop's header words as a command named `for` (or `select`) with the loop variable, `in` and the raw list items as arguments, and judges the closing `done` as a bare command: `for i in $V; do echo $i; done` records `('for', 'i', 'in', '$V')` and `('done',)` as judged commands (runtime capture 2027-01-01, during TASK-662's round-1 driver verification). bash runs neither: the header is consumed by the loop itself and `done` is syntax. Whatever a judge surface does with an unknown `for`/`done` command, the records are noise at best and false judgments at worst.
+shell_state.walk judges a for/select loop's header words as a command named `for` (or `select`) with the loop variable, `in` and the raw list items as arguments, and judges the closing `done` as a bare command: `for i in $V; do echo $i; done` records `('for', 'i', 'in', '$V')` and `('done',)` as judged commands (runtime capture 2027-01-01, during TASK-662's round-1 driver verification). bash runs neither: the header is consumed by the loop itself and `done` is syntax. Whatever a judge surface does with an unknown `for`/`done` command, the records are noise at best and false judgments at worst — for the in-list header shape. The positional-less shape below is worse than noise: a confirmed guard bypass.
 
-Found while verifying TASK-662's review round: `_loop_body_tokens` hands the header words to the walk's consumers and the walk's piece loop judges them; TASK-662's fix slices the header for the rebind scan only (`loop_rebinds._body_after_header`), not for the walk. Fix shape (to measure): stop emitting the header words and the matching `done` as judged commands. Careful: probe rows and consumers may pin today's records — grep for `('for'`-shaped and `('done',)` judged-record wants in tests before changing anything, and re-pin those rows in the same diff.
+Runtime capture (2027-01-01, TASK-662 review round 6 driver verification): the positional-less header glues onto the body's first command. `set -- a; for i do git reset --hard; done` records one judged argv headed by `for` — `('for', 'i', 'do', 'git', 'reset', '--hard')` — and the discard judge matches on the argv head, so it never sees `git reset --hard`: the hook passes SILENTLY while bash runs the reset. Same for `set -- a; for i do rm -rf x; done` (silent; `rm -rf` inside the glued argv). The in-list control (`set -- a; for i in a; do git reset --hard; done`) asks as expected. A scan-side entry would not fix this: `_loop_body_tokens` returns `None` for the positional-less form (no entry, no rebind — separately verified), but the judged argv stays glued either way, so the fix is walk-side and/or judge-side. Two candidate homes, to measure: un-glue the positional-less header in the walk's record emission (the header binder already special-cases the bare-`do` adjacency when scanning items, so the form is recognized there), or teach the judge to look past leading loop keywords in a judged argv. The scan side needs the same recognition so the loop entry lands (`_loop_body_tokens` do-opens-body) — TASK-662's round-4 `_body_after_header` do-cut is kept for exactly that and is currently unreachable.
+
+Found while verifying TASK-662's review round: `_loop_body_tokens` hands the header words to the walk's consumers and the walk's piece loop judges them; TASK-662's fix slices the header for the rebind scan only (`loop_rebinds._body_after_header`), not for the walk. Fix shape (to measure): stop emitting the header words and the matching `done` as judged commands, and un-glue (or judge past) the positional-less form's glued body command. Careful: probe rows and consumers may pin today's records — grep for `('for'`-shaped and `('done',)` judged-record wants in tests before changing anything, and re-pin those rows in the same diff. The glued silent pass is currently UNPINNED in `plugins/seyag/hooks/discard-guard.probe.sh` (no row covers it) — add ask rows when the fix lands.
 
 Related: TASK-662 (found during its review), TASK-670 (the other walk-side defect found in the same verification).
 <!-- SECTION:DESCRIPTION:END -->
