@@ -120,6 +120,45 @@ stop 0 "negative intro: Here is the output:" $'Here is the output:\n```bash\nech
 
 stop 0 "negative intro: Log excerpt:" $'Log excerpt:\n```bash\necho one\necho two\n```'
 
+# the split cuts after "e.g. ", so intro_last must carry the marker.
+stop 0 "negative intro: e.g. run this:" $'e.g. run this:\n```bash\necho one\necho two\n```'
+
+stop 0 "negative intro: trailing e.g.: on a bang block" $'Commands, e.g.:\n```\n! cd /tmp\n! ls -la\n```'
+
+# stop_found LABEL TEXT PATTERN...: like stop 2, then each pattern must appear
+# in the hook's stderr (the Found: list).
+stop_found() { # $1=label $2=text $3...
+  local label="$1" text="$2" pat out rc
+  shift 2
+  out=$(jq -nc --arg t "$TX" --arg m "$text" --argjson a false \
+    '{hook_event_name:"Stop", stop_hook_active:$a, transcript_path:$t, last_assistant_message:$m}' |
+    bash "$HOOK" 2>&1 >/dev/null)
+  rc=$?
+  report 2 "$rc" "Stop: $label"
+  for pat in "$@"; do
+    case $out in *"$pat"*) : ;; *)
+      echo "FAIL [stderr misses '$pat']: $label"; fail=1 ;;
+    esac
+  done
+}
+
+# bounds pinned as found: console output lines count as commands
+# (the low-2 fix will change this row), 4+-space indented fences are not
+# parsed (low 4), two flagged blocks both reach Found:, and a `(`-led bang
+# line is a negation, not a handoff.
+stop 2 "console fence with output lines counts them (rides #1014 low 2)" \
+  $'Run this in your terminal:\n```console\n$ echo one\none\n$ echo two\ntwo\n```'
+
+stop 0 "4+-space indented fence is not parsed (rides #1014 low 4)" \
+  $'Run this:\n    ```bash\n    echo one\n    echo two\n    ```'
+
+stop_found "two flagged blocks both reach Found:" \
+  $'```\n! cat <<\'EOF\' > /tmp/payload.txt\nhello\nEOF\n```\nand\n```bash\n! cd /tmp\n! ls -la\n```' \
+  'heredoc + 3 command lines' '2 command lines'
+
+stop 2 "! (cd x && ls): _BANG_START_RE bundles ( into the token, so the bare ( in _NEGATION_TOKENS never sees it" \
+  $'```\n! (cd x && ls)\n! echo done\n```'
+
 stop 0 "non-shell fence: python" $'Run this:\n```python\nprint(1)\nprint(2)\n```'
 stop 0 "non-shell fence: json" $'Run this:\n```json\n{"a": 1,\n"b": 2}\n```'
 stop 0 "non-shell fence: diff" $'Run this:\n```diff\n-old\n+new\n```'
