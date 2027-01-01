@@ -316,7 +316,7 @@ SYG_PR_OPEN_UPSTREAM_CHECK	user	pr	1	Set to 0 to skip pr-open's upstream-submiss
 SYG_PR_PARITY_BUDGET_S	internal	pr	25	Test seam: total seconds pr-parity-gate lets all its parity-matrix-lint runs take (a positive integer; anything else means the default).	-
 SYG_PUBLISH_CHECKED	user	guards	unset	Colon-separated <owner/repo> list (or any non-empty value for a gist) in the session env unblocking publish-gate.	-
 SYG_PY_CACHE_ARG	internal	guards	unset	Python flag run.sh exports (`-Xpycache_prefix=<dir>` or `-B`) for hooks' `python3 -I`, which ignores PYTHONPYCACHEPREFIX; unset on a direct run (hooks use `-B`; run-probes.sh sets a prefix); relative prefix gives `-B`.	-
-SYG_PY_RUNNER	user	session	1	Set 0 or false to run single-hook dispatches on their bash wrappers, not the runner:python check-module exec (run.sh); a hook forks anyway when events.json tags no runner:python, python3 or its check module is missing.	-
+SYG_PY_RUNNER	user	session	1	Set 0 or false to run single-hook dispatches on their bash wrappers, not the runner:python check-module exec (run.sh); a hook forks anyway when events.json tags no runner:python or python3 is missing.	-
 SYG_QUOTED_CMDSUB_CMDS	user	guards	unset	Whitespace- or comma-separated extra command basenames whose double-quoted arguments quoted-cmdsub-guard scans for unescaped backticks or $().	-
 SYG_RELAY_RULING_SHELL_TIMEOUT	internal	misc	20	Test seam: seconds relay-ruling waits for its bash -lc command-word check before refusing (a non-positive or non-number value means 20).	-
 SYG_REPO_PRESET_MERGE_METHODS	user	pr	rebase	Merge methods repo-preset apply allows: a whitespace- or comma-separated subset of rebase, squash and merge; a listed method is allowed, the others are off.	host

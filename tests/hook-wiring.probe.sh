@@ -633,7 +633,15 @@ SY=recursive-rm-guard
 sy_tree() { # sy_tree DIR: run.sh, its registry, and an exit-0 stub for every hook
   local t=$1 f n
   mkdir -p "$t/hooks/lib" "$t/proj"
-  cp "$hooks/run.sh" "$hooks/events.json" "$hooks/hooks.json" "$t/hooks/"
+  cp "$hooks/run.sh" "$hooks/hooks.json" "$t/hooks/"
+  # The manifest is synthetic on purpose: these rows pin the syntax-ok stamp and
+  # invocation mechanics, not manifest content — a real-manifest copy made the
+  # consult's outcome drift when the upstream row gained runner/onFailure marks.
+  # The matcher is the real recursive-rm-guard row's, copied verbatim, so event
+  # mode selects the same row here as in the real wiring.
+  jq -n '{hooks: {PreToolUse: [{matcher: "Bash", hooks: [
+    {type: "command", command: "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" " + $n}
+  ]}]}}' --arg n "$SY" > "$t/hooks/events.json"
   cp "$hooks/lib/components.sh" "$t/hooks/lib/" 2>/dev/null
   cp "$hooks/components.tsv" "$t/hooks/" 2>/dev/null
   for f in "$hooks"/*.sh; do

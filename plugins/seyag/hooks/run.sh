@@ -254,26 +254,33 @@ case "${1:-}" in
   --*) ;;
   *)
     syg_hook_ready "${1:-}" || { syg_drain_stdin; exit 0; }
-    # runner:python single-hook branch (TASK-438), mirroring event mode's
-    # bundle-eligible check: events.json tags the hook runner=python, python3
-    # exists, and lib/checks/<name>.py is there. The flag lives only in
+    # runner:python single-hook branch, mirroring event mode's bundle-eligible
+    # check: events.json tags the hook runner=python. The flag lives only in
     # events.json (seyag-internal) — single-hook mode parses no manifest, and
     # hooks.json, the manifest Claude Code itself reads, carries no runner key
     # at all (hook-wiring pins that and strips the key from the events.json
     # side when it compares the two manifests' shared rows).
     # SYG_PY_RUNNER is the branch's opt-out (spelled like
     # SYG_EVENT_BUNDLE): 0 or false runs every single-hook dispatch on its
-    # bash wrapper, even with the flag present. Any doubt — toggle off, no
-    # module, jq missing, events.json missing or unparsable, no flag, no
+    # bash wrapper, even with the flag present, and skips the consult
+    # entirely — that documented fail-open posture is unchanged. Any other
+    # doubt — jq missing, events.json missing or unparsable, no flag, no
     # python3 — stays on the wrapper path (fail open to today's
-    # byte-identical exec). Cheap first: the module [ -f ] runs before the jq
-    # fork, so a hook with no check module pays one test, not a fork. jq -n:
-    # the query needs no payload, so the hook's stdin reaches the check
-    # unread. One divergence from the wrappers' capture-and-map tails: the
-    # unset-SYG_FAIL_CLOSED_HOOKS exec passes python's own startup rc through
-    # (e.g. a broken SYG_PY_CACHE_ARG makes python exit 2 and a PreToolUse
-    # caller sees a block); production risk is small, since
-    # syg_py_cache_setup always rewrites that flag.
+    # byte-identical exec). When the branch is armed, every single-hook
+    # dispatch pays the jq fork: the consult does not gate on the check
+    # module's existence, because a marked hook's fail-closed flag must not
+    # depend on the module being there — a hook with no check module pays the
+    # fork, not one [ -f ] test. The module [ -f ] itself still anchors the
+    # launch gate below, where it decides python-vs-wrapper; a marked hook
+    # with no module goes to the check runner, whose loader raises.
+    # jq -n: the query needs no payload, so the hook's stdin reaches the check
+    # unread. One divergence from the wrappers' raw exec: a marked hook no
+    # longer takes it. The old unset-var exec passed a child rc 1 through as a
+    # non-blocking error (a caller does not block on rc 1); a marked hook's
+    # crash or load failure now converts to the fail-closed block like event
+    # mode's merge does. An unmarked hook keeps the byte-identical exec
+    # passthrough in every case (python's own startup rc 2 included; the risk
+    # there is small, since syg_py_cache_setup always rewrites that flag).
     # The same jq read fetches the hook's "onFailure": "block" flag, so the
     # check runner learns in SYG_HOOK_FAIL_CLOSED whether a crash inside
     # check() must report a failure (rc 1 plus the cause, lib/fail_closed.py)
@@ -285,7 +292,6 @@ case "${1:-}" in
     esac
     SYG_RUNNER_FLAG="" fc_flag=0
     if [ "$runner_on" = 1 ] \
-      && [ -f "$DIR/lib/checks/${1:-}.py" ] \
       && command -v jq >/dev/null 2>&1 \
       && SYG_RSEL=$(jq -nr --slurpfile ej "$DIR/events.json" --arg n "${1:-}" '
            (($ej[0] | type) == "object" and ($ej[0].hooks | type) == "object") as $ok
@@ -309,8 +315,8 @@ case "${1:-}" in
     fi
     if [ "$SYG_RUNNER_FLAG" = python ] \
       && command -v python3 >/dev/null 2>&1 \
-      && [ -f "$DIR/lib/checks/${1:-}.py" ]; then
-      if [ -z "${SYG_FAIL_CLOSED_HOOKS+x}" ]; then
+      && { [ -f "$DIR/lib/checks/${1:-}.py" ] || [ -n "$SYG_HOOK_FAIL_CLOSED" ]; }; then
+      if [ -z "${SYG_FAIL_CLOSED_HOOKS+x}" ] && ! syg_is_fail_closed "${1:-}" "$fc_flag"; then
         exec python3 -I "${SYG_PY_CACHE_ARG:--B}" "$DIR/lib/cli_runner.py" "checks/${1:-}"
       fi
       rc=0
@@ -318,13 +324,13 @@ case "${1:-}" in
       case "$rc" in
         0 | 2) exit "$rc" ;;
       esac
-      if syg_is_fail_closed "${1:-}" 0; then
+      if syg_is_fail_closed "${1:-}" "$fc_flag"; then
         syg_fc_msg "${1:-}" "$rc" >&2
         exit 2
       fi
       exit 0
     fi
-    if [ -z "${SYG_FAIL_CLOSED_HOOKS+x}" ]; then
+    if [ -z "${SYG_FAIL_CLOSED_HOOKS+x}" ] && ! syg_is_fail_closed "${1:-}" "$fc_flag"; then
       exec bash "$SYG_HOOK"
     fi
     rc=0
@@ -332,7 +338,7 @@ case "${1:-}" in
     case "$rc" in
       0 | 2) exit "$rc" ;;
     esac
-    if syg_is_fail_closed "${1:-}" 0; then
+    if syg_is_fail_closed "${1:-}" "$fc_flag"; then
       syg_fc_msg "${1:-}" "$rc" >&2
       exit 2
     fi

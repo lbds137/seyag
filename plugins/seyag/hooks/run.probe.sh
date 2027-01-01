@@ -874,6 +874,44 @@ RC=$?
 check "single-hook fail-closed: SYG_FAIL_CLOSED_HOOKS unset passes rc 1 through directly" \
   1 "$RC" "OUT-ONE" "$OUT" "ERR-ONE" "$(cat "$TMP/err")"
 
+# 8b. Single-hook fail-closed via the events.json manifest mark, SYG_FAIL_CLOSED_HOOKS
+#     unset: the consult reads this plugin sandbox's events.json. The fixture rows name
+#     these stubs only, so every other single-hook row still consults to no marks and
+#     keeps its byte-identical exec passthrough. nm/pymcrash/nmctl stubs are silent
+#     exit 0, so a row passes only through the route its label names.
+printf '#!/bin/bash\nexit 0\n' > "$TMP/plugin/hooks/nm.sh"
+printf '#!/bin/bash\nexit 0\n' > "$TMP/plugin/hooks/nmctl.sh"
+printf '#!/bin/bash\nexit 0\n' > "$TMP/plugin/hooks/pymcrash.sh"
+cp "$TMP/ev-stubs/exit-one.sh" "$TMP/plugin/hooks/exit-one-fcm.sh"
+# The marked python rows exec the real runner, so the sandbox needs it (and the
+# crash-report lib it imports) next to components.sh.
+cp "$SCRIPT_DIR/lib/cli_runner.py" "$TMP/plugin/hooks/lib/cli_runner.py"
+cp "$SCRIPT_DIR/lib/fail_closed.py" "$TMP/plugin/hooks/lib/fail_closed.py"
+mkdir -p "$TMP/plugin/hooks/lib/checks"
+printf 'def check(payload):\n    raise RuntimeError("boom")\n' > "$TMP/plugin/hooks/lib/checks/pymcrash.py"
+jq -n '{hooks: {PreToolUse: [{matcher: "Bash", hooks: [
+  {type: "command", command: "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" nm", runner: "python", onFailure: "block"},
+  {type: "command", command: "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" nmctl", runner: "python"},
+  {type: "command", command: "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" pymcrash", runner: "python", onFailure: "block"},
+  {type: "command", command: "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" exit-one-fcm", onFailure: "block"}
+]}]}}' > "$TMP/plugin/hooks/events.json"
+OUT=$(printf 'x' | CLAUDE_PROJECT_DIR="$TMP/proj-without" runsh nm 2>"$TMP/err")
+RC=$?
+check "single-hook fail-closed: marked python hook with no check module blocks, naming the missing module" \
+  2 "$RC" "" "$OUT" $'run.sh: check \'nm\' raised: ImportError: no check module for \'nm\'\nrun.sh: fail-closed hook \'nm\' failed (exit 1); blocked' "$(cat "$TMP/err")"
+OUT=$(printf 'x' | CLAUDE_PROJECT_DIR="$TMP/proj-without" runsh exit-one-fcm 2>"$TMP/err")
+RC=$?
+check "single-hook fail-closed: marked bash hook crashing rc 1 blocks (manifest mark)" \
+  2 "$RC" "OUT-ONE" "$OUT" $'ERR-ONE\nrun.sh: fail-closed hook \'exit-one-fcm\' failed (exit 1); blocked' "$(cat "$TMP/err")"
+OUT=$(printf 'x' | CLAUDE_PROJECT_DIR="$TMP/proj-without" runsh pymcrash 2>"$TMP/err")
+RC=$?
+check "single-hook fail-closed: marked python hook crashing check() blocks" \
+  2 "$RC" "" "$OUT" $'run.sh: check \'pymcrash\' raised: RuntimeError: boom\nrun.sh: fail-closed hook \'pymcrash\' failed (exit 1); blocked' "$(cat "$TMP/err")"
+OUT=$(printf 'x' | CLAUDE_PROJECT_DIR="$TMP/proj-without" runsh nmctl 2>"$TMP/err")
+RC=$?
+check "single-hook fail-closed: unmarked python hook with no check module still allows" \
+  0 "$RC" "" "$OUT" "" "$(cat "$TMP/err")"
+
 # 9. Disabled or project-overridden fail-closed hook stays skipped (rc 0, never blocks).
 ev ev-fc-crash PreToolUse "$(pl Bash)" SYG_DISABLE=exit-one
 check "event fail-closed: SYG_DISABLE=exit-one skips fail-closed hook (rc 0)" 0 "$EVRC" "" "$EVOUT" "" "$EVERR"

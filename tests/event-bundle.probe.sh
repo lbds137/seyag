@@ -1606,7 +1606,7 @@ fc_row "fail-closed crash: SYG_FAIL_CLOSED_HOOKS=none allows (bundle)" 0 n "!blo
 fc_leg nf SYG_FAIL_CLOSED_HOOKS=none SYG_EVENT_BUNDLE=0
 fc_row "fail-closed crash: SYG_FAIL_CLOSED_HOOKS=none allows (fork)" 0 nf "!blocked" "!raised"
 fc_leg s -- zraise
-fc_row "fail-closed crash, single-hook mode: rc 1 and the cause pass through to the caller's own onFailure" 1 s "$FC_WHY"
+fc_row "fail-closed crash, single-hook mode: blocked like event mode, naming the check and the exception" 2 s "$FC_HDR" "$FC_WHY"
 fc_leg s2 SYG_FAIL_CLOSED_HOOKS=zraise -- zraise
 fc_row "fail-closed crash, single-hook mode with SYG_FAIL_CLOSED_HOOKS: blocked" 2 s2 "$FC_HDR" "$FC_WHY"
 fc_manifest zraise
