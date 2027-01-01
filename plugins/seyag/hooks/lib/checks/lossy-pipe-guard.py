@@ -188,7 +188,7 @@ def _scan(cmd):
     # A quoted `"$?"` is a status read the quote strip would erase to the
     # placeholder; unquote that one token first (gate-discard reads it).
     cmd = re.sub(r'"(\$\?|\$\{\?\})"', r"\1", cmd)
-    # Kept unblanked for the one test that reads inside a quoted word.
+    # Kept from before the quote strip, for the one test that reads quoted words.
     unblanked_cmd = cmd
     scanned = strip_quoted(cmd)
     if scanned is not None:
@@ -683,7 +683,8 @@ def _scan(cmd):
     # over-blocks a pattern such as `-e -TODO`, or a `-O` word elsewhere.
     # Not seen: a word bash builds at run time (`$x`, `{-Osh,}`, a glob).
     GIT_GREP = re.compile(r"\bgit\b.*?\sgrep(?=\s|$)")
-    OPENS_A_PAGER = re.compile(r"-[A-Za-z]*O|--op")
+    # Digits: `-3Osh` is `-3` (context) bundled with `-O`.
+    OPENS_A_PAGER = re.compile(r"-[A-Za-z0-9]*O|--op")
     # A substitution, or a background `&` (not `2>&1`, `&>`, `<&`): either can run
     # a second command inside what looks like a reader's stage.
     HIDES_A_COMMAND = re.compile(r"\$\(|`|<\(|>\(|(?<![<>&])&(?![>&])")
