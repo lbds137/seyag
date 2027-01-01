@@ -1233,11 +1233,130 @@ check(
     git_recs("V=log; for i in 1 2; do if [ -n \"$Z\" ]; then V=status; fi; git $V --hard; V=reset; done"),
     [{"V": None, "i": None}, {"V": "status", "i": None}],
 )
+# The classifier must SEE a nested loop's frame: without the retained
+# while/for/select/do/done words the nested body's assignment reads
+# unconditional and hides the later real rebind behind it. The nested
+# header's words (bound name, in, the list) are skipped, not emitted — they
+# run before each of the nested loop's iterations, so they are not body uses.
+check(
+    "t662: a nested while's body assignment does not hide the rebind",
+    git_recs("V=log; for i in 1 2; do while false; do V=status; done; git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}, {"V": "status", "i": None}],
+)
+# A nested while/until's condition is a body-region use, not a header —
+# uses are frame-agnostic, so the condition's expansions count; the header
+# skip is for/select-only (a while/until has no header list). The uniform
+# skip missed the condition's use at the OUTER scan level; this shape's
+# judged record still reads the entry-null on either form because the
+# nested while site's own rebind scan sees its condition (the caller's
+# slice consumes the `while` opener, so the header skip never fires there)
+# and binds V at the nested entry on both forms — the row pins the walk's
+# records and the outer-scan fix stands on the scan's own rebinds.
+check(
+    "t662: a use in a nested while's condition counts (the header skip is for/select-only)",
+    git_recs("V=log; for i in 1 2; do while git $V --hard; do V=reset; done; V=other; done"),
+    [{"V": None, "i": None}],
+)
+# With an empty nested body, the uniform header skip reads the record at the
+# entry value: the outer scan misses the condition's use, and the empty nested
+# body rebinds nothing, so no bind nulls V before the condition is judged.
+# With the skip scoped to for/select, the condition's use reaches the outer
+# scan and the entry-null lands — this row discriminates the skip's scope.
+check(
+    "t662: an empty nested body leaves the condition's use to the outer scan (the skip's scope shows)",
+    git_recs("V=log; for i in 1 2; do while git $V --hard; do :; done; V=other; done"),
+    [{"V": None, "i": None}],
+)
+check(
+    "t662: a nested for's body assignment does not hide the rebind (its header name gains no None world)",
+    git_recs("V=log; for i in 1 2; do for j in $EMPTY; do V=status; done; git $V --hard; V=reset; done"),
+    # the scan itself rebinds only V (j never enters rebinds); the j: None in
+    # the records is the walk's own binding of the nested header name, there
+    # at base too
+    [{"V": None, "i": None, "j": None}, {"V": "status", "i": None, "j": None}],
+)
+check(
+    "t662: a nested select's body assignment does not hide the rebind (its header names gain no None world)",
+    git_recs("V=log; for i in 1 2; do select j in a b; do V=status; break; done; git $V --hard; V=reset; done"),
+    # same: the scan rebinds only V; j/REPLY come from the walk's select entry
+    [{"V": None, "i": None, "j": None, "REPLY": None}, {"V": "status", "i": None, "j": None, "REPLY": None}],
+)
+# This row discriminates the local select map: with `select` opening its
+# frame, the body's assignment stays frame-conditional and only the loop's
+# trailing unconditional assignment rebinds; without the map the opener
+# merges with the retained `do` into one argv track_vars does not read, the
+# assignment is collected, and the window closes silently. The j/REPLY None
+# entries are the walk's own select binding, there at base too.
+check(
+    "t662: a select body's post-break assignment does not hide the rebind (the select map keeps the window open)",
+    git_recs("V=log; for i in 1 2; do select j in a b; do break; V=status; done; git $V --hard; V=reset; done"),
+    [{"V": None, "i": None, "j": None, "REPLY": None}, {"V": "status", "i": None, "j": None, "REPLY": None}],
+)
+# An arm group's FIRST command is already suppressed by the chain-head rule;
+# the hole is its SECOND command (after the interior `;`, chain-head again),
+# which needs the arm context to propagate into the `{` frame. A group's
+# flushed records go pending at its `}`: the next `|`, `|&` or `&` marks them
+# child, so a piped or backgrounded group cannot hide a rebind either.
+# The scan fires for the arm group's second assignment (the loop header's
+# record carries the entry-null), but the walk itself applies the braced
+# arm's assignments in a single world, so the use still judges the body-end
+# value: the walk does not fork worlds at an and-or arm that is a braced
+# group (TASK-672). Its fix turns this row's second half into the forked
+# pair of judged records; dropping the arm rule from the scan's `{` frames
+# (the discriminator below) removes the entry-null this row's first half
+# pins.
+_t662_n8 = run_vars("V=log; for i in 1 2; do false && { V=status; V=other; }; git $V --hard; V=reset; done")
+check(
+    "t662: an arm group's second assignment opens the scan window, which the walk's braced-arm application shadows at the use",
+    (
+        [v for a, v in _t662_n8 if a == ("for", "i", "in", "1", "2")],
+        [v for a, v in _t662_n8 if a == ("git", "$V", "--hard")],
+    ),
+    (
+        [{"V": None, "i": None}],
+        [{"V": "other", "i": None}],
+    ),
+)
+check(
+    "t662: a piped group's assignment does not hide the rebind",
+    git_recs("V=log; for i in 1 2; do { V=status; } | cat; git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}, {"V": "status", "i": None}],
+)
+check(
+    "t662: a backgrounded group's assignment does not hide the rebind",
+    git_recs("V=log; for i in 1 2; do { V=status; } & git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}, {"V": "status", "i": None}],
+)
+# Green at the pre-fix head (verified): a SINGLE command in an arm group
+# stays uncollected under either guard alone — the chain head or the arm
+# frame's inheritance (each is sufficient on its own) — so this row pins
+# that the frame's presence does not disturb the suppression: it must still
+# ask.
+check(
+    "t662: an arm group's single assignment stays hidden behind the chain head",
+    git_recs("V=log; for i in 1 2; do false && { V=status; }; git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}, {"V": "status", "i": None}],
+)
+# The walk's phantom records for the nested header words (the nested for's
+# header reads as a command, and the nested done too) are pinned as the walk
+# produces them today; the walk-side defect that emits them is TASK-669's.
+check(
+    "t662: the nested for header's phantom records stay as the walk emits them",
+    [v for a, v in run_vars("V=log; for i in 1 2; do for j in $EMPTY; do V=status; done; git $V --hard; V=reset; done") if a in (("for", "j", "in", "$EMPTY"), ("done",))],
+    [
+        {"V": None, "i": None, "j": None},
+        {"V": None, "i": None, "j": None},
+        {"V": "status", "i": None, "j": None},
+        {"V": None, "i": None},
+        {"V": "reset", "i": None, "j": None},
+    ],
+)
 # The function-body shape is deliberately NOT pinned: the walk itself applies
 # a function-definition body's assignments to the state, which shadows the
 # entry-null (`f() { V=status; }; git $V --hard` judges `status` even with
 # the scan excluding the def body) — the scan does not control that
-# walk-side behavior, so no row can pass it yet. Filed separately.
+# walk-side behavior, so no row can pass it yet. Filed as TASK-670 (walk-side
+# defect: a function-definition body's state leaks into the walk).
 # The for/select header's words (NAME, in, the list) are not body uses: a
 # header expansion plus a body assign-before-use keeps the value resolved —
 # the header re-binds the list every iteration, so the entry value is stable.

@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - Seyag B
 created_date: '2027-01-01T01:24:00Z'
-updated_date: '2027-01-01T10:52:00Z'
+updated_date: '2027-01-01T14:13:00Z'
 labels:
   - hooks
 dependencies: []
@@ -32,3 +32,5 @@ Related: TASK-603 (the silent-pass family this was found under), TASK-659 and TA
 - [ ] #1 Red-first rows on the walk's own probe: a loop body that assigns a tracked name after the body's judged stage turns the second iteration's rebinding into an ask (or a recorded ruled-out with evidence)
 - [ ] #2 The reset count agrees with the walk on the same shape (whichever semantics lands)
 <!-- AC:END -->
+
+Stays open: TASK-669, TASK-670 and TASK-672 (walk-side defects found while verifying this fix) stay open after this lands.

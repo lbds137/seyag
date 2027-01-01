@@ -1275,13 +1275,21 @@ ask  "pin: restore \$P (variable path) with P bound to a clean path keeps the as
 # no allowance behind it). A body that assigns BEFORE every use replays the
 # same order each iteration and keeps its specific verdict.
 ask  "t662-loop-rebind-asks: loop body rebind after use asks" "$REPO" 'V=log; for i in 1 2; do git $V --hard; V=reset; done'
-ask_specific "t662-assign-before-use-stays-judged: judged V survives an in-body assign-before-use" "$REPO" 'V=reset; for i in 1 2; do git $V --hard; done'
+ask_specific "t662-assign-before-use-stays-judged: judged V survives an in-body assign-before-use" "$REPO" 'for i in 1 2; do V=reset; git $V --hard; done'
 # An assignment that may never run in this shell
 # (an and-or arm, a subshell) must not hide the later in-body rebind behind
 # it — iteration 2 runs git reset --hard while the judged word still reads
 # V=main, so the rebind must land a V: None world and the dropped-word ask.
 ask  "t662-bypass-and-arm-asks: an &&-arm assignment before the use does not hide the rebind" "$REPO" 'V=main; for i in 1 2; do false && V=status; git $V --hard; V=reset; done'
 ask  "t662-bypass-subshell-asks: a subshell assignment before the use does not hide the rebind" "$REPO" 'V=main; for i in 1 2; do (V=status); git $V --hard; V=reset; done'
+# The classifier must see the nested loop's frame and a group's pipe or
+# background context, or the shape's assignment reads unconditional and the
+# iteration-2 rebind stays hidden behind it (same silent signature). The arm
+# group's own ask shape is withheld until the walk forks worlds at a braced
+# and-or arm (TASK-672) — pinning it now would pin a guard miss as ok.
+ask  "t662-nested-loop-asks: an assignment in a nested loop body does not hide the rebind" "$REPO" 'V=main; for i in 1 2; do while false; do V=status; done; git $V --hard; V=reset; done'
+ask  "t662-piped-group-asks: a piped group's assignment does not hide the rebind" "$REPO" 'V=main; for i in 1 2; do { V=status; } | cat; git $V --hard; V=reset; done'
+ask  "t662-bg-group-asks: a backgrounded group's assignment does not hide the rebind" "$REPO" 'V=main; for i in 1 2; do { V=status; } & git $V --hard; V=reset; done'
 
 # T8: a second reset whose subcommand expands from the shell's V, while the
 # stage's own prefix assignment rebinds V only for git's environment. Bash

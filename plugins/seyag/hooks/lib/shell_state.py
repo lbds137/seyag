@@ -49,7 +49,7 @@ from shell_quotes import (
     unwrap_runners,
     wrapped_command_strings,
 )
-from loop_rebinds import _body_after_header, scan_loop_rebinds
+from loop_rebinds import _body_after_header, _loop_body_tokens, scan_loop_rebinds
 from open_quote import heredoc_scan_text, neutralize_unbalanced_bodies
 from prose_skip import executed_spans, names_shell
 
@@ -667,7 +667,6 @@ _CMD_POS_WORDS = frozenset(
 _FUNC_SKIP_WORDS = _CMD_POS_WORDS | frozenset(
     ("fi", "for", "select", "done", "case", "esac", "in", "}", "function")
 )
-_LOOP_OPENERS = frozenset(("for", "select", "while", "until"))
 
 
 def _collect_functions(tokens):
@@ -731,58 +730,6 @@ def _is_voiding_cmd(argv, state, void_names):
     if ("$" in cmd or "`" in cmd) and any(k in state.env for k in TRACKED_ENV):
         return True
     return False
-
-
-def _loop_body_tokens(pieces, p_idx, start):
-    """Tokens and operators of the loop body opening at `pieces[p_idx][0][start]`
-    from its `do` through the matching `done` (nesting-aware), or None if unclosed."""
-    depth = 1
-    seen_do = False
-    body = []
-    for i in range(p_idx, len(pieces)):
-        piece, op = pieces[i]
-        toks = piece[start + 1 :] if i == p_idx else piece
-        head = True
-        in_time = False
-        ended = False
-        for tok in toks:
-            if isinstance(tok, _Op):
-                head = False
-                in_time = False
-                body.append(tok)
-                continue
-            if head:
-                if in_time and tok in ("-p", "--"):
-                    if tok == "--":
-                        in_time = False
-                    continue
-                in_time = False
-                if tok == "time":
-                    in_time = True
-                    continue
-                if tok == "do":
-                    seen_do = True
-                    continue
-                if tok == "done":
-                    if not seen_do:
-                        head = False
-                    elif depth == 1:
-                        ended = True
-                        break
-                    else:
-                        depth -= 1
-                    continue
-                if tok in _LOOP_OPENERS:
-                    depth += 1
-                    continue
-                if tok in ("!", "then"):
-                    continue
-                head = False
-            body.append(tok)
-        if ended:
-            return body
-        body.append(op)
-    return None
 
 
 def _scan_env_writes(argvs, void_names, _depth=0):
