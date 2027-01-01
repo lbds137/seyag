@@ -1,9 +1,10 @@
 ---
 id: TASK-660
 title: live-checkout-guard blocks git -C into a clone target the same command creates
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-31T22:31:00Z'
+updated_date: '2027-01-01T05:19:43Z'
 labels:
   - guard
 dependencies: []
@@ -23,6 +24,12 @@ Fix direction: extend the TASK-561 same-command-created-target resolution to clo
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Red-first probe row in plugins/seyag/hooks/live-checkout-guard.probe.sh: git clone plus git -C into the just-created target from a live-root cwd is allowed
-- [ ] #2 The same-command-created-target resolution covers both init-created (TASK-561) and clone-created targets
+- [x] #1 Red-first probe row in plugins/seyag/hooks/live-checkout-guard.probe.sh: git clone plus git -C into the just-created target from a live-root cwd is allowed
+- [x] #2 The same-command-created-target resolution covers both init-created (TASK-561) and clone-created targets
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Built in PR #1064. `note_git_clone` records the clone's last positional as a created repository through the same `_note_new_repo` chain `note_git_init` uses (scratch-var, expansion, absolute-or-cwd-join, live-root and newness checks; init and clone keep their own early returns). Refusal branches pinned as deny rows in the probe: one-positional, `--separate-git-dir`, destination under a live root, and a value option's word skipped while scanning positionals; the existing-non-empty destination refusal is deliberately not row-pinnable (its refusal makes `git -C <dest>` resolve to an ordinary directory outside every live root, so the command is allowed and fails naturally at run time).
+<!-- SECTION:NOTES:END -->

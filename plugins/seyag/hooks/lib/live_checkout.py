@@ -329,9 +329,11 @@ MKTEMP_ASSIGN_FMT = (
 )
 GIT_INIT_VALUE_OPTS = {"-b", "--initial-branch", "--template", "--separate-git-dir", "--object-format", "--ref-format"}
 # Value-taking `git clone` options: skipped while scanning positionals so the
-# option values are not read as the destination (checked against this
-# machine's `git clone --help`; clone rejects --deepen/--negotiation-tip/
-# --sparse-merge here, so they are not listed).
+# option values are not read as the destination. Covers options newer git
+# versions accept (--revision 2.49+, --ref-format 2.45+) even though this
+# machine's git rejects them: the table is consulted before execution, and for
+# a newer git the skip is load-bearing. --deepen/--negotiation-tip/
+# --sparse-merge stay out: no git takes values for those here.
 GIT_CLONE_VALUE_OPTS = {
     "-o",
     "--origin",
@@ -353,6 +355,8 @@ GIT_CLONE_VALUE_OPTS = {
     "--filter",
     "--bundle-uri",
     "--server-option",
+    "--revision",
+    "--ref-format",
 }
 # A mktemp binding is trusted only in a flat command: the assignment is the first
 # statement (or follows only literal assignments), nothing later can rebind the
@@ -543,6 +547,35 @@ def note_scratch_assignment(argv, state, ctx):
         ctx.scratch_vars.add(name)
 
 
+def _note_new_repo(path, cur_dir, uncertain, state, ctx):
+    """Record `path` as a repository an earlier command in this same shell
+    creates, when it lies outside every live root and does not already
+    exist non-empty: shared tail of note_git_init and note_git_clone
+    (scratch-var, expansion, absolute-or-cwd-join, live-root and
+    newness checks)."""
+    scratch = scratch_var_path(path, ctx)
+    if scratch:
+        return
+    exp = expand_home(expand_vars(path, state))
+    if not exp or unresolvable_cd_target(exp):
+        return
+    if exp.startswith("/"):
+        absp = posixpath.normpath(exp)
+    elif not uncertain and is_known_dir(cur_dir, ctx):
+        absp = posixpath.normpath(posixpath.join(cur_dir, exp))
+    else:
+        return
+    if _under_live_root(absp):
+        return
+    if os.path.lexists(absp):
+        try:
+            if not os.path.isdir(absp) or os.listdir(absp):
+                return  # not new: judged as the repository it already is
+        except OSError:
+            return
+    ctx.new_worktrees.add(absp)
+
+
 def note_git_init(rest, cur_dir, uncertain, state, ctx):
     """`git init [options] <path>`: the path becomes a fresh repository, so a
     later `-C <path>` / `cd <path>` in the same command is judged as that new
@@ -569,27 +602,7 @@ def note_git_init(rest, cur_dir, uncertain, state, ctx):
         return  # no live roots here; a re-init of an undeclared repo must not pass
     if any(w == "--separate-git-dir" or w.startswith("--separate-git-dir=") for w in rest):
         return  # the new work tree could point at an existing (live) git dir
-    scratch = scratch_var_path(path, ctx)
-    if scratch:
-        return
-    exp = expand_home(expand_vars(path, state))
-    if not exp or unresolvable_cd_target(exp):
-        return
-    if exp.startswith("/"):
-        absp = posixpath.normpath(exp)
-    elif not uncertain and is_known_dir(cur_dir, ctx):
-        absp = posixpath.normpath(posixpath.join(cur_dir, exp))
-    else:
-        return
-    if _under_live_root(absp):
-        return
-    if os.path.lexists(absp):
-        try:
-            if not os.path.isdir(absp) or os.listdir(absp):
-                return  # not new: judged as the repository it already is
-        except OSError:
-            return
-    ctx.new_worktrees.add(absp)
+    _note_new_repo(path, cur_dir, uncertain, state, ctx)
 
 
 def note_git_clone(rest, cur_dir, uncertain, state, ctx):
@@ -621,28 +634,7 @@ def note_git_clone(rest, cur_dir, uncertain, state, ctx):
         i += 1
     if len(pos) < 2:
         return  # the destination is derived from the source, not spelled
-    path = pos[-1]
-    scratch = scratch_var_path(path, ctx)
-    if scratch:
-        return
-    exp = expand_home(expand_vars(path, state))
-    if not exp or unresolvable_cd_target(exp):
-        return
-    if exp.startswith("/"):
-        absp = posixpath.normpath(exp)
-    elif not uncertain and is_known_dir(cur_dir, ctx):
-        absp = posixpath.normpath(posixpath.join(cur_dir, exp))
-    else:
-        return
-    if _under_live_root(absp):
-        return
-    if os.path.lexists(absp):
-        try:
-            if not os.path.isdir(absp) or os.listdir(absp):
-                return  # not new: judged as the repository it already is
-        except OSError:
-            return
-    ctx.new_worktrees.add(absp)
+    _note_new_repo(pos[-1], cur_dir, uncertain, state, ctx)
 
 
 def _flat(word):

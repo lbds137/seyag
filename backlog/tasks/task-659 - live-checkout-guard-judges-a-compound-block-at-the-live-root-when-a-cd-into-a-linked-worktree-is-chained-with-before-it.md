@@ -3,9 +3,10 @@ id: TASK-659
 title: >-
   live-checkout-guard judges a compound block at the live root when a cd into a
   linked worktree is chained with || before it
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-31T22:31:00Z'
+updated_date: '2027-01-01T05:19:43Z'
 labels:
   - guard
 dependencies: []
@@ -27,6 +28,12 @@ Fix direction: the walk carries a `||`-chained cd into the following compound bl
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Red-first probe rows in plugins/seyag/hooks/live-checkout-guard.probe.sh: a compound block after a ||-chained cd into a linked worktree is judged at the walked worktree (allowed), with the bare-command control row, from a live-root cwd
-- [ ] #2 The delegation skill step-0 base check passes when the session cwd is the live checkout: replaying the reported shape no longer blocks
+- [x] #1 Red-first probe rows in plugins/seyag/hooks/live-checkout-guard.probe.sh: a compound block after a ||-chained cd into a linked worktree is judged at the walked worktree (allowed), with the bare-command control row, from a live-root cwd
+- [x] #2 The delegation skill step-0 base check passes when the session cwd is the live checkout: replaying the reported shape no longer blocks
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Built in PR #1064. Mechanism correction: the description's claimed mechanism (the `||`-chained cd, compound-vs-simple carrying) is superseded — bisecting the walk showed a plain `cd` inside a dead else-branch command substitution triggers it too, and the real leak is the `)` after-merge: the substitution's after-worlds (payload-cwd fallback from its unresolvable cd) survived the close and were judged onto every later command past `fi`. Fix: the walk's frame push marks `$(...)`-opener pieces `(subst` and the `)` pop restores those frames entry-only, so a child shell's after-worlds never merge back (plain `( )` keeps the entry+after merge, and `<(...)`/`>(...)` deliberately keep it too — conservative). The step-0 compound row and its bare-reset control are pinned in the probe; both deny and allow behavior verified.
+<!-- SECTION:NOTES:END -->

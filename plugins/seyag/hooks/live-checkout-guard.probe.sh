@@ -252,8 +252,22 @@ fi
 check_bash 2 "a judged word holding a literal newline still blocks" \
   $'git checkout $(echo a\necho b)' "$LIVE"
 count=$((count + 1))
-if [ "$(awk 'END{print NR}' "$TMP/hook.err")" = 5 ] \
-  && awk 'NR==1 && /unresolvable word/ {found=1} END{exit !found}' "$TMP/hook.err"; then
+if awk 'NR==1 && /unresolvable word/ {found=1} END{exit !found}' "$TMP/hook.err"; then
+  echo "ok   [reason one-line deny]: an unresolvable subst word denies with the reason on line 1"
+else
+  echo "FAIL [reason one-line deny]: the deny reason left line 1: $LAST_ERR"
+  fail=1
+fi
+
+# The collapse itself, pinned where the reason really carries a newline: a
+# quoted literal newline in the `-- <paths>` form reaches the message intact,
+# and `_flat` must collapse it to `a b` on line 1 — a split reason's tail
+# (`b -- <paths> ...`) would land after line 1 and could parse as a bogus
+# hold banner.
+check_bash 2 "a quoted-literal-newline checkout word still blocks" \
+  $'git checkout \'a\nb\' -- tracked.txt' "$LIVE"
+count=$((count + 1))
+if awk 'NR==1 && index($0, "git checkout a b -- <paths>") {ok=1} NR>1 && index($0, "<paths>") {bad=1} END{exit !(ok && !bad)}' "$TMP/hook.err"; then
   echo "ok   [reason single-line]: a raw word holding a newline keeps the reason on one line"
 else
   echo "FAIL [reason single-line]: the reason line split or lost the deny: $LAST_ERR"
@@ -536,6 +550,25 @@ check_bash 0 "git clone then git -C into the just-created target allows" \
   "git clone -q $ORIGIN $TMP/clone-t && git -C $TMP/clone-t checkout -q -B main $INIT_SHA" "$LIVE"
 check_bash 0 "git clone then cd into the just-created target allows" \
   "git clone -q $ORIGIN $TMP/clone-t2 && cd $TMP/clone-t2 && git commit -m x" "$LIVE"
+# Deny rows: note_git_clone's refusal branches leave the clone's target
+# unrecorded, so the same-command `git -C <target>` is judged by ordinary
+# rules — one-positional, --separate-git-dir, under-live-root and a value
+# option's word all fall back to the payload cwd (a live root here) and block.
+# NOT row-pinnable: an existing non-empty destination. Its refusal makes
+# `git -C <dest>` resolve to an ordinary directory outside every live root,
+# so the command is allowed and fails at run time with git's own rc (verified:
+# the row passes 0≠2 with empty stderr) — a deny row here would pin a natural
+# failure, not the guard. The scratch-var and unresolvable-destination
+# refusals likewise fall back to ordinary judging pinned by the existing
+# scratch-var and unresolvable rows above.
+check_bash 2 "one-positional clone records nothing, later git -C blocks at payload cwd" \
+  "git clone -q $ORIGIN && git -C origin.git commit -m x" "$LIVE"
+check_bash 2 "--separate-git-dir clone records nothing, later git -C blocks at payload cwd" \
+  "git clone --separate-git-dir=$TMP/clone-sgd $ORIGIN $TMP/clone-sd && git -C $TMP/clone-sd commit -m x" "$LIVE"
+check_bash 2 "clone destination under the live root records nothing, later git -C blocks" \
+  "git clone -q $ORIGIN $LIVE/clone-under && git -C $LIVE/clone-under commit -m x" "$LIVE"
+check_bash 2 "a value option's word is skipped, later git -C of it blocks at payload cwd" \
+  "git clone --depth 1 $ORIGIN && git -C 1 commit -m x" "$LIVE"
 
 # --- 6. Edit / Write / MultiEdit / NotebookEdit & check-ignore 128 ------------
 check_file 2 "Edit of a tracked file in live root blocks" Edit "$LIVE/tracked.txt" "$LIVE"
