@@ -726,7 +726,8 @@ run_sid 2 "scratch exemption: js for-of rebind blocks" \
   "node -e 'const fs=require(\"fs\");const p=\"$FX_SCR/$FX_SID/a.js\";for (const p of [\"repo.js\"]) fs.writeFileSync(p, fs.readFileSync(p))'"
 run_sid 2 "scratch exemption: js destructuring rebind blocks" \
   "node -e 'const fs=require(\"fs\");const p=\"$FX_SCR/$FX_SID/a.js\";{ const [p] = [\"repo.js\"]; fs.writeFileSync(p, fs.readFileSync(p)) }'"
-# Dynamic namespace/eval calls, \u identifier escapes, and non-ASCII text refuse bare-name resolution.
+# Dynamic namespace/eval/attribute-frame rebinds, \u identifier escapes, and non-ASCII
+# text refuse bare-name resolution.
 run_sid 2 "scratch exemption: globals() computed rebind blocks" "$(cat <<CMDEOF
 python3 - <<'EOF'
 p = "$FX_SCR/$FX_SID/x"
@@ -776,8 +777,23 @@ run_sid 2 "scratch exemption: setattr module rebind blocks" \
   "$(named_rmw t "$FX_SCR/$FX_SID/x" "import sys; setattr(sys.modules['__main__'], chr(116), '/etc/hosts')")"
 run_sid 2 "scratch exemption: __dict__ module rebind blocks" \
   "$(named_rmw t "$FX_SCR/$FX_SID/x" "import __main__; __main__.__dict__[chr(116)] = '/etc/hosts'")"
+# Attribute-style rebinds: the `.t` form is invisible to the bind and occurrence
+# scans (the lookbehind excludes a dot), so the token itself must refuse resolution.
+run_sid 2 "scratch exemption: __main__ attribute rebind blocks" \
+  "$(named_rmw t "$FX_SCR/$FX_SID/x" "import __main__; __main__.t = '/etc/hosts'")"
+run_sid 2 "scratch exemption: __import__ attribute rebind blocks" \
+  "$(named_rmw t "$FX_SCR/$FX_SID/x" "__import__('__main__').t = '/etc/hosts'")"
+run_sid 2 "scratch exemption: _getframe rebind blocks" \
+  "$(named_rmw t "$FX_SCR/$FX_SID/x" "import sys; sys._getframe().f_globals[chr(116)] = '/etc/hosts'")"
+run_sid 2 "scratch exemption: f_globals rebind blocks" \
+  "$(named_rmw t "$FX_SCR/$FX_SID/x" "import inspect; inspect.currentframe().f_globals[chr(116)] = '/etc/hosts'")"
+run_sid 2 "scratch exemption: f_locals rebind blocks" \
+  "$(named_rmw t "$FX_SCR/$FX_SID/x" "import inspect; inspect.currentframe().f_locals[chr(116)] = '/etc/hosts'")"
 # Known over-block: the name inside any OTHER literal still counts as an occurrence.
 run_sid 2 "scratch exemption: name inside another literal blocks" "$(named_rmw w "$FX_SCR/$FX_SID/x")"
+# The bound-literal skip's bare-path class must never gain `=`, `:`, `,`, `(`,
+# quotes or whitespace: with them the fake-literal rebind rows above would be
+# skipped as literals and pass while testing nothing.
 # The literal text $CLAUDE_JOB_DIR is no longer substituted.
 run_sid 2 "scratch exemption: literal job dir variable blocks" "$(py_rmw '$CLAUDE_JOB_DIR/tmp/x.txt')"
 # Any session scratchpad under the per-user harness base qualifies (documented allowance).
