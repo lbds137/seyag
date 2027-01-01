@@ -640,7 +640,7 @@ sy_tree() { # sy_tree DIR: run.sh, its registry, and an exit-0 stub for every ho
   # The matcher is the real recursive-rm-guard row's, copied verbatim, so event
   # mode selects the same row here as in the real wiring.
   jq -n '{hooks: {PreToolUse: [{matcher: "Bash", hooks: [
-    {type: "command", command: "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" " + $n}
+    {type: "command", command: ("bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" " + $n)}
   ]}]}}' --arg n "$SY" > "$t/hooks/events.json"
   cp "$hooks/lib/components.sh" "$t/hooks/lib/" 2>/dev/null
   cp "$hooks/components.tsv" "$t/hooks/" 2>/dev/null
