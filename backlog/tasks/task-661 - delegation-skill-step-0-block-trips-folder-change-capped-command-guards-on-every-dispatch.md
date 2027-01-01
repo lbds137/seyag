@@ -3,7 +3,7 @@ id: TASK-661
 title: >-
   delegation skill step-0 block trips folder-change-capped command guards on
   every dispatch
-status: In Progress
+status: Done
 assignee:
   - Seyag B
 created_date: '2027-01-01T01:24:00Z'
@@ -31,12 +31,13 @@ Related: TASK-659 (live-checkout-guard loses a chained change-directory into a c
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The skill's step-0 block ships as two self-contained commands and tests/delegation-step0.probe.sh pins the two-command shape (heals a stale base, stops on each failing condition it stopped on before)
-- [ ] #2 The skill text says the block ships as two commands and why, so dispatchers paste the passing shape
+- [x] #1 The skill's step-0 block ships as two self-contained commands and tests/delegation-step0.probe.sh pins the two-command shape (heals a stale base, stops on each failing condition it stopped on before)
+- [x] #2 The skill text says the block ships as two commands and why, so dispatchers paste the passing shape
 <!-- AC:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
 2027-01-01 (lane A, advisor pass on TASK-659): the folder-change cap that refuses the step-0 block run inline is a host-level machine guard outside this plugin, not a seyag hook; a tracked-text search finds no such cap in seyag. Landing this card needs no seyag-side cap change, and the cap's verdict on the rewritten two-command shape stays a machine-side question.
+Done 2027-01-01 (Seyag B): the block ships as two commands split at the identity/self-heal seam by a marker comment line - command 1 is the WT identity check, command 2 restates REQ and carries the base self-heal, no variable crosses the seam. The probe splits on the marker, runs the parts as separate bash invocations (the real transport), pins command 2 healing a stale tree standalone, and fails if the block is rejoined; all STOP messages and pins byte-identical. 139 probe rows green (22 step-0 cases plus the T1-T9 transfer cases and prose pins). The cap's verdict on the new shape stays machine-side per the note above.
 <!-- SECTION:NOTES:END -->
