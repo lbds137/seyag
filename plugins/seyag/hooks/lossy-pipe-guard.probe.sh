@@ -1071,6 +1071,16 @@ run_gate - 2 "gate: git grep bundled -nO blocks" 'git grep -nOsh mem-gate | tail
 run_gate - 2 "gate: git grep --open-files-in-pager blocks" 'git grep --open-files-in-pager=sh mem-gate | tail -1 && echo go'
 run_gate - 2 "gate: git grep abbreviated --open blocks" 'git -C /x grep --open=sh mem-gate | tail -1 && echo go'
 run_gate - 0 "gate: git grep -o (only-matching) still passes" 'git grep -o mem-gate | head -3 && echo ok'
+run_gate - 0 "gate: git grep --only-matching still passes" 'git grep --only-matching mem-gate | head -3 && echo ok'
+run_gate - 2 "gate: git grep single-quoted -O blocks" "git grep '-Osh' mem-gate | tail -1 && echo go"
+run_gate - 2 "gate: git grep double-quoted --open-files-in-pager blocks" 'git grep "--open-files-in-pager=sh" mem-gate | tail -1 && echo go'
+run_gate - 2 "gate: git grep partly quoted -O blocks" "git grep -'O'sh mem-gate | tail -1 && echo go"
+run_gate - 0 "gate: git grep quoted -n still passes" "git grep '-n' mem-gate | head -3 && echo ok"
+run_gate - 2 "gate: git grep ANSI-C quoted -O blocks" "git grep \$'-Osh' mem-gate | tail -1 && echo go"
+run_gate - 2 "gate: git grep ANSI-C escaped dash blocks" "git grep \$'\\x2dOsh' mem-gate | tail -1 && echo go"
+run_gate - 2 "gate: git grep locale-quoted --open blocks" 'git grep $"--open-files-in-pager=sh" mem-gate | tail -1 && echo go'
+run_gate - 2 "gate: a -O word elsewhere over-blocks a git grep" 'curl -O u; git grep mem-gate | head -3 && echo ok'
+run_gate - 2 "gate: reader feeding sort over-blocks (sort can run a program)" 'cat bin/mem-gate | sort | tail -1 && echo go'
 run_gate - 0 "gate: reader then keep-tail passes" 'cat bin/mem-gate | keep-tail 3 && echo ok'
 run_gate - 0 "gate: head as the first reader passes" 'head -5 bin/mem-gate | grep x && echo ok'
 run_gate - 0 "gate: tail as the first reader passes" 'tail -5 bin/mem-gate | grep x && echo ok'
