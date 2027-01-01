@@ -96,7 +96,7 @@ if [ -r "$HOOK_DIR/lib/components.sh" ] && source "$HOOK_DIR/lib/components.sh" 
   && declare -F syg_enabled >/dev/null; then
   :
 else
-  syg_enabled() { { [ "$1" != security ] && [ "$1" != repo-declaration ] && [ "$1" != role-start ] && [ "$1" != owner-command-shape ]; } || [ "${2:-}" = --ignore-optin ]; }
+  syg_enabled() { { [ "$1" != security ] && [ "$1" != repo-declaration ] && [ "$1" != role-start ] && [ "$1" != owner-command-shape ] && [ "$1" != limitation-disposition ]; } || [ "${2:-}" = --ignore-optin ]; }
 fi
 
 PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"

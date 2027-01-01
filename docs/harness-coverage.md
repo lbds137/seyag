@@ -66,6 +66,7 @@ The columns say what the wiring and the adapter carry for each event; tool match
 | `blocking-question-channel-check` | turn-shape | Stop | yes | yes | no |
 | `ask-command-echo-check` | ask-command-echo | Stop | yes | yes | no |
 | `owner-command-shape-check` | owner-command-shape | Stop | yes | yes | no |
+| `limitation-disposition-check` | limitation-disposition | Stop | yes | yes | no |
 | `turn-end-shape-gate` | turn-shape | Stop | yes | yes | no |
 | `promise-ledger-check` | turn-shape | Stop | yes | yes | no |
 | `lesson-claim-check` | lesson-claim | Stop | yes | yes | no |
