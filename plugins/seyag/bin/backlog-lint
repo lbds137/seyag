@@ -61,12 +61,16 @@ SYG_BACKLOG_NOTES_CHECK=0 for a deliberate rewrite. Non-git stores, unborn HEAD,
 cards pass silently.
 When a task carries a frontmatter blocked_on: key (any status; body prose is never scanned
 and owner: never gates status moves), every blocked_on: key in frontmatter is checked using
-exact lowercase blocked_on:, owner:, and event:. Block list, inline flow list, and
-single-entry scalar forms are accepted (empty forms [], bare key, null, ~, none, and
+exact lowercase blocked_on:, owner:, and event:. Duplicate blocked_on: frontmatter keys
+are reported as findings (and all their entries are still checked). Block list, inline flow
+list, and single-entry scalar forms are accepted (empty forms [], bare key, null, ~, and
 header-only comments blocked_on: # ... pass). Each entry is checked against
-<repo>:TASK-N | owner:"TEXT" | event:"TEXT"; unquoted trailing # comments on entries are
-rejected (# inside quotes stays legal, e.g. owner:"pick #1"), and unclosed leading quotes
-in owner:/event: text are rejected. Each malformed entry is reported as
+<repo>:TASK-N | owner:"TEXT" | event:"TEXT". Plain-scalar entries (owner:"TEXT",
+event:"TEXT") treat inner " as part of the value rather than YAML quoting, so unquoted
+": ", " #", and (in flow lists) "," are rejected; whole-entry YAML quoting ("owner:TEXT",
+'event:TEXT') is also accepted and allows ": ", " #", and "," inside the YAML-quoted
+string. Block items missing a space after - (e.g. -other-repo:TASK-1) and unclosed leading
+quotes in owner:/event: text are rejected. Each malformed entry is reported as
 "backlog-lint: backlog/tasks/<name>: malformed blocked_on entry <raw>: <reason>", followed
 by a summary line counting distinct task files with malformed entries.
 Files without YAML frontmatter are skipped; unreadable task files are reported
@@ -578,85 +582,96 @@ _BLOCKED_TASK_RE = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*):([A-Za-z][A-Za-z0-9
 _BARE_TASK_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]*-[0-9]+(?:\.[0-9]+)*")
 
 
-def _cut_yaml_comment(s):
-    """Drop a trailing ` # comment` outside single/double quotes."""
+def _scan_yaml_quotes(s, *, in_flow=False):
+    """Yield (index, char, in_quote) tracking whole-scalar YAML quotes only."""
     quote = None
+    at_scalar_start = True
     i = 0
     n = len(s)
     while i < n:
         ch = s[i]
         if quote is not None:
             if quote == "'" and ch == "'" and i + 1 < n and s[i + 1] == "'":
+                yield (i, ch, True)
+                yield (i + 1, s[i + 1], True)
                 i += 2
                 continue
             if quote == '"' and ch == "\\" and i + 1 < n:
+                yield (i, ch, True)
+                yield (i + 1, s[i + 1], True)
                 i += 2
                 continue
+            yield (i, ch, True)
             if ch == quote:
                 quote = None
-        else:
-            if ch in ("'", '"') and (i == 0 or s[i - 1] in ":'\"[, \t"):
+            i += 1
+            continue
+        if in_flow and ch == "[" and i == 0:
+            yield (i, ch, False)
+            i += 1
+            continue
+        if in_flow and ch == ",":
+            yield (i, ch, False)
+            at_scalar_start = True
+            i += 1
+            continue
+        if at_scalar_start:
+            if ch in (" ", "\t"):
+                yield (i, ch, False)
+                i += 1
+                continue
+            if ch in ("'", '"'):
                 quote = ch
-            elif ch == "#" and (i == 0 or s[i - 1] in " \t"):
-                return s[:i].rstrip()
+                at_scalar_start = False
+                yield (i, ch, True)
+                i += 1
+                continue
+            at_scalar_start = False
+        yield (i, ch, False)
         i += 1
+
+
+def _cut_yaml_comment(s, *, in_flow=False):
+    """Drop a trailing ` # comment` outside whole-scalar YAML quotes."""
+    for i, ch, in_quote in _scan_yaml_quotes(s, in_flow=in_flow):
+        if not in_quote and ch == "#" and (i == 0 or s[i - 1] in " \t"):
+            return s[:i].rstrip()
     return s
 
 
 def _split_flow_list(inner):
-    """Split the inside of a YAML flow list on commas outside single/double quotes."""
+    """Split the inside of a YAML flow list on commas outside whole-scalar YAML quotes."""
     parts = []
     buf = []
-    quote = None
-    i = 0
-    n = len(inner)
-    while i < n:
-        ch = inner[i]
-        if quote is not None:
-            buf.append(ch)
-            if quote == "'" and ch == "'" and i + 1 < n and inner[i + 1] == "'":
-                buf.append(inner[i + 1])
-                i += 2
-                continue
-            if quote == '"' and ch == "\\" and i + 1 < n:
-                buf.append(inner[i + 1])
-                i += 2
-                continue
-            if ch == quote:
-                quote = None
+    for _i, ch, in_quote in _scan_yaml_quotes(inner, in_flow=True):
+        if not in_quote and ch == ",":
+            parts.append("".join(buf))
+            buf = []
         else:
-            if ch in ("'", '"') and (i == 0 or inner[i - 1] in ":'\"[, \t"):
-                quote = ch
-                buf.append(ch)
-            elif ch == ",":
-                parts.append("".join(buf))
-                buf = []
-                i += 1
-                continue
-            else:
-                buf.append(ch)
-        i += 1
+            buf.append(ch)
     parts.append("".join(buf))
     return parts
 
 
 def parse_blocked_on(lines):
-    """Return raw frontmatter blocked_on: entries (preserving quotes and empty entries),
-    or [] when unset or empty."""
+    """Return (items, key_count) for frontmatter blocked_on: keys (preserving quotes
+    and empty entries), or ([], 0) when unset or empty."""
     if not lines or lines[0].strip() != "---":
-        return []
+        return ([], 0)
     fm = []
     for line in lines[1:]:
         if line.strip() == "---":
             break
         fm.append(line)
     items = []
+    key_count = 0
     idx = 0
     while idx < len(fm):
         m = re.match(r"^blocked_on:[^\S\r\n]*(.*)$", fm[idx])
         if not m:
             idx += 1
             continue
+        key_count += 1
         raw_rest = m.group(1).strip()
         if not raw_rest or raw_rest.startswith("#"):
             j = idx + 1
@@ -665,29 +680,32 @@ def parse_blocked_on(lines):
                 if not follow.strip() or follow.lstrip().startswith("#"):
                     j += 1
                     continue
-                if not (follow.startswith((" ", "\t", "- ")) or follow.rstrip() == "-"):
+                if not follow.startswith((" ", "\t", "-")):
                     break
                 s = follow.strip()
                 if s.startswith("- "):
                     items.append(s[2:].strip())
                 elif s == "-":
                     items.append("")
+                elif s.startswith("-"):
+                    items.append(s)
                 else:
                     break
                 j += 1
             idx = j
             continue
-        if _cut_yaml_comment(raw_rest) != raw_rest:
+        in_flow = raw_rest.startswith("[")
+        if _cut_yaml_comment(raw_rest, in_flow=in_flow) != raw_rest:
             items.append(raw_rest)
             idx += 1
             continue
-        if raw_rest.startswith("[") and raw_rest.endswith("]"):
+        if in_flow and raw_rest.endswith("]"):
             if raw_rest[1:-1].strip():
                 items.extend(part.strip() for part in _split_flow_list(raw_rest[1:-1]))
-        elif _unquote(raw_rest).strip().lower() not in ("", "[]", "null", "~", "none"):
+        elif raw_rest.lower() not in ("null", "~"):
             items.append(raw_rest)
         idx += 1
-    return items
+    return (items, key_count)
 
 
 def classify_blocked_entry(raw):
@@ -700,6 +718,8 @@ def classify_blocked_entry(raw):
             "trailing comment: entries carry no trailing comments (a line-based reader may keep them)",
         )
     quoted = len(s) >= 2 and s[0] == s[-1] and s[0] in ("'", '"')
+    if not quoted and s.startswith("-"):
+        return (None, None, "missing space after '-' (write - <entry>)")
     val = s[1:-1].strip() if quoted else s
     if quoted and s[0] == "'":
         val = val.replace("''", "'")
@@ -708,6 +728,12 @@ def classify_blocked_entry(raw):
     for prefix in ("owner:", "event:"):
         if val.startswith(prefix):
             text = val[len(prefix):]
+            if not quoted and re.search(r":\s", text):
+                return (
+                    None,
+                    None,
+                    '": " in unquoted YAML scalar makes a YAML mapping (drop ": " or quote the whole entry)',
+                )
             text_quoted = (
                 len(text) >= 2 and text[0] == text[-1] and text[0] in ("'", '"')
             )
@@ -962,8 +988,14 @@ def main(argv):
         live.append((name, info))
         live_files[name] = (info, text)
 
-        blocked_entries = parse_blocked_on(lines)
+        blocked_entries, blocked_key_count = parse_blocked_on(lines)
         file_bad_blocked = False
+        if blocked_key_count > 1:
+            file_bad_blocked = True
+            findings.append(
+                f"backlog-lint: backlog/tasks/{name}: duplicate blocked_on: key "
+                f"({blocked_key_count} occurrences in frontmatter)"
+            )
         for raw in blocked_entries:
             _form, _val, err = classify_blocked_entry(raw)
             if err is not None:
