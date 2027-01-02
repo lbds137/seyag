@@ -1,0 +1,606 @@
+run-probes: probe timeout: 600s per probe (default)
+PASS  api-credit-ledger
+PASS  ask-command-echo-check
+PASS  ask-pretext-guard
+PASS  ask-pretext-reminder
+PASS  ask-quiet-hours
+PASS  backlog-priority-guard
+PASS  bare-token-binding-reminder
+PASS  blocking-question-channel-check
+PASS  broad-walk-guard
+PASS  cache-rm-redirect
+PASS  claim-shape-guard
+PASS  classifier-ledger
+PASS  clock-stamp-bash-guard
+PASS  clock-stamp-guard
+PASS  command-rules-guard
+PASS  compact-trigger
+PASS  context-block-gate
+PASS  context-size-reminder
+PASS  cwd-drift-guard
+FAIL  discard-guard (exit 1)
+      ok   [reset --hard]: ask
+      ok   [reset --hard HEAD~1]: ask
+      ok   [reset after a data-heredoc apostrophe in a shell script]: ask
+      ok   [73 KB command still asks]: ask
+      ok   [reset --merge]: ask
+      ok   [reset --soft passes]: pass
+      ok   [reset --mixed passes]: pass
+      ok   [bare reset passes]: pass
+      ok   [reset pathspec passes]: pass
+      ok   [restore f (clean path passes silently)]: pass
+      ok   [restore --worktree f (clean path passes silently)]: pass
+      ok   [restore -SW f (clean path passes silently)]: pass
+      ok   [restore --staged --worktree f (clean path passes silently)]: pass
+      ok   [restore --source=HEAD~1 f (clean path passes silently)]: pass
+      ok   [restore --source=HEAD~1 -- f (clean path passes silently)]: pass
+      ok   [restore --staged f passes]: pass
+      ok   [restore -S f passes]: pass
+      ok   [restore -sStash~1 a dirty path denies]: deny
+      ok   [restore -S -sHEAD f passes]: pass
+      ok   [restore a dirty path denies]: deny
+      ok   [restore :/ in a dirty tree denies]: deny
+      ok   [restore :(exclude) with other dirty files denies]: deny
+      ok   [restore :/ in a clean tree passes]: pass
+      ok   [restore --staged --worktree a staged path denies]: deny
+      ok   [restore an untracked path denies]: deny
+      ok   [restore $P (variable path) asks]: ask
+      ok   [clean -fd]: ask
+      ok   [clean -xdf]: ask
+      ok   [clean -n passes]: pass
+      ok   [clean -nfd passes]: pass
+      ok   [clean --dry-run passes]: pass
+      ok   [clean -fdx -enode_modules asks]: ask
+      ok   [clean -fd -e notes asks]: ask
+      ok   [checkout <sha> -- a clean path passes silently]: pass
+      ok   [checkout -- f (clean path passes silently)]: pass
+      ok   [checkout HEAD -- f (clean path passes silently)]: pass
+      ok   [checkout HEAD -- d (clean dir passes silently)]: pass
+      ok   [checkout HEAD -- an unstaged path denies]: deny
+      ok   [checkout HEAD -- a staged path denies]: deny
+      ok   [checkout HEAD -- an untracked path denies]: deny
+      ok   [checkout HEAD -- a dir holding one dirty file denies]: deny
+      ok   [checkout <sha> -- $P (variable path) asks]: ask
+      ok   [checkout .]: ask
+      ok   [checkout :/]: ask
+      ok   [checkout -f main]: ask
+      ok   [checkout --force]: ask
+      ok   [checkout -p]: ask
+      ok   [checkout main passes]: pass
+      ok   [checkout -b new passes]: pass
+      ok   [checkout trailing -- passes]: pass
+      ok   [checkout HEAD f (paths)]: ask
+      ok   [checkout main f (paths)]: ask
+      ok   [checkout --pathspec-from-file=list]: ask
+      ok   [checkout --pathspec-from-file list]: ask
+      ok   [checkout --ours f]: ask
+      ok   [checkout --theirs f]: ask
+      ok   [checkout f (tracked file, not a ref)]: ask
+      ok   [checkout -b nb main passes]: pass
+      ok   [checkout d (branch named like a dir) passes]: pass
+      ok   [checkout nosuchthing passes]: pass
+      ok   [checkout $X (unexpanded var) asks]: ask
+      ok   [switch --discard-changes x]: ask
+      ok   [switch -f x]: ask
+      ok   [switch x passes]: pass
+      ok   [switch -c x passes]: pass
+      ok   [switch -fc x (mixed bundle)]: ask
+      ok   [checkout -fb x (mixed bundle)]: ask
+      ok   [checkout -bf x (branch name f...) passes]: pass
+      ok   [stash drop is not judged]: pass
+      ok   [echo reset is not git]: pass
+      ok   [git status passes]: pass
+      ok   [no git word at all passes]: pass
+      ok   [git -C repo restore a dirty path]: deny
+      ok   [cd repo && clean -xdf]: ask
+      ok   [chain: status then reset]: ask
+      ok   [git -c opt reset --hard]: ask
+      ok   [destructive in a non-repo passes]: pass
+      ok   [unresolvable cd from a non-repo payload cwd passes]: pass
+      ok   [unresolvable cd is judged in the payload cwd repo]: deny
+      ok   [cd $(git rev-parse --show-toplevel) && clean -fdx]: ask
+      ok   [git -C $(toplevel) reset --hard]: ask
+      ok   [xargs git checkout -- (paths from stdin)]: ask
+      ok   [xargs -0 git checkout HEAD -- (paths from stdin)]: ask
+      ok   [xargs git checkout (no --, paths from stdin)]: ask
+      ok   [xargs -n1 git checkout main (stdin may add paths)]: ask
+      ok   [xargs git checkout -- f (a clean named path, more from stdin)]: ask
+      ok   [xargs -a list git checkout -- (paths from a file)]: ask
+      ok   [parallel git checkout -- (paths from stdin)]: ask
+      ok   [parallel git checkout -- :::: list (paths from a file)]: ask
+      ok   [xargs git restore -- f (a clean named path, more from stdin)]: ask
+      ok   [xargs git restore --source=HEAD~1 -- f (clean, more from stdin)]: ask
+      ok   [xargs git restore (paths from stdin)]: ask
+      ok   [xargs git clean -fd]: ask
+      ok   [env + xargs git checkout --]: ask
+      ok   [xargs git checkout -- a dirty named path still denies]: deny
+      ok   [xargs git restore --staged (unstage only) passes]: pass
+      ok   [xargs git clean -n passes]: pass
+      ok   [xargs git reset -- (unstage) passes]: pass
+      ok   [xargs git add passes (word checkout elsewhere)]: pass
+      ok   [xargs git branch -d passes]: pass
+      ok   [xargs grep checkout passes]: pass
+      ok   [xargs git diff -- passes (word restore elsewhere)]: pass
+      ok   [xargs git switch passes]: pass
+      ok   [xargs git checkout -- in a non-repo passes]: pass
+      ok   [checkout main -- without a runner still passes]: pass
+      ok   [temp-root repo, seam unset: xargs git checkout -- passes]: pass
+      ok   [reason names the git words, the toplevel and the off switch]
+      ok   [reason truncates the git words]
+      ok   [temp-root repo, seam unset: reset --hard passes]: pass
+      ok   [temp-root repo, seam unset: clean -fd passes]: pass
+      ok   [temp-root payload repo, unresolvable cd: temp excuse passes]: pass
+      ok   [temp-root linked worktree of a temp repo passes]: pass
+      ok   [seam names another root: the repo is not excused]: ask
+      ok   [seam names the repo's parent: excused (newline list)]: pass
+      ok   [re-pointed: temp repo with --work-tree=, checkout . asks]: ask
+      ok   [re-pointed: temp repo with a separate --work-tree word asks]: ask
+      ok   [re-pointed: temp repo with --git-dir=, reset --hard asks]: ask
+      ok   [re-pointed: temp repo with GIT_WORK_TREE= in front asks]: ask
+      ok   [re-pointed: temp repo with GIT_DIR= in front asks]: ask
+      ok   [re-pointed: temp repo with GIT_DIR exported earlier asks]: ask
+      ok   [re-pointed: declare -n alias export GIT_DIR in temp repo asks]: ask
+      ok   [re-pointed: GIT_DIR= on bash -c around temp repo reset --hard asks]: ask
+      ok   [re-pointed: GIT_WORK_TREE= on bash -c around temp repo checkout . asks]: ask
+      ok   [re-pointed: GIT_DIR= on bash heredoc around temp repo reset --hard asks]: ask
+      ok   [re-pointed control: GIT_DIR=/x bash -c true then temp reset --hard passes]: pass
+      ok   [re-pointed control: FOO=1 bash -c around temp reset --hard passes]: pass
+      ok   [re-pointed: non-repo cwd with --git-dir and --work-tree reset --hard asks]: ask
+      ok   [re-pointed: non-repo cwd with GIT_DIR and GIT_WORK_TREE reset --hard asks]: ask
+      ok   [re-pointed control: plain reset --hard from non-repo cwd passes]: pass
+      ok   [re-pointed: -c core.worktree= in temp repo reset --hard asks]: ask
+      ok   [re-pointed: --config-env=core.worktree= in temp repo reset --hard asks]: ask
+      ok   [re-pointed: -c include.path= in temp repo reset --hard asks]: ask
+      ok   [re-pointed: -c includeIf. path= in temp repo reset --hard asks]: ask
+      ok   [re-pointed: GIT_CONFIG_GLOBAL= in front of temp repo reset --hard asks]: ask
+      ok   [re-pointed: git config core.worktree then reset --hard in temp repo asks]: ask
+      ok   [re-pointed control: git config --get core.worktree then reset --hard passes]: pass
+      ok   [re-pointed: env -S '-i GIT_DIR=/x git' in temp repo reset --hard asks]: ask
+      ok   [re-pointed control: -c user.name=t in temp repo reset --hard passes]: pass
+      ok   [re-pointed: single-path checkout with --work-tree absent in temp repo asks]: ask
+      ok   [re-pointed: single-path checkout from non-repo cwd with --git-dir --work-tree asks]: ask
+      ok   [re-pointed: env -C outside temp repo after cd temp asks]: ask
+      ok   [re-pointed: env -C unknown dir after cd temp asks]: ask
+      ok   [re-pointed control: env -C temp repo passes]: pass
+      ok   [unrelated assignments: the temp repo still passes]: pass
+      ok   [re-pointed: env - in non-temp repo reset --hard asks]: ask
+      ok   [re-pointed: env -S '- git' in non-temp repo reset --hard asks]: ask
+      ok   [re-pointed: /usr/bin/env - in non-temp repo reset --hard asks]: ask
+      ok   [re-pointed control: non-temp single-path checkout main without --work-tree passes]: pass
+      ok   [re-pointed: step0_heal with GIT_DIR= in front asks]: ask
+      ok   [re-pointed: step0_heal with --git-dir and --work-tree asks]: ask
+      ok   [re-pointed: step0_heal with -c core.worktree= asks]: ask
+      ok   [re-pointed: step0_heal with GIT_DIR= on bash -c asks]: ask
+      ok   [re-pointed: step0_heal with env -C REPO asks]: ask
+      ok   [re-pointed control: step0_heal plain reset --hard passes]: pass
+      ok   [control: checkout of a clean path passes]: pass
+      ok   [re-pointed: a path clean here, with --work-tree=, asks]: ask
+      ok   [re-pointed: a path clean here, with GIT_DIR= in front, asks]: ask
+      ok   [re-pointed: a path dirty here still denies]: deny
+      ok   [a path word that only looks like a variable name still passes]: pass
+      ok   [heal: clean linked worktree-agent-x tree, reset --hard <sha>]: pass
+      ok   [heal: via git -C from another dir]: pass
+      ok   [heal does not cover --merge]: ask
+      ok   [heal does not cover clean]: ask
+      ok   [restore a dirty directory path denies]: deny
+      ok   [same reset asks on a dirty linked agent tree]: ask
+      ok   [same reset asks on a linked tree on a non-agent branch]: ask
+      ok   [same reset asks on the main tree]: ask
+      ok   [custom SYG_WORKTREE_BRANCH_RE honoured (wt- branch heals)]: pass
+      ok   [custom SYG_WORKTREE_BRANCH_RE: worktree-agent- no longer matches]: ask
+      ok   [invalid SYG_WORKTREE_BRANCH_RE matches nothing]: ask
+      ok   [skill step-0 command 1 alone from the main-repo payload cwd is silent]: pass
+      ok   [skill step-0 command 2 alone (cd-less identity assert), clean linked agent worktree, payload cwd is the main repo]: pass
+      ok   [skill step-0 command 2 alone with a dirty WT tree]: deny
+      ok   [skill step-0 command 2 alone with a wrong-branch WT tree]: deny
+      ok   [skill step-0 command 2 alone with WT naming the main tree (not linked)]: deny
+      ok   [skill step-0 command 2 alone with a variable in the WT value]: ask
+      ok   [skill step-0 fence judged whole (rule (ii) pass path), clean linked agent worktree]: pass
+      ok   [heal command with WT='' from a clean agent-branch main checkout asks]: ask
+      ok   [heal command with WT='' from the linked agent worktree itself is silent (isolation path)]: pass
+      ok   [heal command with the whole gate line deleted, asks]: ask
+      ok   [heal command with the gate's abort arm deleted, asks]: ask
+      ok   [heal command with a cd line before the gate, asks]: ask
+      ok   [heal command with a git -C log line before the gate, asks]: ask
+      ok   [heal command with REQ bound to a substitution, asks]: ask
+      ok   [heal command with REQ value in backticks, asks]: ask
+      ok   [heal command with the gate reading -z OTHER instead of WT, asks]: ask
+      ok   [heal command with a cd between the head_sha binding and the heal if, asks]: ask
+      ok   [heal command with a cd between two heal conditions, asks]: ask
+      ok   [heal command with a cd after the closing fi, asks]: ask
+      ok   [heal gate with an always-true comparison asks]: ask
+      ok   [skill step-0 command 2 with a dirty WT tree names the dirty count and route]: deny
+      ok   [checkout HEAD -- an unstaged path denies with the commit-or-snapshot route]: deny
+      ok   [deny text: step-0 command 2, dirty WT tree]: deny + reason text
+      ok   [deny text: step-0 command 2, wrong-branch WT tree]: deny + reason text
+      ok   [deny text: dirty named path, tracked change]: deny + reason text
+      ok   [deny text: dirty named path, untracked only]: deny + reason text
+      ok   [ask text keeps the approve sentence]: ask + reason text
+      ok   [apostrophe in a comment before a reset asks]: ask
+      ok   [apostrophe in a trailing comment asks]: ask
+      ok   [reset before a later open quote asks]: ask
+      ok   [reset after an open quote on its line asks]: ask
+      ok   [private-use character does not switch the guard off]: ask
+      ok   [73 KB command with an open quote still asks]: ask
+      ok   [apostrophe in a comment before a harmless git command passes]: pass
+      ok   [step-0 block with an apostrophe in a comment, clean agent worktree]: pass
+      ok   [step-0 block with an apostrophe in a comment, dirty WT tree]: deny
+      FAIL [step-0 block with an apostrophe in a comment and a second reset asks]: no ask JSON of the exact shape on stdout: 
+      ok   [step-0 block with an apostrophe in a comment and a cd before the reset asks]: ask
+      ok   [step-0 block with an open quote after it asks]: ask
+      ok   [step-0 block with a WT_REAL rebind behind a ${x:-a #b} asks]: ask
+      ok   [step-0 block with a GIT_DIR rebind behind an arithmetic # asks]: ask
+      ok   [step-0 block with a WT_REAL rebind between two comment apostrophes asks]: ask
+      ok   [step-0 block with two comment apostrophes and no rebind between passes]: pass
+      ok   [heal command alone with an apostrophe in a comment, clean agent worktree]: pass
+      FAIL [heal command with an apostrophe in a comment and a second reset asks]: no ask JSON of the exact shape on stdout: 
+      ok   [heal command with a WT_REAL rebind before its head_sha line asks]: ask
+      ok   [R1: WT literal + cd to the main checkout, no identity gate, asks]: ask
+      ok   [R2: reset in a clean linked sibling tree, WT names a valid tree, no gate, asks]: ask
+      ok   [R3: WT names another repo's worktree (verbatim block), denies]: deny + cause
+      ok   [R4: two distinct WT values, asks]: ask
+      ok   [R5: double-quoted WT value, asks]: ask
+      ok   [R6: relative WT value, asks]: ask
+      ok   [R7: verbatim block minus the identity-gate line, asks]: ask
+      ok   [R8: identity gate inside quotes (inert), asks]: ask
+      ok   [R9: reset before the gate text, asks]: ask
+      ok   [R10: untracked file under the path with showUntrackedFiles=no, denies]: deny
+      ok   [R11: ignored file under a ref-source path, denies]: deny
+      ok   [R12: ignored file under a HEAD-source path passes silently]: pass
+      ok   [R13: identity gate without an abort arm, asks]: ask
+      ok   [R14: cd between the abort arm and the reset, asks]: ask
+      ok   [R15: WT_REAL re-bound from pwd -P (gate passes vacuously), asks]: ask
+      ok   [R16: verbatim block with a dead cd inside the else branch passes]: pass
+      ok   [R17: brace path word e/{a,b} with a dirty tracked e/a, asks]: ask
+      ok   [R18: brace single-positional checkout e/{a,b}, asks]: ask
+      ok   [R19: verbatim block chained with cd + reset --hard, asks]: ask
+      ok   [R20: verbatim block chained with git -C reset --hard, asks]: ask
+      ok   [R21: verbatim block chained with git -C reset -q --hard, asks]: ask
+      ok   [R22: verbatim block chained with git -C reset HEAD --hard, asks]: ask
+      FAIL [R23: verbatim block chained with bash -c git -C reset --hard, asks]: no ask JSON of the exact shape on stdout: 
+      FAIL [R23b: verbatim block chained with a reset nested in text fed to bash, asks]: no ask JSON of the exact shape on stdout: 
+      ok   [R23c: nested reset --hard HEAD~1 in text fed to bash, asks]: ask
+      FAIL [R23d: verbatim block chained with a quoted-path reset in a double-quoted substitution, asks]: no ask JSON of the exact shape on stdout: 
+      ok   [R24: restore --source=d over the ignored file, denies]: deny
+      ok   [R25: restore --source d over the ignored file, denies]: deny
+      ok   [R26: restore -sd over the ignored file, denies]: deny
+      ok   [R27: checkout @{-1} (brace-bearing revision) passes]: pass
+      ok   [R28: checkout HEAD@{1} (brace-bearing revision) passes]: pass
+      ok   [R29: checkout main^{} (peeled revision) passes]: pass
+      ok   [R30: git --work-tree re-pointer in the block's own reset, asks]: ask
+      ok   [R31: decoy textual reset + real reset after a post-fi cd (payload cwd $REPO), asks]: ask
+      ok   [R31b: decoy + post-fi cd judged from the worktree itself (payload cwd $WT_AGENT), asks]: ask
+      ok   [R32: decoy textual reset + real reset via git -C to the main checkout, asks]: ask
+      ok   [R32b: second reset hidden in a collapsed wrapper (payload cwd $WT_AGENT), asks]: ask
+      ok   [R33: trailing junk after the quoted WT value refuses the parse (parses wta, executes dirty wtax; payload cwd $WTAX), asks]: ask
+      ok   [R34: second reset form + dirty WT tree denies with the dirty cause]: deny + cause
+      ok   [R35: checkout HEAD -- a skip-worktree file (porcelain-blind), denies]: deny
+      ok   [R35b: checkout HEAD -- an assume-unchanged file (porcelain-blind), denies]: deny
+      ok   [R36: skill block with a skip-worktree file in the WT tree denies with the blind cause]: deny + cause
+      ok   [R37: skill block with a detached-HEAD WT tree denies with the detached cause]: deny + cause
+      ok   [R38: skill block with an unresolvable WT path denies with the unresolvable cause]: deny + cause
+      ok   [R39: skill block for the clean WT judged from a WT subdirectory cwd]: pass
+      ok   [R40: checkout HEAD -- an untracked-only path denies with no route line]: deny, no 'route:' line
+      ok   [R41: skill block for a clean sparse-checkout WT (S-tagged files absent from disk) passes]: pass
+      ok   [R42: checkout HEAD -- the sparse-excluded dir passes (nothing on disk to lose)]: pass
+      ok   [R43: skill block from a WT subdirectory, root skip-worktree file, denies with the blind cause]: deny + cause
+      ok   [R43b: bare reset --hard from a WT subdirectory, root skip-worktree file, asks]: ask
+      ok   [R44: checkout HEAD -- an unchanged assume-unchanged file passes]: pass
+      ok   [R44b: checkout HEAD -- an unchanged skip-worktree file passes]: pass
+      ok   [R44c: checkout HEAD -- an unchanged executable and symlink, both tagged, passes]: pass
+      ok   [R44d: unchanged tagged files named from a subdirectory pass]: pass
+      ok   [R45: skill block for a clean WT holding unchanged tagged files passes]: pass
+      ok   [R45b: bare reset --hard from the same WT passes]: pass
+      ok   [R46: core.ignoreStat repo, nothing changed: checkout of tagged paths passes]: pass
+      ok   [R46b: core.ignoreStat repo, one changed file among unchanged ones denies]: deny
+      ok   [R47: changed tagged file with a non-UTF-8 name under a dir pathspec denies]: deny
+      ok   [R48: tagged file whose parent became a symlink denies]: deny
+      ok   [R49: tagged file whose parent became a regular file denies]: deny
+      ok   [R50: tagged file that cannot be read denies]: deny
+      ok   [R51: tagged file swapped for a symlink to identical content denies]: deny
+      ok   [R51b: tagged symlink with a changed target denies]: deny
+      ok   [R51c: tagged file replaced by a FIFO denies]: deny
+      ok   [R52: mode-only change on a tagged file denies]: deny
+      ok   [R53: a change staged before tagging denies through porcelain]: deny
+      ok   [R53b: same-length edit of a tagged regular file denies]: deny
+      ok   [R54: unchanged tagged file whose blob was lost denies]: deny
+      ok   [R54b: unchanged tagged file whose blob was never stored denies]: deny
+      FAIL [T1: block then git $V with V=restore, asks]: no ask JSON of the exact shape on stdout: 
+      FAIL [T2: block then git $V e/a with V=restore, dirty path denies]: no deny JSON of the exact shape on stdout: 
+      FAIL [T3: block then git $V with V='reset --hard', asks]: no ask JSON of the exact shape on stdout: 
+      ok   [T4: for w in e/a; do git checkout $w; done judges as the unrolled checkout, asks]: ask
+      ok   [T4 ref: unrolled git checkout e/a (tracked file, not a ref) asks]: ask
+      ok   [T5: checkout $NOPE (unresolvable single positional) asks]: ask
+      ok   [T6: for f in e/a; do git restore $f; done judges as the unrolled restore, denies]: deny
+      ok   [T6 ref: unrolled git restore e/a (dirty tracked) denies]: deny
+      ok   [T6b: T603_DIRTY=e/a; git restore $T603_DIRTY judges as the unrolled restore, denies]: deny
+      ok   [T7: reset $NOPE (unresolvable flag-or-target word) asks]: ask
+      ok   [pin: block then git log $NOPE passes]: pass
+      ok   [pin: git log $NOPE passes]: pass
+      ok   [pin: for b in main; do git checkout $b; done passes]: pass
+      ok   [pin: restore --staged f passes]: pass
+      ok   [pin: restore --staged $NOPE asks]: ask
+      ok   [pin: checkout HEAD -- $T603_CLEAN with T603_CLEAN=f (clean path) keeps the ask]: ask
+      ok   [pin: restore $P (variable path) with P bound to a clean path keeps the ask]: ask
+      ok   [t662-loop-rebind-asks: loop body rebind after use asks]: ask
+      ok   [t662-assign-before-use-stays-judged: judged V survives an in-body assign-before-use]: ask (specific)
+      ok   [t662-bypass-and-arm-asks: an &&-arm assignment before the use does not hide the rebind]: ask
+      ok   [t662-bypass-subshell-asks: a subshell assignment before the use does not hide the rebind]: ask
+      ok   [t672-and-brace-asks: a braced &&-arm assignment before the use does not hide the rebind]: ask
+      ok   [t672-or-brace-asks: a braced ||-arm assignment before the use does not hide the rebind]: ask
+      ok   [t672-and-brace-and-asks: a chained && after a braced &&-arm does not hide the rebind]: ask
+      ok   [t672-and-sub-and-asks: a chained && after a subshell &&-arm does not hide the rebind]: ask
+      ok   [t672-and-brace-fail-or-asks: a failing && braced arm propagates V=reset into ||]: ask
+      ok   [t672-init-and-brace-fail-and-asks: a failing && braced arm propagates V=reset past && V=status]: ask
+      ok   [t672-and-brace-neg-asks: a negated braced &&-arm assignment before the use does not hide the rebind]: ask
+      ok   [t672-and-brace-time-asks: a time-prefixed braced &&-arm assignment before the use does not hide the rebind]: ask
+      ok   [t672-and-brace-redir-asks: a redirected braced &&-arm assignment before the use does not hide the rebind]: ask
+      ok   [t672-neg-plain-brace: a plain braced group in a loop does not falsely fork]: pass
+      ok   [t672-neg-init-and-brace: an assignment && braced group (F=[]) in a loop does not falsely fork]: pass
+      ok   [t662-nested-loop-asks: an assignment in a nested loop body does not hide the rebind]: ask
+      ok   [t662-piped-group-asks: a piped group's assignment does not hide the rebind]: ask
+      ok   [t662-bg-group-asks: a backgrounded group's assignment does not hide the rebind]: ask
+      ok   [t674-rpipe: a redirected piped group's assignment does not hide the rebind]: ask
+      ok   [t674-rbg: a redirected backgrounded group's assignment does not hide the rebind]: ask
+      ok   [t674-rspace: a spaced redirect target after a piped group does not hide the rebind]: ask
+      ok   [t674-ramp: an &> redirect after a backgrounded group does not hide the rebind]: ask
+      ok   [t674-f1a: an arm head before a backgrounded braced group does not hide the rebind]: ask
+      ok   [t674-f1b: an arm head before a backgrounded if compound does not hide the rebind]: ask
+      ok   [t674-f1c: an arm head before a backgrounded case compound does not hide the rebind]: ask
+      ok   [t674-f1d: an arm head before a backgrounded nested for does not hide the rebind]: ask
+      ok   [t674-f1e: an arm head before a backgrounded subshell does not hide the rebind]: ask
+      ok   [t674-abg: an and-or list backgrounded after a group arm does not hide the rebind]: ask
+      ok   [t674-multi-pipeerr: multiple redirects before |& on a group do not hide the rebind]: ask
+      ok   [t674-amp-space: a spaced &> redirect after a backgrounded group does not hide the rebind]: ask
+      ok   [t674-dup-space: a spaced fd-dup redirect after a backgrounded group does not hide the rebind]: ask
+      ok   [t674-neg-redir: a plain redirected group does not falsely fork]: pass
+      ok   [t674-neg-list: a non-backgrounded compound and-or list does not falsely fork]: pass
+      ok   [t674-brace-or: brace group followed by || keeps post-group worlds]: ask
+      ok   [t674-if-or: if compound followed by || keeps post-compound worlds]: ask
+      ok   [t674-for-or: for loop followed by || keeps post-loop worlds]: ask
+      ok   [t674-case-or: case compound followed by || keeps post-compound worlds]: ask
+      ok   [t674-sub-or: subshell followed by || keeps conservative post-subshell worlds]: ask
+      ok   [t674-if-and-bg: backgrounded list after if compound does not hide the rebind]: ask
+      ok   [t674-sub-and-bg: backgrounded list of subshells does not hide the rebind]: ask
+      ok   [t674-nested-if-bg: nested if closer inside backgrounded group does not hide the rebind]: ask
+      ok   [t662-brace-nested-loop-asks: a nested loop opened after a { group does not hide the rebind]: ask
+      ok   [t662-else-nested-loop-asks: a nested loop opened after else does not hide the rebind]: ask
+      ok   [t662-piped-while-asks: a nested loop opened in a piped stage head does not hide the rebind]: ask
+      ok   [t662-lsfiles-piped-while-asks: the realistic ls-files | while spelling does not hide the rebind]: ask
+      ok   [t662-function-nested-loop-asks: a nested loop opened in a function definition body does not hide the rebind]: ask
+      ok   [t670-basic-asks: f() { V=status; }; git $V --hard does not leak V]: ask
+      ok   [t670-loop-asks: f() { V=status; } inside for loop does not mask rebind]: ask
+      ok   [t670-func-kw-asks: function f { V=status; }; git $V --hard does not leak V]: ask
+      ok   [t670-func-kw-parens-asks: function f() { V=status; }; git $V --hard does not leak V]: ask
+      ok   [t670-outer-reset-asks: V=reset; f() { V=status; }; git $V --hard keeps reset]: ask
+      ok   [t670-and-chain-asks: V=reset; f() { V=status; } && git $V --hard keeps reset]: ask
+      ok   [t670-subshell-loop-asks: f() ( V=status ) inside for loop does not mask rebind]: ask
+      ok   [t670-call-voids-asks: calling f after V=status; f() { V=reset; } voids V]: ask
+      ok   [t670-uncalled-reset-passes: V=status; f() { V=reset; }; git $V --hard stays status]: pass
+      ok   [t670-uncalled-empty-passes: V=status; f() { :; }; git $V --hard stays status]: pass
+      ok   [t670-uncalled-nameref-passes: V=status; f() { declare -n ref=V; }; git $V --hard stays status]: pass
+      FAIL [T8: block then prefix-carried git reset --hard asks]: no ask JSON of the exact shape on stdout: 
+      FAIL [T9: block then export-carried reset asks]: no ask JSON of the exact shape on stdout: 
+      FAIL [T10: block then for-carried reset asks]: no ask JSON of the exact shape on stdout: 
+      FAIL [T11: block then or-rebound git reset --hard asks]: no ask JSON of the exact shape on stdout: 
+      FAIL [T12: block then subshell-rebound git reset --hard asks]: no ask JSON of the exact shape on stdout: 
+      FAIL [T13: block then if-rebound git reset --hard asks]: no ask JSON of the exact shape on stdout: 
+      FAIL [T14: block then background-rebound git reset --hard asks]: no ask JSON of the exact shape on stdout: 
+      ok   [control: or-rebound git reset --hard with no block asks]: ask
+      FAIL [T15: env-carried name rebound on a fork's not-taken arm asks]: no ask JSON of the exact shape on stdout: 
+      ok   [pin: reset --soft $NOPE (unresolvable flag-or-target) asks]: ask
+      ok   [pin: xargs git checkout $NOPE (unresolvable ref, fanout) asks]: ask
+      ok   [pin: span-carried reset (V=reset; X=$(git $V --hard)) asks]: ask
+      ok   [pin: span, export-bound (export V=reset; X=$(git $V --hard)) asks]: ask
+      ok   [pin: clean $NOPE (unresolvable rest word) asks]: ask
+      ok   [pin: switch $NOPE (unresolvable rest word) asks]: ask
+      FAIL [pin: block then wrapper-carried git reset --hard asks]: no ask JSON of the exact shape on stdout: 
+      ok   [cause sentence caps the named word]
+      ok   [non-Bash tool passes]
+      ok   [malformed JSON is silent]
+      ok   [empty stdin is silent]
+      ok   [run.sh forwards the ask]
+      ok   [SYG_DISABLE=discard via run.sh is silent]
+      ok   [ask JSON U+007F parity]: discard-guard ask JSON U+007F parity (emitters match jq on all four fixture reasons)
+      ok   [ask JSON lone-surrogate]: lone-surrogate command still judges: ask, U+FFFD in the reason (emitter bytes match jq)
+      ok   [issue-69 shape: real-position checkout of a clean tree, cap-depth span repeats it in the dirty worktree]: deny
+      ok   [issue-69 dedup pin: same argv in the same dir is still deduped]: pass
+      ok   [fixtures untouched]
+      ---
+      387 cases
+      FAILURES
+PASS  dispatch-posture-gate
+PASS  dispatch-spec-ledger-gate
+PASS  env-print-guard
+PASS  force-push-guard
+PASS  grep-escaped-dollar-guard
+PASS  handback-live-task-gate
+PASS  handoff-pick-check
+PASS  launch-record
+PASS  lesson-claim-check
+PASS  limitation-disposition-check
+PASS  live-checkout-guard
+PASS  local-suite-guard
+PASS  long-job-chain-guard
+PASS  lossy-pipe-guard
+PASS  memory-route-gate
+PASS  owner-command-shape-check
+PASS  pipe-status-guard
+PASS  pr-body-ref-gate-written
+PASS  pr-body-ref-gate
+PASS  pr-merge-review-check-review
+PASS  pr-merge-review-check
+PASS  pr-monitor-reminder
+PASS  pr-parity-gate
+PASS  private-term-guard
+PASS  promise-ledger-check
+PASS  publish-gate
+PASS  push-bypass-guard
+PASS  push-tree-guard
+PASS  python-heredoc-edit-guard
+PASS  queued-message-receipt
+PASS  quoted-cmdsub-guard
+PASS  recursive-rm-guard
+PASS  repo-declaration-guard
+PASS  role-file-size-guard
+PASS  role-start
+PASS  route-check
+PASS  run
+PASS  section-write-guard
+PASS  self-matching-pattern-guard
+PASS  session-start
+PASS  session-url-gate
+PASS  status-claim-cite
+PASS  subagent-alias-notice
+PASS  temporal-marker-guard
+PASS  turn-end-shape-gate
+PASS  unchecked-admission-gate
+PASS  upstream-submission-guard
+PASS  worktree-branch-guard
+PASS  advisor-skill
+PASS  agy-adapter
+PASS  agy-extract
+PASS  agy-plugin-build
+PASS  agy-transcript
+PASS  api-credit
+PASS  backlog-lint
+PASS  backlog-md
+PASS  branch-sweep
+PASS  branch-switch
+PASS  brief-fields
+PASS  card-fate
+PASS  change-class
+PASS  changelog-format
+PASS  checkout-hold
+PASS  chrome-loss-scan
+PASS  classifier-denials
+PASS  claude-role-archive
+PASS  claude-role-escapes
+PASS  claude-role-json
+PASS  claude-role
+PASS  claude-usage
+PASS  cloud-gate
+PASS  cloud-guard
+PASS  cloud-setup
+PASS  commit-location
+PASS  config-env
+PASS  config-hermeticity
+PASS  config-reference
+PASS  context-audit
+PASS  context-block
+PASS  control-chars
+PASS  council-skill
+PASS  coupling-lint
+PASS  cpu-time
+PASS  delegation-hang-canary
+PASS  delegation-step0
+PASS  doc-lint
+PASS  docs-coverage
+PASS  driver-busy-hours
+PASS  driver-clone
+PASS  driver-retire-remote
+PASS  driver-retire-resume
+PASS  driver-retire-review
+PASS  driver-retire
+PASS  event-bundle
+PASS  fixup-push-shapes
+PASS  fixup-push
+PASS  gate-lock
+PASS  gate-run
+PASS  gate-sandbox
+PASS  git-hooks
+PASS  harness-coverage
+PASS  homes-check
+PASS  hook-wiring
+PASS  json-line-readers
+PASS  keep-tail
+PASS  keys
+PASS  lines-check
+PASS  lint-checks-doc
+PASS  load-gate
+PASS  long-job-chain-check
+PASS  long-job
+PASS  mem-gate
+PASS  mem-pressure-log
+PASS  mem-watch
+PASS  mining-coverage
+PASS  mutation-canary
+PASS  parity-matrix-lint
+PASS  pin-actions
+PASS  pipe-early-exit
+PASS  plugin-release-check
+PASS  pr-body-check
+PASS  pr-ci-wait
+PASS  pr-closeout
+PASS  pr-fast-forward
+PASS  pr-open
+PASS  pr-state
+PASS  prepush-direct
+PASS  prepush-pr-state
+PASS  prepush-secrets
+PASS  price-table
+PASS  probe-red-check
+PASS  probe-timeout
+PASS  proc-scan
+PASS  process-baseline
+PASS  python-isolation
+PASS  railway-ops
+PASS  relay-ruling
+PASS  release-notes-check
+PASS  removed-identifier-sweep
+PASS  replay-hook
+PASS  replay-stop-hook
+PASS  repo-preset
+PASS  resource-profile
+PASS  review-workflow-diff-fetch
+PASS  review-workflow-diff-filter
+PASS  review-workflow-draft
+PASS  review-workflow-guard
+PASS  review-workflow-postmerge
+PASS  review-workflow-reviewer-guard
+PASS  review-workflow-route
+PASS  review-workflow-zai-gate
+PASS  reviewer-agent
+PASS  run-probes-runner
+PASS  safe-clean
+PASS  safe-worktree-clean-apply-hold
+PASS  safe-worktree-clean-blast-radius
+PASS  safe-worktree-clean-eligible
+PASS  safe-worktree-clean-hold-refs
+PASS  safe-worktree-clean-keep
+PASS  safe-worktree-clean-roots
+PASS  safe-worktree-clean
+PASS  scanner-parity
+PASS  scope-drift
+PASS  scratch-dir
+PASS  security-sweep
+PASS  session-context
+PASS  session-events
+PASS  session-extract
+PASS  session-log
+PASS  session-stalled
+PASS  seyag-git-hooks
+PASS  shell-state
+PASS  shell-syntax
+PASS  shell_quotes
+PASS  shellcheck-gate
+PASS  skill-body-cap
+PASS  skill-name-lint
+PASS  split-scout
+PASS  statusline-reuse
+PASS  statusline
+PASS  store-lint
+PASS  suite-time
+PASS  test-tiers
+PASS  tr-locale
+PASS  usage-sweep
+PASS  week-burn-window
+PASS  whitespace-only-diff
+PASS  worker-sandbox
+PASS  worker-tree-check
+PASS  worktree-backup-prune
+PASS  worktree-gitfile-check
+PASS  worktree-transfer
+PASS  zai-usage
+---
+212 passed, 1 failed (of 213)
