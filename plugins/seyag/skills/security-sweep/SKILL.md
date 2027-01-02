@@ -25,7 +25,8 @@ description: "When `security-sweep` reports open GitHub security alerts (code sc
 **Moved copy (owner ruling: dismiss without asking, cite and log).** An open code-scanning alert is a moved copy only when every check holds; any check that fails or cannot be verified makes it new, and new goes to the owner:
 - a `prior_dismissals` entry has the same rule, is still dismissed, and its `fixed_at` is set (its code is gone from the default branch);
 - git history shows the flagged lines moved or renamed from that entry's path to the new one in one change, not copied to an additional call site;
-- the sink expression is the same and the alert's flow has no source the original's lacked.
+- the sink expression is the same and the alert's flow has no source the original's lacked;
+- the original dismissal's stated rationale (its `dismissed_comment` or tracked evidence) still holds at the new location — e.g., the guard, clamp, or reachability condition survived the move (otherwise, or if missing or unverifiable, the alert goes to the owner).
 
 Dependabot and secret-scanning alerts are never moved copies. To dismiss a moved copy, update the alert through the code-scanning API (`PATCH repos/<owner>/<name>/code-scanning/alerts/<n>`) with `state` `dismissed`, the original's `dismissed_reason`, and a `dismissed_comment` (at most 280 characters) that starts `Moved copy of #<original> (dismissed <YYYY-MM-DD>)`. In the same session, append one line to the project's tracking-surface entry titled `Security dismissal log` (create it on first use): date, repo, new and original alert numbers, rule, old → new path. §3 still applies: a critical/high moved copy is reported like any other.
 
