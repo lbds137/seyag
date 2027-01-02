@@ -561,7 +561,7 @@ def scan_loop_rebinds(
     var_ref_re,
     builtin_runners,
     state_factory,
-    is_eval_like=None,
+    is_eval_like,
 ):
     """The names `body` expands before its first unconditional assignment of
     the same name, minus `skip_names` (a for/select site passes the
@@ -579,10 +579,7 @@ def scan_loop_rebinds(
         # a pure-assignment argv unwraps to []: `track_vars` reads it below,
         # the same order `track_vars` itself uses (assignments before the
         # runner gate)
-        if unwrapped and (
-            unwrapped[0] in ("eval", "source", ".")
-            or (is_eval_like is not None and is_eval_like(unwrapped))
-        ):
+        if unwrapped and (unwrapped[0] in ("eval", "source", ".") or is_eval_like(unwrapped)):
             eval_like = True  # its string assigns this shell what no scan can read
         for word in strip_redirections(unwrapped):
             for m in var_ref_re.finditer(word):
@@ -591,6 +588,7 @@ def scan_loop_rebinds(
                     used_before.add(name)
         if head and not in_conditional_frame and not child:
             probe = state_factory(None)
+            probe.vars_disabled = True  # Keep static scan hermetic from os.environ.
             track_vars(argv, probe)
             assigned |= set(probe.vars)
     rebinds = used_before & assigned
