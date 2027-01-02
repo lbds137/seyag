@@ -1,20 +1,22 @@
 #!/usr/bin/env -S python3 -I -B
-"""keep-tail: print the last (or first) N lines of stdin and keep the full stream in a file.
+"""keep-tail: print the last (or first) N lines of a stream and keep the full stream in a file.
 Probe: tests/keep-tail.probe.sh.
 
 Usage:
-  CMD 2>&1 | keep-tail N          print what `tail -n N` would
-  CMD 2>&1 | keep-tail --head N   print what `head -n N` would
+  CMD 2>&1 | keep-tail N               print what `tail -n N` would (from stdin)
+  CMD 2>&1 | keep-tail --head N        print what `head -n N` would (from stdin)
+  keep-tail [--head] N FILE            same, reading FILE (never reads stdin; - reads stdin; -- ends options)
 
 The whole stream goes to a private file (0600) in the dir `scratch-dir keep-tail` prints. When lines were
 dropped, one stderr line names their count and that file; when none were, the file is removed and nothing is
-said. stdin is always read to its end, so CMD never gets SIGPIPE, also under --head; output starts only once
-CMD has finished. When the stream cannot be saved (no scratch dir, disk full), everything received goes to
-stdout whole, with one stderr line giving the reason. The newest 20 saved files are kept. The saved files have
-no size limit.
+said. The stream is always read to its end, so a pipe or FIFO producer never gets SIGPIPE, also under --head;
+output starts only once input reaches EOF. When the stream cannot be saved (no scratch dir, disk full),
+everything received goes to stdout whole, with one stderr line giving the reason. The newest 20 saved files
+are kept. The saved files have no size limit.
 
-Exit 0 (CMD's own status is not shown: read PIPESTATUS); 2 on bad usage, after printing stdin whole; 1 when
-stdin itself or the saved output cannot be read.
+Exit 0 on success (CMD's own status is not shown: read PIPESTATUS); 2 on bad usage (printing stdin whole
+only for the stdin form; extra arguments after N FILE exit 2 immediately without reading stdin); 1 when
+FILE cannot be opened, is a directory, or stdin/FILE/saved output cannot be read.
 """
 import os
 import re
@@ -56,16 +58,19 @@ def why(exc):
 read_errors = []
 
 
-def read_stdin():
-    """The next chunk of stdin, b"" at its end. A read error ends the stream there, so what came before it
+def read_stream(in_fd=0, source="stdin"):
+    """The next chunk of `in_fd`, b"" at its end. A read error ends the stream there, so what came before it
     is still printed; main() then exits 1."""
     while not read_errors:
         try:
-            return os.read(0, CHUNK)
+            return os.read(in_fd, CHUNK)
         except BlockingIOError:
-            select.select([0], [], [])
+            select.select([in_fd], [], [])
         except OSError as exc:
-            say("stdin stopped early (%s)" % why(exc))
+            if source == "stdin":
+                say("stdin stopped early (%s)" % why(exc))
+            else:
+                say("%s: read stopped early (%s)" % (source, why(exc)))
             read_errors.append(exc)
     return b""
 
@@ -82,17 +87,17 @@ def emit(data):
             raise StdoutGone(why(exc)) from exc
 
 
-def pass_through(first=b""):
-    """Print `first` and the rest of stdin; a dead stdout still drains stdin."""
+def pass_through(in_fd=0, source="stdin", first=b""):
+    """Print `first` and the rest of the stream; a dead stdout still drains it."""
     alive = True
-    chunk = first or read_stdin()
+    chunk = first or read_stream(in_fd, source)
     while chunk:
         if alive:
             try:
                 emit(chunk)
             except StdoutGone:
                 alive = False
-        chunk = read_stdin()
+        chunk = read_stream(in_fd, source)
 
 
 def open_log():
@@ -165,18 +170,18 @@ def remove(path):
         pass
 
 
-def keep(count, head):
+def keep(count, head, in_fd=0, source="stdin"):
     try:
         fd, path = open_log()
     except (OSError, subprocess.SubprocessError) as exc:
         say("could not save the full output (%s); printing all of it" % why(exc))
-        pass_through()
+        pass_through(in_fd, source)
         return
 
     size = newlines = 0
     last = b""
     while True:
-        chunk = read_stdin()
+        chunk = read_stream(in_fd, source)
         if not chunk:
             break
         done = 0
@@ -187,7 +192,7 @@ def keep(count, head):
                     raise OSError("the file took no bytes")
                 done += wrote
         except OSError as exc:
-            # The bytes saved so far, the rest of this chunk, then the rest of stdin.
+            # The bytes saved so far, the rest of this chunk, then the rest of the stream.
             say("could not save the full output (%s); printing all of it" % why(exc))
             try:
                 emit_range(fd, 0, size + done)
@@ -196,7 +201,7 @@ def keep(count, head):
                 remove(path)
             except OSError as exc2:
                 say("could not read back the start of the output (%s); it is in %s" % (why(exc2), path))
-            pass_through(chunk[done:])
+            pass_through(in_fd, source, chunk[done:])
             return
         size += done
         newlines += chunk.count(b"\n")
@@ -238,16 +243,59 @@ def keep(count, head):
 
 
 def main(argv):
+    read_errors.clear()
     if argv in (["-h"], ["--help"]):
         emit(__doc__.encode())
         return 0
-    head = argv[:1] == ["--head"]
-    rest = argv[1:] if head else argv
-    if len(rest) != 1 or not re.fullmatch(r"[0-9]{1,15}", rest[0]):
-        say("usage: keep-tail [--head] N (N = a number of lines); printing stdin whole")
-        pass_through()
+    idx = 0
+    head = False
+    if argv[idx:idx + 1] == ["--head"]:
+        head = True
+        idx += 1
+    after_dd = False
+    if argv[idx:idx + 1] == ["--"]:
+        after_dd = True
+        idx += 1
+    rest = argv[idx:]
+    if not rest or not re.fullmatch(r"[0-9]{1,15}", rest[0]):
+        say("usage: keep-tail [--head] N [FILE] (N = a number of lines); printing stdin whole")
+        pass_through(0, "stdin")
         return 2
-    keep(int(rest[0]), head)
+    count = int(rest[0])
+    tail_args = rest[1:]
+    if len(tail_args) == 0:
+        file_path = None
+    elif len(tail_args) == 1:
+        if not after_dd and tail_args[0] == "-":
+            file_path = None
+        elif not after_dd and tail_args[0].startswith("-"):
+            say("usage: keep-tail [--head] N [FILE] (N = a number of lines); printing stdin whole")
+            pass_through(0, "stdin")
+            return 2
+        else:
+            file_path = tail_args[0]
+    elif len(tail_args) == 2 and not after_dd and tail_args[0] == "--":
+        file_path = tail_args[1]
+    else:
+        say("usage: keep-tail [--head] N [FILE] (at most one FILE)")
+        return 2
+
+    if file_path is None:
+        keep(count, head, 0, "stdin")
+        return 1 if read_errors else 0
+
+    try:
+        in_fd = os.open(file_path, os.O_RDONLY)
+    except OSError as exc:
+        say("%s: %s" % (file_path, why(exc)))
+        return 1
+    try:
+        if stat.S_ISDIR(os.fstat(in_fd).st_mode):
+            say("%s: Is a directory" % file_path)
+            return 1
+        keep(count, head, in_fd, file_path)
+    finally:
+        os.close(in_fd)
     return 1 if read_errors else 0
 
 
