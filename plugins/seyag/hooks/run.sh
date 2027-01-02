@@ -236,7 +236,11 @@ syg_fc_msg() {
 # regex ranges such as [A-Za-z] are ASCII-only whatever the caller's locale: under tr_TR they miss i and I,
 # and a guard matching an option or keyword with an i failed open (TASK-374). C.UTF-8 keeps multibyte
 # strings whole (${#x}, ${x:0:n}, '.'); it is accepted only after a builtin check shows it took, because an
-# exported LC_ALL naming a missing locale makes every child bash warn on stderr. Fallback: plain C.
+# exported LC_ALL naming a missing locale makes every child bash warn on stderr. Fallback: plain LC_ALL=C
+# (not LC_COLLATE=C with caller LC_CTYPE, which leaves tr_TR case-folding broken for nocasematch, ${x,,},
+# ${x^^}, and awk tolower). Any cut multibyte byte from ${x:0:N} under plain C is replaced with U+FFFD by
+# jq --arg/--rawfile and lib/agy_adapter.py (errors="replace"), so emitted JSON stays valid UTF-8 and guard
+# decisions are preserved (pinned by run.probe.sh section 8f, TASK-377).
 syg_c_locale() {
   local e=$'\xc3\xa9' c
   for c in C.UTF-8 C.utf8; do
@@ -522,8 +526,9 @@ syg_emit_events() {
 }
 
 # syg_manifest_fail MSG: fail closed on PreToolUse when events.json is
-# unreadable/unparsable or missing behind a consolidated hooks.json, unless
-# SYG_FAIL_CLOSED_HOOKS explicitly disables fail-closed (empty or "none").
+# unreadable/unparsable or missing behind a consolidated hooks.json (or an agy
+# tree with no manifest), unless SYG_FAIL_CLOSED_HOOKS explicitly disables
+# fail-closed (empty or "none").
 syg_manifest_fail() {
   local msg=$1 fc_off=0 list trimmed
   printf '%s\n' "$msg" >&2
