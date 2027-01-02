@@ -39,8 +39,6 @@ from shell_quotes import (
     MAX_WRAPPER_DEPTH,
     _Op,
     _PIPE_OPS,
-    _REDIRECT_OPERATOR,
-    _REDIRECT_WORD,
     _executed_span_interiors,
     _pipelines,
     _tokens,
@@ -60,12 +58,13 @@ from shell_walk_helpers import (
     _ASSIGN_RE,
     _BUILTIN_RUNNERS,
     _CMD_POS_WORDS,
-    _FUNC_SKIP_WORDS,
     _VOIDING_NAMES,
     _anchor_snapshot,
     _apply_loop_entry,
     _collect_functions,
+    _is_valid_func_name,
     _next_after_redirs,
+    _resolve_func_env,
     _scan_env_writes,
     _subseq_indices,
     _unplaced_anchor,
@@ -699,6 +698,8 @@ def walk(
     _approved=False,
     _functions=frozenset(),
     _func_env=None,
+    _func_calls=None,
+    _same_shell_out=None,
     _keep_bodies=False,
 ):
     """Walk `text`'s commands in EXECUTION order across possible states
@@ -751,7 +752,9 @@ def walk(
     )
     functions = set(_functions) | _collect_functions(tokens)
     void_names = functions | _VOIDING_NAMES
+    # Accumulates across redefinitions on purpose (fail-closed over-block).
     func_env = {k: set(v) for k, v in _func_env.items()} if _func_env else {}
+    func_calls = {k: set(v) for k, v in _func_calls.items()} if _func_calls else {}
     if depth == 0 or not hasattr(ctx, "shell_fed"):
         ctx.shell_fed = names_shell(text)
     if not hasattr(ctx, "deferral_states"):
@@ -854,17 +857,12 @@ def walk(
     skip_next_rparen = False  # True right after `NAME (` or `function NAME (` whose next piece is `([], ')')`
 
     def _is_posix_funcdef_head(piece, idx, op, pieces, piece_index):
-        w = piece[idx]
         return (
             idx == len(piece) - 1
             and op == "("
             and piece_index + 1 < len(pieces)
             and pieces[piece_index + 1] == ([], _Op(")"))
-            and bool(w)
-            and w not in _FUNC_SKIP_WORDS
-            and "=" not in w
-            and not w.endswith("$")
-            and not (_REDIRECT_OPERATOR.match(w) or _REDIRECT_WORD.match(w))
+            and _is_valid_func_name(piece[idx])
         )
 
     def _consume_funcdef():
@@ -951,6 +949,7 @@ def walk(
                 _approved=span_approved,
                 _functions=functions,
                 _func_env=func_env,
+                _func_calls=func_calls,
                 _keep_bodies=(span in exec_interiors),
             )
         before = w.copy()
@@ -967,21 +966,28 @@ def walk(
             else None
         )
         if any(frame[4] is not None for frame in frames):
-            _, _, exp_k, _ = _scan_env_writes([argv], void_names, func_env=func_env)
+            _, _, exp_k, _ = _scan_env_writes(
+                [argv], void_names, func_env=func_env, func_calls=func_calls
+            )
             for k in TRACKED_ENV:
                 if k in exp_k or (k in w.env and w.env[k] != before.env.get(k)):
                     for frame in frames:
                         if frame[4] is not None:
                             func_env.setdefault(frame[4], set()).add(k)
+            if called_func and "$" not in called_func and "`" not in called_func:
+                for frame in frames:
+                    if frame[4] is not None:
+                        func_calls.setdefault(frame[4], set()).add(called_func)
         voided = _is_voiding_cmd(argv, w, void_names)
         if voided:
             _void_tracked(w)
-            if called_func and called_func in func_env:
-                for k in func_env[called_func]:
+            if called_func:
+                resolved = _resolve_func_env(called_func, func_env, func_calls)
+                for k in resolved:
                     w.env[k] = "$"
                 for frame in frames:
                     if frame[4] is not None:
-                        func_env.setdefault(frame[4], set()).update(func_env[called_func])
+                        func_env.setdefault(frame[4], set()).update(resolved)
         ctx.visited.add(w.snapshot())
         if unwrapped_v and unwrapped_v[0] in ("exit", "return"):
             return [], []
@@ -1051,6 +1057,7 @@ def walk(
             inner_tracked = set()
             if depth < MAX_WRAPPER_DEPTH:
                 wrap_worlds = _dedup(p_f + p_s) or [w.copy() for w in in_worlds]
+                same_out = {"functions": set(), "func_env": {}, "func_calls": {}} if same_shell else None
                 for inner in inner_strings:
                     for w in wrap_worlds:
                         child = w.copy()
@@ -1065,11 +1072,21 @@ def walk(
                             _approved=pipe_approved,
                             _functions=functions,
                             _func_env=func_env,
+                            _func_calls=func_calls,
+                            _same_shell_out=same_out,
                         )
                         if same_shell:
                             for k in TRACKED_ENV:
                                 if k in child.env and k not in w.env:
                                     inner_tracked.add(k)
+                if same_out is not None:
+                    if same_out["functions"]:
+                        functions.update(same_out["functions"])
+                        void_names.update(same_out["functions"])
+                    for k, vs in same_out["func_env"].items():
+                        func_env.setdefault(k, set()).update(vs)
+                    for k, vs in same_out["func_calls"].items():
+                        func_calls.setdefault(k, set()).update(vs)
             if inner_tracked:
                 for w in p_s + p_f:
                     for k in inner_tracked:
@@ -1109,6 +1126,7 @@ def walk(
                         _approved=pipe_approved,
                         _functions=functions,
                         _func_env=func_env,
+                        _func_calls=func_calls,
                     )
         return [w.copy() for w in acc], [w.copy() for w in acc]
 
@@ -1172,7 +1190,7 @@ def walk(
                     if body:
                         _apply_loop_entry(
                             body, worlds, S, F, list_entry, void_names,
-                            func_env=func_env,
+                            func_env=func_env, func_calls=func_calls,
                             track_vars=_track_vars, var_ref_re=VAR_REF_RE, state_factory=State,
                         )
                 frames.append((
@@ -1225,7 +1243,7 @@ def walk(
                     _apply_loop_entry(
                         body, worlds, S, F, list_entry, void_names,
                         skip_names=skip, scan_body=_body_after_header(body),
-                        func_env=func_env,
+                        func_env=func_env, func_calls=func_calls,
                         track_vars=_track_vars, var_ref_re=VAR_REF_RE, state_factory=State,
                     )
                 frames.append((
@@ -1411,6 +1429,12 @@ def walk(
         state.vars_disabled = last.vars_disabled
         state.unknown = last.unknown
         state.uncertain = last.uncertain
+    if _same_shell_out is not None:
+        _same_shell_out["functions"].update(functions)
+        for k, vs in func_env.items():
+            _same_shell_out["func_env"].setdefault(k, set()).update(vs)
+        for k, vs in func_calls.items():
+            _same_shell_out["func_calls"].setdefault(k, set()).update(vs)
     if not _approved:
         for span in pending:
             if span in heredoc_spans:

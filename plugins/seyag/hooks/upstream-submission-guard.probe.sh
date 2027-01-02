@@ -640,6 +640,12 @@ run 0 "t670: uncalled empty function keeps prior own GH_REPO" "$OWN" -- \
   "export GH_REPO=me-owner/x; f() { :; }; gh pr create --fill"
 run 0 "t670: uncalled function exporting other GH_REPO does not block own repo" "$OWN" -- \
   "f() { export GH_REPO=other/x; }; gh pr create --fill"
+run 2 "t670: caller defined before callee exporting other GH_REPO blocks" "$OWN" -- \
+  "f() { g; }; g() { export GH_REPO=other/x; }; f; gh pr create --fill"
+run 2 "t670: calling eval-defined function exporting other GH_REPO blocks" "$OWN" -- \
+  "eval 'f() { export GH_REPO=other/x; }'; f; gh pr create --fill"
+run 0 "t670: uncalled eval-defined function exporting other GH_REPO passes" "$OWN" -- \
+  "eval 'f() { export GH_REPO=other/x; }'; gh pr create --fill"
 # Indirect / variable-spelled voiding commands
 run 2 "t604: eval spelled through variable blocks" "$OWN" -- \
   'export GH_REPO=me-owner/x; c=eval; $c "export GH_REPO=other/x"; gh pr create --fill'

@@ -2188,10 +2188,57 @@ check(
     git_recs('V=reset; f() { eval "V=status"; }; git $V --hard'),
     [{"V": "reset"}],
 )
+_t670_caller_before, _ = _walk_env("f() { g; }; g() { export GH_REPO=other/x; }; f; gh pr create")
+check(
+    "t670: caller defined before callee still voids GH_REPO transitively",
+    [e.get("GH_REPO") for n, e, _ in _t670_caller_before if n == "gh"],
+    ["$"],
+)
+_t670_mutual_rec, _ = _walk_env("f() { g; }; g() { f; export GH_REPO=other/x; }; f; gh pr create")
+check(
+    "t670: mutual recursion terminates and voids GH_REPO",
+    [e.get("GH_REPO") for n, e, _ in _t670_mutual_rec if n == "gh"],
+    ["$"],
+)
+_t670_eval_called, _ = _walk_env("eval 'f() { export GH_REPO=other/x; }'; f; gh pr create")
+check(
+    "t670: eval-defined function voids GH_REPO when called",
+    [e.get("GH_REPO") for n, e, _ in _t670_eval_called if n == "gh"],
+    ["$"],
+)
+_t670_eval_uncalled, _ = _walk_env("eval 'f() { export GH_REPO=other/x; }'; gh pr create")
+check(
+    "t670: uncalled eval-defined function does not leak GH_REPO",
+    [e.get("GH_REPO") for n, e, _ in _t670_eval_uncalled if n == "gh"],
+    [None],
+)
+check(
+    "t670: calling eval-defined function voids outer tracked var V",
+    git_recs("V=status; eval 'f() { V=reset; }'; f; git $V --hard"),
+    [{"V": None}],
+)
+_t670_caller_eval_callee, _ = _walk_env("f() { g; }; eval 'g() { export GH_REPO=other/x; }'; f; gh pr create")
+check(
+    "t670: caller defined before eval-defined callee voids GH_REPO",
+    [e.get("GH_REPO") for n, e, _ in _t670_caller_eval_callee if n == "gh"],
+    ["$"],
+)
+_t670_dyn_loop, _ = _walk_env("f() { export GH_REPO=other/x; }; for i in 1 2; do gh pr create; c=f; $c; done")
+check(
+    "t670: dynamic command call in loop conservatively voids func_env keys",
+    [e.get("GH_REPO") for n, e, _ in _t670_dyn_loop if n == "gh"],
+    ["$"],
+)
+_t670_bash_c_neg, _ = _walk_env("bash -c 'f() { export GH_REPO=other/x; }'; f; gh pr create")
+check(
+    "t670: bash -c subshell function def does not merge into outer shell",
+    [e.get("GH_REPO") for n, e, _ in _t670_bash_c_neg if n == "gh"],
+    [None],
+)
 
 # Carried lows from #1083 (green-stable coverage pins):
-# #1083 low #1: current unclosed-arm EOF behavior — an unclosed `{` in an `&&`
-# arm never reaches `_exit_arm`, so final state at EOF holds the arm-only var.
+# #1083 low #1: pins current EOF behavior on malformed unclosed '&& {' syntax
+# (not intended semantics; a future fix restoring open arm frames may flip this).
 check(
     "t1083-low1: unclosed &&-arm brace at EOF leaves arm-only state (current syntax pin)",
     run("V=reset; false && { V=status")[2].vars,
@@ -2199,25 +2246,26 @@ check(
 )
 # #1083 low #2: green-stable coverage pins for `func_name_pending` in
 # `shell_walk_helpers._apply_loop_entry` (`function for` / `function done`).
-from shell_walk_helpers import _apply_loop_entry as _t1083_ale
-from shell_quotes import _tokens as _t1083_toks
-for _t1083_kw in ("for", "done"):
-    _t1083_st = State(BASE, {"GIT_DIR": "/real/repo"}, payload_cwd=BASE)
-    _t1083_ale(
-        _t1083_toks(f"function {_t1083_kw} {{ export GIT_DIR=/other; }}"),
-        [_t1083_st], [], [], [], frozenset(),
-        track_vars=_t662_tv, var_ref_re=_t662_vr, state_factory=State,
-    )
+if _t662_slr is not None:
+    from shell_walk_helpers import _apply_loop_entry as _t1083_ale
+    from shell_quotes import _tokens as _t1083_toks
+    for _t1083_kw in ("for", "done"):
+        _t1083_st = State(BASE, {"GIT_DIR": "/real/repo"}, payload_cwd=BASE)
+        _t1083_ale(
+            _t1083_toks(f"function {_t1083_kw} {{ export GIT_DIR=/other; }}"),
+            [_t1083_st], [], [], [], frozenset(),
+            track_vars=_t662_tv, var_ref_re=_t662_vr, state_factory=State,
+        )
+        check(
+            f"t1083-low2: _apply_loop_entry retains function {_t1083_kw} env write",
+            _t1083_st.env.get("GIT_DIR"),
+            "$",
+        )
     check(
-        f"t1083-low2: _apply_loop_entry retains function {_t1083_kw} env write",
-        _t1083_st.env.get("GIT_DIR"),
-        "$",
+        "t1083-low2: function for inside loop body voids GIT_DIR via _git_dir_recs (green-stable pin)",
+        _git_dir_recs("V=log; for i in 1 2; do git reset --hard; function for { export GIT_DIR=/other; }; done"),
+        ["$"],
     )
-check(
-    "t1083-low2: function for inside loop body voids GIT_DIR via _git_dir_recs (green-stable pin)",
-    _git_dir_recs("V=log; for i in 1 2; do git reset --hard; function for { export GIT_DIR=/other; }; done"),
-    ["$"],
-)
 
 print("---")
 if failures:
