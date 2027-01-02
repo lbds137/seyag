@@ -1305,24 +1305,19 @@ check(
 # which needs the arm context to propagate into the `{` frame. A group's
 # flushed records go pending at its `}`: the next `|`, `|&` or `&` marks them
 # child, so a piped or backgrounded group cannot hide a rebind either.
-# The scan fires for the arm group's second assignment (the loop header's
-# record carries the entry-null), but the walk itself applies the braced
-# arm's assignments in a single world, so the use still judges the body-end
-# value: the walk does not fork worlds at an and-or arm that is a braced
-# group (TASK-672: flips when fixed). Its fix turns this row's second half into the forked
-# pair of judged records; dropping the arm rule from the scan's `{` frames
-# (the discriminator below) removes the entry-null this row's first half
-# pins.
+# Both the scan and the walk now fork worlds across braced and-or arms
+# (TASK-672): the loop header carries the entry-null and the use judges both
+# the bypassed entry-null world and the braced-arm world.
 _t662_n8 = run_vars("V=log; for i in 1 2; do false && { V=status; V=other; }; git $V --hard; V=reset; done")
 check(
-    "t662: an arm group's second assignment opens the scan window, which the walk's braced-arm application shadows at the use (TASK-672: flips when fixed)",
+    "t662: an arm group's second assignment does not hide the rebind (TASK-672)",
     (
         [v for a, v in _t662_n8 if a == ("for", "i", "in", "1", "2")],
         [v for a, v in _t662_n8 if a == ("git", "$V", "--hard")],
     ),
     (
         [{"V": None, "i": None}],
-        [{"V": "other", "i": None}],
+        [{"V": None, "i": None}, {"V": "other", "i": None}],
     ),
 )
 check(
@@ -1529,6 +1524,7 @@ check(
     git_recs("V=log; for i in 1 2; do V=status && if :; then :; fi; git $V --hard; V=reset; done"),
     [{"V": "status", "i": None}],
 )
+# Conservative: bash runs || with V=reset only on brace_or/if_or/case_or (matching sub_or below).
 check(
     "t674: brace group followed by || keeps post-group worlds",
     git_recs("V=status; { V=reset; false; } || git $V --hard"),
@@ -1569,6 +1565,132 @@ check(
     "t674: nested if closer inside backgrounded group forks worlds at the use",
     git_recs("V=log; for i in 1 2; do { if :; then V=status; fi; } & git $V --hard; V=reset; done"),
     [{"V": None, "i": None}, {"V": "status", "i": None}],
+)
+# #1082 carried lows: additional _next_after_redirs redirect forms before a pipe.
+check(
+    "t674: here-string redirect before | after a group forks worlds at the use",
+    git_recs("V=log; for i in 1 2; do { V=status; } <<< x | cat; git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}, {"V": "status", "i": None}],
+)
+check(
+    "t674: >& redirect before | after a group forks worlds at the use",
+    git_recs("V=log; for i in 1 2; do { V=status; } >& /dev/null | cat; git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}, {"V": "status", "i": None}],
+)
+check(
+    "t674: input redirect before | after a group forks worlds at the use",
+    git_recs("V=log; for i in 1 2; do { V=status; } < /dev/null | cat; git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}, {"V": "status", "i": None}],
+)
+# TASK-672: fork and preserve bypassed and-or arm worlds across braced groups,
+# subshells, and other compound commands.
+check(
+    "t672: || braced arm forks bypassed and arm worlds",
+    git_recs("V=log; for i in 1 2; do true || { V=status; V=other; }; git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}, {"V": "other", "i": None}],
+)
+# Conservative: _exit_arm adds the &&-arm's post-group world (V=other) to F so a failing group keeps it across && V=third.
+check(
+    "t672: chained && after braced arm preserves bypassed, arm-fail, and chain worlds",
+    git_recs("V=log; for i in 1 2; do false && { V=status; V=other; } && V=third; git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}, {"V": "other", "i": None}, {"V": "third", "i": None}],
+)
+check(
+    "t672: chained || after braced arm preserves bypassed, arm-succeed, and fallback worlds",
+    git_recs("V=log; for i in 1 2; do true || { V=status; V=other; } || V=third; git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}, {"V": "other", "i": None}, {"V": "third", "i": None}],
+)
+check(
+    "t672: compound failure in && braced arm propagates into ||",
+    git_recs("V=log; true && { V=reset; false; } || git $V --hard"),
+    [{"V": "log"}, {"V": "reset"}],
+)
+# V=init succeeds with F=[], so saved_F is empty; _exit_arm seeds F with V=reset so && V=status cannot erase the failing group's V=reset.
+check(
+    "t672: compound failure in && braced arm propagates into trailing &&",
+    git_recs("V=log; V=init && { V=reset; false; } && V=status; git $V --hard"),
+    [{"V": "reset"}, {"V": "status"}],
+)
+# On ||->||, _exit_arm sets F to the ||-arm's own worlds (V=reset) because a succeeding left side skips both || arms.
+check(
+    "t672: compound failure in || braced arm propagates into trailing ||",
+    git_recs("V=log; false || { V=reset; false; } || git $V --hard"),
+    [{"V": "reset"}],
+)
+check(
+    "t672: redirected && braced arm forks worlds at the use",
+    git_recs("V=log; for i in 1 2; do false && { V=status; V=other; } >/dev/null; git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}, {"V": "other", "i": None}],
+)
+check(
+    "t672: redirected || braced arm forks worlds at the use",
+    git_recs("V=log; for i in 1 2; do true || { V=status; V=other; } >/dev/null; git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}, {"V": "other", "i": None}],
+)
+check(
+    "t672: negated && braced arm forks worlds at the use",
+    git_recs("V=log; for i in 1 2; do false && ! { V=status; V=other; }; git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}, {"V": "other", "i": None}],
+)
+check(
+    "t672: time-prefixed && braced arm forks worlds at the use",
+    git_recs("V=log; for i in 1 2; do false && time -p { V=status; V=other; }; git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}, {"V": "other", "i": None}],
+)
+check(
+    "t672: nested braced group inside && arm forks worlds at the use",
+    git_recs("V=log; for i in 1 2; do false && { { V=status; }; V=other; }; git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}, {"V": "other", "i": None}],
+)
+# Conservative: _exit_arm on the first && group preserves V=a in F in case the first group exits non-zero before the second && group.
+check(
+    "t672: consecutive && braced arms preserve bypassed and intermediate worlds",
+    git_recs("V=log; false && { V=a; } && { V=b; V=c; }; git $V --hard"),
+    [{"V": "log"}, {"V": "a"}, {"V": "c"}],
+)
+check(
+    "t672: && subshell arm chained with && preserves bypassed and subshell worlds",
+    git_recs("V=log; for i in 1 2; do false && ( V=status ) && V=third; git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}, {"V": "status", "i": None}, {"V": "third", "i": None}],
+)
+check(
+    "t672: || subshell arm chained with || preserves bypassed and subshell worlds",
+    git_recs("V=log; for i in 1 2; do true || ( V=status ) || V=third; git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}, {"V": "status", "i": None}, {"V": "third", "i": None}],
+)
+check(
+    "t672: for-loop && arm preserves bypassed outer variable before header binding",
+    git_recs("V=log; false && for V in a; do :; done; git $V --hard"),
+    [{"V": "log"}, {"V": "a"}],
+)
+check(
+    "t672: cd missing && braced arm preserves bypassed BASE cwd",
+    cwds_of("x", f"cd missing && {{ cd {BASE}/a; cd {BASE}/wt; }}; x"),
+    [BASE, BASE + "/wt"],
+)
+# Negative-direction TASK-672 controls: non-arm groups, empty-F && arms, and throwaway || arms must not falsely fork.
+check(
+    "t672: plain braced group in loop does not falsely fork",
+    git_recs("V=log; for i in 1 2; do { V=status; V=other; }; git $V --hard; V=reset; done"),
+    [{"V": "other", "i": None}],
+)
+check(
+    "t672: assignment && braced group (F=[]) in loop does not falsely fork",
+    git_recs("V=log; for i in 1 2; do V=init && { V=status; V=other; }; git $V --hard; V=reset; done"),
+    [{"V": "other", "i": None}],
+)
+check(
+    "t672: cd existing && braced group (F=[]) stays in existing dir",
+    cwds_of("x", "cd a && { V=status; V=other; }; x"),
+    [BASE + "/a"],
+)
+check(
+    "t672: cd existing || braced group (throwaway ||) judges interior at wt and keeps y at a",
+    (
+        cwds_of("x", "cd a || { cd wt; x; }; y"),
+        cwds_of("y", "cd a || { cd wt; x; }; y"),
+    ),
+    ([BASE + "/wt"], [BASE + "/a"]),
 )
 # A nested loop opener directly after a `{`/`else`/`elif` frame word (same
 # piece, no operator between) must not truncate the outer body scan: the
