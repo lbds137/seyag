@@ -1337,151 +1337,197 @@ check(
 )
 # A redirection after the group's `}` is a word to the classifier; without a
 # redirect carve-out it clears the group's pending records before the `|`
-# or `&` arrives, and the group's assignment reads unconditional again. The
-# scan fix lands the entry-null (the for-view pins it), but the walk applies
-# the child group's assignment in the single entry world when a redirection
-# or list suffix shifts the span, so the git view still reads the body-end
-# value — the walk does not fork worlds at these spans (TASK-674: flips when
-# fixed).
+# or `&` arrives, and the group's assignment reads unconditional again. Both
+# the scan and the walk skip redirections after `}` so the child fork lands
+# at the use.
 _t662_rpipe = run_vars("V=log; for i in 1 2; do { V=status; } >/dev/null | cat; git $V --hard; V=reset; done")
 check(
-    "t662: a redirected piped group's scan window lands, which the walk's single-world child application shadows at the use (TASK-674: flips when fixed)",
+    "t662: a redirected piped group's assignment does not hide the rebind",
     (
         [v for a, v in _t662_rpipe if a == ("for", "i", "in", "1", "2")],
         [v for a, v in _t662_rpipe if a == ("git", "$V", "--hard")],
     ),
     (
         [{"V": None, "i": None}],
-        [{"V": "status", "i": None}],
+        [{"V": None, "i": None}, {"V": "status", "i": None}],
     ),
 )
 _t662_rbg = run_vars("V=log; for i in 1 2; do { V=status; } 2>&1 & git $V --hard; V=reset; done")
 check(
-    "t662: a redirected backgrounded group's scan window lands, which the walk's single-world child application shadows at the use (TASK-674: flips when fixed)",
+    "t662: a redirected backgrounded group's assignment does not hide the rebind",
     (
         [v for a, v in _t662_rbg if a == ("for", "i", "in", "1", "2")],
         [v for a, v in _t662_rbg if a == ("git", "$V", "--hard")],
     ),
     (
         [{"V": None, "i": None}],
-        [{"V": "status", "i": None}],
+        [{"V": None, "i": None}, {"V": "status", "i": None}],
     ),
 )
-# A `}` pop must not drop the group's records from the open and-or list: the
-# trailing `&` backgrounds the whole list, group records included. The scan
-# fix lands the entry-null (the for-view pins it); the git view still reads
-# the body-end value because the walk applies the group's assignment in the
-# single entry world of the arm it opens — the braced and-or arm shape is
-# TASK-672's (flips when fixed).
+# A `}` pop restores the enclosing and-or list entry so a trailing `&`
+# backgrounds the whole list, group records included, and forks worlds at
+# the use.
 _t662_abg = run_vars("V=log; for i in 1 2; do { V=status; } && : & git $V --hard; V=reset; done")
 check(
-    "t662: an and-or list backgrounded after a group's arm keeps the group's records child, which the walk's single-world arm application shadows at the use (TASK-672: flips when fixed)",
+    "t662: an and-or list backgrounded after a group's arm forks worlds at the use",
     (
         [v for a, v in _t662_abg if a == ("for", "i", "in", "1", "2")],
         [v for a, v in _t662_abg if a == ("git", "$V", "--hard")],
     ),
     (
         [{"V": None, "i": None}],
-        [{"V": "status", "i": None}],
+        [{"V": None, "i": None}, {"V": "status", "i": None}],
     ),
 )
-# A compound opener resets the open and-or list; without the enclosing list
-# carried on the frame and restored at the pop, an arm head BEFORE the
-# compound drops out of the list and a trailing `&` cannot mark it child —
-# its assignment reads unconditional and hides the later rebind. The scan
-# fix lands the entry-null (the for-view pins it); the git view stays
-# shadowed by the walk's single-world application (TASK-674: flips when
-# fixed). One row per opener kind.
+# A compound opener resets the open and-or list; carrying the enclosing
+# `list_entry` on the compound frame and restoring it at the pop keeps an
+# arm head BEFORE the compound in the enclosing list so a trailing `&`
+# forks worlds at the use. One row per opener kind.
 _t662_f1a = run_vars("V=log; for i in 1 2; do V=status && { :; } & git $V --hard; V=reset; done")
 check(
-    "t662: an arm head before a braced group stays in the enclosing and-or list the trailing & backgrounds (the scan window lands; the git view stays shadowed) (TASK-674: flips when fixed)",
+    "t662: an arm head before a braced group stays in the enclosing and-or list the trailing & backgrounds",
     (
         [v for a, v in _t662_f1a if a == ("for", "i", "in", "1", "2")],
         [v for a, v in _t662_f1a if a == ("git", "$V", "--hard")],
     ),
     (
         [{"V": None, "i": None}],
-        [{"V": "status", "i": None}],
+        [{"V": None, "i": None}, {"V": "status", "i": None}],
     ),
 )
 _t662_f1b = run_vars("V=log; for i in 1 2; do V=status && if :; then :; fi & git $V --hard; V=reset; done")
 check(
-    "t662: an arm head before an if compound stays in the enclosing and-or list the trailing & backgrounds (the scan window lands; the git view stays shadowed) (TASK-674: flips when fixed)",
+    "t662: an arm head before an if compound stays in the enclosing and-or list the trailing & backgrounds",
     (
         [v for a, v in _t662_f1b if a == ("for", "i", "in", "1", "2")],
         [v for a, v in _t662_f1b if a == ("git", "$V", "--hard")],
     ),
     (
         [{"V": None, "i": None}],
-        [{"V": "status", "i": None}],
+        [{"V": None, "i": None}, {"V": "status", "i": None}],
     ),
 )
 _t662_f1c = run_vars("V=log; for i in 1 2; do V=status && case x in x) : ;; esac & git $V --hard; V=reset; done")
 check(
-    "t662: an arm head before a case compound stays in the enclosing and-or list the trailing & backgrounds (the scan window lands; the git view stays shadowed) (TASK-674: flips when fixed)",
+    "t662: an arm head before a case compound stays in the enclosing and-or list the trailing & backgrounds",
     (
         [v for a, v in _t662_f1c if a == ("for", "i", "in", "1", "2")],
         [v for a, v in _t662_f1c if a == ("git", "$V", "--hard")],
     ),
     (
         [{"V": None, "i": None}],
-        [{"V": "status", "i": None}],
+        [{"V": None, "i": None}, {"V": "status", "i": None}],
     ),
 )
 _t662_f1d = run_vars("V=log; for i in 1 2; do V=status && for j in a; do :; done & git $V --hard; V=reset; done")
 check(
-    "t662: an arm head before a nested for stays in the enclosing and-or list the trailing & backgrounds (the scan window lands; the git view stays shadowed) (TASK-674: flips when fixed)",
+    "t662: an arm head before a nested for stays in the enclosing and-or list the trailing & backgrounds",
     (
         [v for a, v in _t662_f1d if a == ("for", "i", "in", "1", "2")],
         [v for a, v in _t662_f1d if a == ("git", "$V", "--hard")],
     ),
     (
-        # the j: 'a' in the git view is the walk's own binding of the nested
-        # header name to its item value, there once the entry-null lands
+        # the j: 'a' in the post-list world is the walk's own binding of the
+        # nested header name to its item value
         [{"V": None, "i": None}],
-        [{"V": "status", "i": None, "j": "a"}],
+        [{"V": None, "i": None}, {"V": "status", "i": None, "j": "a"}],
     ),
 )
 _t662_f1e = run_vars("V=log; for i in 1 2; do V=status && ( : ) & git $V --hard; V=reset; done")
 check(
-    "t662: an arm head before a subshell stays in the enclosing and-or list the trailing & backgrounds (the scan window lands; the git view stays shadowed) (TASK-674: flips when fixed)",
+    "t662: an arm head before a subshell stays in the enclosing and-or list the trailing & backgrounds",
     (
         [v for a, v in _t662_f1e if a == ("for", "i", "in", "1", "2")],
         [v for a, v in _t662_f1e if a == ("git", "$V", "--hard")],
     ),
     (
         [{"V": None, "i": None}],
-        [{"V": "status", "i": None}],
+        [{"V": None, "i": None}, {"V": "status", "i": None}],
     ),
 )
-# Redirect spellings the glued-word shape does not cover: a target apart from
-# its operator is consumed by the same command's word loop (it never reaches
-# the pending check as its own command), and `&>` rides the and-or list the
-# `}` pop restored. The scan window lands (for-view); the git view stays
-# shadowed (TASK-674: flips when fixed).
+# Redirect spellings the glued-word shape does not cover: spaced target,
+# `&>`, multiple redirects before `|&`, spaced `&>`, spaced fd-dup `2>& 1`,
+# and nested-for header shadowing / parenthesized case pattern / 3-arm list.
 _t662_rspace = run_vars("V=log; for i in 1 2; do { V=status; } > /dev/null | cat; git $V --hard; V=reset; done")
 check(
-    "t662: a spaced redirect target after a group keeps the group child (the scan window lands; the git view stays shadowed) (TASK-674: flips when fixed)",
+    "t662: a spaced redirect target after a group forks worlds at the use",
     (
         [v for a, v in _t662_rspace if a == ("for", "i", "in", "1", "2")],
         [v for a, v in _t662_rspace if a == ("git", "$V", "--hard")],
     ),
     (
         [{"V": None, "i": None}],
-        [{"V": "status", "i": None}],
+        [{"V": None, "i": None}, {"V": "status", "i": None}],
     ),
 )
 _t662_amp = run_vars("V=log; for i in 1 2; do { V=status; } &>/dev/null & git $V --hard; V=reset; done")
 check(
-    "t662: an &> redirect after a group keeps the group child (the scan window lands; the git view stays shadowed) (TASK-674: flips when fixed)",
+    "t662: an &> redirect after a group forks worlds at the use",
     (
         [v for a, v in _t662_amp if a == ("for", "i", "in", "1", "2")],
         [v for a, v in _t662_amp if a == ("git", "$V", "--hard")],
     ),
     (
         [{"V": None, "i": None}],
-        [{"V": "status", "i": None}],
+        [{"V": None, "i": None}, {"V": "status", "i": None}],
     ),
+)
+check(
+    "t674: multiple redirects before |& after a group fork worlds at the use",
+    git_recs("V=log; for i in 1 2; do { V=status; } >/dev/null 2>&1 |& cat; git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}, {"V": "status", "i": None}],
+)
+check(
+    "t674: spaced &> redirect before & after a group forks worlds at the use",
+    git_recs("V=log; for i in 1 2; do { V=status; } &> /dev/null & git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}, {"V": "status", "i": None}],
+)
+check(
+    "t674: spaced fd-dup redirect 2>& 1 before & after a group forks worlds at the use",
+    git_recs("V=log; for i in 1 2; do { V=status; } 2>& 1 & git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}, {"V": "status", "i": None}],
+)
+check(
+    "t674: backgrounded list with nested for rebinding V keeps pre-list parent state",
+    git_recs("V=log; for i in 1 2; do V=status && for V in a; do :; done & git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}, {"V": "a", "i": None}],
+)
+check(
+    "t674: backgrounded list with parenthesized case pattern forks worlds at the use",
+    git_recs("V=log; for i in 1 2; do V=status && case x in (x) : ;; esac & git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}, {"V": "status", "i": None}],
+)
+check(
+    "t674: three-arm backgrounded list with braced middle arm forks worlds at the use",
+    git_recs("V=log; for i in 1 2; do V=status && { :; } && : & git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}, {"V": "status", "i": None}],
+)
+# Negative-direction controls: plain redirected groups and non-backgrounded
+# compound and-or lists run in the current shell and must NOT falsely fork.
+check(
+    "t674: plain redirected group does not falsely fork",
+    git_recs("V=log; for i in 1 2; do { V=status; } >/dev/null; git $V --hard; V=reset; done"),
+    [{"V": "status", "i": None}],
+)
+check(
+    "t674: plain spaced-redirect group does not falsely fork",
+    git_recs("V=log; for i in 1 2; do { V=status; } > /dev/null; git $V --hard; V=reset; done"),
+    [{"V": "status", "i": None}],
+)
+check(
+    "t674: non-backgrounded list with braced group does not falsely fork",
+    git_recs("V=log; for i in 1 2; do V=status && { :; }; git $V --hard; V=reset; done"),
+    [{"V": "status", "i": None}],
+)
+check(
+    "t674: non-backgrounded list with subshell does not falsely fork",
+    git_recs("V=log; for i in 1 2; do V=status && ( : ); git $V --hard; V=reset; done"),
+    [{"V": "status", "i": None}],
+)
+check(
+    "t674: non-backgrounded list with if compound does not falsely fork",
+    git_recs("V=log; for i in 1 2; do V=status && if :; then :; fi; git $V --hard; V=reset; done"),
+    [{"V": "status", "i": None}],
 )
 # A nested loop opener directly after a `{`/`else`/`elif` frame word (same
 # piece, no operator between) must not truncate the outer body scan: the

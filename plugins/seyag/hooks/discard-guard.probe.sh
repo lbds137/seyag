@@ -1289,19 +1289,29 @@ ask  "t662-bypass-subshell-asks: a subshell assignment before the use does not h
 # a `}` pop must not drop the group from the open and-or list a trailing
 # `&` backgrounds.
 # Withheld ask shapes (pinning one now would pin a guard miss as ok — the
-# N4 convention; each waits on the walk's world forking and carries a
+# N4 convention; waits on the walk's world forking and carries a
 # `: flips when fixed` marker on its walk-probe pin):
-# - the braced and-or arm (TASK-672: flips when fixed);
-# - the redirected / list-suffixed child group whose span shift collapses
-#   the walk to a single entry world (TASK-674: flips when fixed);
-# - an arm head before any compound opener (braced group, if, case, nested
-#   for, subshell) followed by a trailing `&` — the same walk-side span
-#   shadow (TASK-674: flips when fixed);
-# - the spaced redirect target and `&>` spellings of the redirected group
-#   (TASK-674: flips when fixed).
+# - the braced and-or arm (TASK-672: flips when fixed).
 ask  "t662-nested-loop-asks: an assignment in a nested loop body does not hide the rebind" "$REPO" 'V=main; for i in 1 2; do while false; do V=status; done; git $V --hard; V=reset; done'
 ask  "t662-piped-group-asks: a piped group's assignment does not hide the rebind" "$REPO" 'V=main; for i in 1 2; do { V=status; } | cat; git $V --hard; V=reset; done'
 ask  "t662-bg-group-asks: a backgrounded group's assignment does not hide the rebind" "$REPO" 'V=main; for i in 1 2; do { V=status; } & git $V --hard; V=reset; done'
+# TASK-674: walk forks worlds on redirected piped/backgrounded groups and
+# compound-containing backgrounded and-or lists.
+ask  "t674-rpipe: a redirected piped group's assignment does not hide the rebind" "$REPO" 'V=log; for i in 1 2; do { V=status; } >/dev/null | cat; git $V --hard; V=reset; done'
+ask  "t674-rbg: a redirected backgrounded group's assignment does not hide the rebind" "$REPO" 'V=log; for i in 1 2; do { V=status; } 2>&1 & git $V --hard; V=reset; done'
+ask  "t674-rspace: a spaced redirect target after a piped group does not hide the rebind" "$REPO" 'V=log; for i in 1 2; do { V=status; } > /dev/null | cat; git $V --hard; V=reset; done'
+ask  "t674-ramp: an &> redirect after a backgrounded group does not hide the rebind" "$REPO" 'V=log; for i in 1 2; do { V=status; } &>/dev/null & git $V --hard; V=reset; done'
+ask  "t674-f1a: an arm head before a backgrounded braced group does not hide the rebind" "$REPO" 'V=log; for i in 1 2; do V=status && { :; } & git $V --hard; V=reset; done'
+ask  "t674-f1b: an arm head before a backgrounded if compound does not hide the rebind" "$REPO" 'V=log; for i in 1 2; do V=status && if :; then :; fi & git $V --hard; V=reset; done'
+ask  "t674-f1c: an arm head before a backgrounded case compound does not hide the rebind" "$REPO" 'V=log; for i in 1 2; do V=status && case : in x) : ;; esac & git $V --hard; V=reset; done'
+ask  "t674-f1d: an arm head before a backgrounded nested for does not hide the rebind" "$REPO" 'V=log; for i in 1 2; do V=status && for j in a; do :; done & git $V --hard; V=reset; done'
+ask  "t674-f1e: an arm head before a backgrounded subshell does not hide the rebind" "$REPO" 'V=log; for i in 1 2; do V=status && ( : ) & git $V --hard; V=reset; done'
+ask  "t674-abg: an and-or list backgrounded after a group arm does not hide the rebind" "$REPO" 'V=log; for i in 1 2; do { V=status; } && : & git $V --hard; V=reset; done'
+ask  "t674-multi-pipeerr: multiple redirects before |& on a group do not hide the rebind" "$REPO" 'V=log; for i in 1 2; do { V=status; } >/dev/null 2>&1 |& cat; git $V --hard; V=reset; done'
+ask  "t674-amp-space: a spaced &> redirect after a backgrounded group does not hide the rebind" "$REPO" 'V=log; for i in 1 2; do { V=status; } &> /dev/null & git $V --hard; V=reset; done'
+ask  "t674-dup-space: a spaced fd-dup redirect after a backgrounded group does not hide the rebind" "$REPO" 'V=log; for i in 1 2; do { V=status; } 2>& 1 & git $V --hard; V=reset; done'
+pass "t674-neg-redir: a plain redirected group does not falsely fork" "$REPO" 'V=reset; for i in 1 2; do { V=status; } >/dev/null; git $V --hard; V=reset; done'
+pass "t674-neg-list: a non-backgrounded compound and-or list does not falsely fork" "$REPO" 'V=reset; for i in 1 2; do V=status && { :; }; git $V --hard; V=reset; done'
 # A nested loop opener directly after a `{`/`else`/`elif` frame word must not
 # truncate the outer body scan: the rebind after the nested loop closes has
 # to land, or the hook stays silent where bash really rebinds.
