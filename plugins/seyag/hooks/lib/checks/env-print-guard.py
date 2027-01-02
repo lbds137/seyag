@@ -352,14 +352,16 @@ def _scan(cmd, cwd):
         return seen_null and (seen_fd2 or not require_stderr_sink)
     
     
-    @_fail_closed(False)
-    def stdout_sent_off_transcript(
-        seg: list[str], raw_cmd: str = cmd, *, require_stderr_sink: bool = False
-    ) -> bool:
+    @_fail_closed((False, None, False))
+    def _eval_stdout_sink(
+        seg: list[str], raw_cmd: str = cmd
+    ) -> tuple[bool, str | None, bool]:
         if _QUOTED_REDIRECT_RE.search(raw_cmd):
-            return False
+            return (False, None, False)
         if _HAS_PROCSUB or _HAS_CMDSUB:
-            return _stdout_discarded_to_devnull(seg, require_stderr_sink)   # the legacy `> /dev/null` exemption; nothing to read back
+            if _stdout_discarded_to_devnull(seg, False):
+                return (True, "/dev/null", _stdout_discarded_to_devnull(seg, True))
+            return (False, None, False)   # the legacy `> /dev/null` exemption; nothing to read back
         off_transcript = False
         fd1_target: str | None = None
         fd2_off_transcript = False
@@ -370,7 +372,7 @@ def _scan(cmd, cwd):
             m = _REDIRECT_PARSE_RE.match(w)
             if m is None:
                 if ">" in w or "<" in w:
-                    return False
+                    return (False, None, False)
                 i += 1
                 continue
             digits, op, rem = m.groups()
@@ -379,12 +381,12 @@ def _scan(cmd, cwd):
                 i += 1
             else:
                 if i + 1 >= n:
-                    return False
+                    return (False, None, False)
                 target = seg[i + 1]
                 i += 2
             if digits:
                 if op in ("&>", "&>>"):
-                    return False
+                    return (False, None, False)
                 fd = int(digits)
             elif op.startswith((">", "&")):
                 fd = 1
@@ -407,10 +409,10 @@ def _scan(cmd, cwd):
             if fd != 1:
                 continue
             if op in (">|", "<>", "<&"):
-                return False
+                return (False, None, False)
             if op in ("&>", "&>>"):
                 if not is_file_target(target):
-                    return False
+                    return (False, None, False)
                 off_transcript = True
                 fd1_target = _strip_outer_quotes(target)
                 fd2_off_transcript = True
@@ -420,7 +422,7 @@ def _scan(cmd, cwd):
                 fd1_target = _strip_outer_quotes(target) if off_transcript else None
                 continue
             if not target or target[0] in ("$", "`", "'", '"'):
-                return False
+                return (False, None, False)
             target = _strip_outer_quotes(target)
             if not target:
                 off_transcript = False
@@ -439,11 +441,27 @@ def _scan(cmd, cwd):
             off_transcript = is_file_target(target)
             fd1_target = target if off_transcript else None
             fd2_off_transcript = off_transcript
+        return (off_transcript, fd1_target, fd2_off_transcript)
+
+
+    @_fail_closed(False)
+    def stdout_sent_off_transcript(
+        seg: list[str], raw_cmd: str = cmd, *, require_stderr_sink: bool = False
+    ) -> bool:
+        off_transcript, _fd1_target, fd2_off_transcript = _eval_stdout_sink(seg, raw_cmd)
         if not off_transcript:
             return False
-        if require_stderr_sink:
-            return fd2_off_transcript   # a stdout-only `> /dev/null` no longer covers a jq sink
-        return True
+        return fd2_off_transcript if require_stderr_sink else True   # a stdout-only `> /dev/null` no longer covers a jq sink
+
+
+    def _jq_file_sink_missing_fd2(seg: list[str], raw_cmd: str = cmd) -> bool:
+        off_transcript, fd1_target, fd2_off_transcript = _eval_stdout_sink(seg, raw_cmd)
+        return (
+            off_transcript
+            and not fd2_off_transcript
+            and fd1_target is not None
+            and fd1_target != "/dev/null"
+        )
     
     
     def _split_env_s(val: str) -> list[str]:
@@ -1045,12 +1063,16 @@ def _scan(cmd, cwd):
                     # The "sink both fds" remedy is wrong advice for stderr-builtin
                     # filters: those skip the file-sink allowance even
                     # with both fds sunk, so the clause is shown only outside that
-                    # class.
-                    sink_clause = (
-                        ""
-                        if _JQ_STDERR_BUILTIN_RE.search(filt or "")
-                        else "or sink both fds (`>/dev/null 2>&1`), "
-                    )
+                    # class. When stdout already goes to a valid non-/dev/null file
+                    # target and only fd 2 is missing, name the exact fd-2 remedy.
+                    if _JQ_STDERR_BUILTIN_RE.search(filt or ""):
+                        sink_clause = ""
+                    elif _jq_file_sink_missing_fd2(seg):
+                        sink_clause = (
+                            "or also sink stderr (`2>/dev/null` or `2>file`; jq errors can quote values on fd 2), "
+                        )
+                    else:
+                        sink_clause = "or sink both fds (`>/dev/null 2>&1`), "
                     _base = os.path.basename(fpath)
                     _fields = (
                         ".hooks' %s | jq '.PreToolUse[]"
