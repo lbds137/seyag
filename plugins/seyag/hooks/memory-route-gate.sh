@@ -1,14 +1,15 @@
 #!/bin/bash
 # PreToolUse hook (matchers: Bash, Edit|Write|MultiEdit|NotebookEdit; component:
 # memory-route). Write-time memory routing: blocks a Write or Bash write
-# (redirections >, >>, >|, &>, &>>, 1>, 1>>, 2>, 2>>, >&file; tee; cp; mv;
-# install) that creates a new memory file until its frontmatter says why no
-# rule, skill or doc fits, so routing happens when the fact is written instead
-# of in a later audit.
+# (redirections >, >>, >|, &>, &>>, <>, 1>, 1>>, 2>, 2>>, >&file; tee; cp; mv;
+# install; touch) that creates a new memory file until its frontmatter says why
+# no rule, skill or doc fits, so routing happens when the fact is written
+# instead of in a later audit.
 #
 # Gated, only when ALL hold:
 #   - the tool is Write or Bash (Edit, MultiEdit and NotebookEdit are never gated);
-#   - the target file does not exist yet (an update is never gated);
+#   - the target file does not exist yet (an update is never gated; renaming an
+#     existing memory .md file via mv inside or from a memory dir is exempted);
 #   - its basename ends in .md and is not MEMORY.md;
 #   - its parent directory is a memory directory (direct children only: a
 #     subdirectory such as roles/ is never gated). Relative paths resolve
@@ -35,6 +36,8 @@
 #
 # KNOWN GAPS (documented, not fixed):
 #   - Unresolved dynamic Bash target paths (e.g. `echo hi > "$OUT"`) fail open.
+#   - `truncate`, `dd of=`, `ln`, `rsync`, and recursive `cp -r`/`mv` of a
+#     directory are not tracked.
 #   - Interpreter file APIs (e.g. python/node inline file writes) and persistent
 #     `exec > file` redirects are not tracked.
 #   - Only the shape of the `why-memory:` line is checked, not whether the reason is true.
