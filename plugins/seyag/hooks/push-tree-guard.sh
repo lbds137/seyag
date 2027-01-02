@@ -40,6 +40,9 @@
 #     commit unknown and drop a push.
 #   - A push whose refspec names a branch, or that deletes or sends only tags,
 #     is not judged.
+#   - When `--git-dir`, `--work-tree`, `GIT_DIR`, or `GIT_WORK_TREE` re-points
+#     git, a commit records an unknown tree and a push is not judged (it does
+#     not act on the shell's own tree).
 #
 # KNOWN BOUNDS:
 #   - A refspec or option value that drops out (see THE RULE) leaves the push

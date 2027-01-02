@@ -52,10 +52,51 @@ COMMIT_VAL_LONG = {
 }
 GIT_VAL_GLOBAL = {"-c", "--git-dir", "--work-tree", "--namespace",
                   "--super-prefix", "--config-env", "--attr-source"}
+REPO_OPTS = ("--git-dir", "--work-tree")
+REPO_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")
+CONFIG_READS = frozenset(("--get", "--get-all", "--get-regexp", "--get-urlmatch", "-l", "--list", "get", "list"))
 MAX_UNTRACKED_BYTES = 1_000_000
 MAX_LOG_BYTES = 4 * 1024 * 1024
 
 DIFF_OPTS = ("--no-color", "--no-ext-diff", "--no-textconv", "-U0")
+
+
+def _key_matches(key, patterns):
+    k = key.lower()
+    return any(k == p or (p.endswith(".") and k.startswith(p)) for p in patterns)
+
+
+def global_repoints(global_args, config_keys=()):
+    """True when git global options re-point the repo/work-tree or override
+    any config key matching `config_keys`."""
+    for i, w in enumerate(global_args):
+        if w.partition("=")[0] in REPO_OPTS:
+            return True
+        if config_keys:
+            if w in ("-c", "--config-env") and i + 1 < len(global_args):
+                if _key_matches(global_args[i + 1].partition("=")[0], config_keys):
+                    return True
+            elif w.startswith("--config-env="):
+                if _key_matches(w[len("--config-env="):].partition("=")[0], config_keys):
+                    return True
+    return False
+
+
+def config_writes_key(rest, config_keys):
+    """True when a `git config` argument list writes a key in `config_keys`."""
+    return not CONFIG_READS.intersection(rest) and any(
+        _key_matches(w.partition("=")[0], config_keys) for w in rest
+    )
+
+
+def cmd_prefix(argv, unwrapped):
+    """Leading assignment and runner words of `argv` before `unwrapped`."""
+    if len(unwrapped) <= len(argv) and argv[len(argv) - len(unwrapped):] == unwrapped:
+        return argv[: len(argv) - len(unwrapped)]
+    for i, w in enumerate(argv):
+        if w in ("-S", "--split-string") or w.startswith("--split-string="):
+            return argv[: i + 1]
+    return argv[: max(0, len(argv) - len(unwrapped))]
 
 
 def join_dir(base, p):

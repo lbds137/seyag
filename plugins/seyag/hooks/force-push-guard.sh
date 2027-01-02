@@ -36,7 +36,12 @@
 #     plus a `remote add`/`set-url` earlier in the same command) must be a local
 #     path under a temp root. A clone in a temp dir whose remote is another host
 #     is judged like any other repo; so is a push whose target a config override
-#     or an unexpanded word hides. A name that is no remote and no directory
+#     or an unexpanded word hides, or that is re-pointed by `--git-dir`,
+#     `--work-tree`, `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_CONFIG*`,
+#     a swapped `HOME`/`XDG_CONFIG_HOME`, `env -i`/`env -`/`env -u HOME` (bare or
+#     path-qualified, including on shell wrappers such as `bash -c` or a shell
+#     heredoc), `env -C`/`sudo -D`, or `-c`/`--config-env`/same-command `git config`
+#     for `remote.`, `url.`, `branch.`, `include.`, or `includeIf.`. A name that is no remote and no directory
 #     reaches nothing and passes. Also passes: every destination branch
 #     matching a glob in env `SYG_FORCE_PUSH_ALLOW` (whitespace- or comma-
 #     separated) while none is the remote's default branch (`origin/HEAD`, else
@@ -58,6 +63,8 @@
 #     counts as known too. A value checked some other way (`[ -n "$C" ] &&
 #     git push ...`) is still denied, because the guard does not read conditions.
 #     A single-quoted or escaped `$C` is judged like an expansion.
+#     A shell arithmetic expansion (`$((...))`) counts as a command substitution
+#     in the same-tail empty-source check, so it is denied.
 #   - Option values that look like flags and git aliases are not expanded.
 #   - `--mirror` and `--delete` without `-f`/`+` are not treated as forcing.
 #   - A push with no refspec is judged by git's own @{push}; when that cannot name one branch (no upstream, push.default matching/nothing, another remote given) the destination is unresolved and asks.

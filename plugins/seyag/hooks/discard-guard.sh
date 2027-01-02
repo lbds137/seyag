@@ -40,7 +40,14 @@
 #   - the effective dir's git common dir lies under a temp root (realpath of the
 #     temp dir, /tmp, the job tmp and session scratch dirs, a harness
 #     scratchpad); the common dir decides, so a linked worktree under /tmp of a
-#     repo elsewhere is NOT excused. Test seam: env SYG_DISCARD_TEMP_ROOTS_OVERRIDE
+#     repo elsewhere is NOT excused. Neither this nor step-0 heal nor a clean
+#     named path nor a single-positional absence check applies when git is
+#     re-pointed via `--git-dir`, `--work-tree`, `GIT_DIR`, `GIT_WORK_TREE`,
+#     `GIT_COMMON_DIR`, `GIT_CONFIG*`, `-c`/`--config-env`/same-command
+#     `git config` for `core.worktree`/`include.`/`includeIf.`, `env -C`/
+#     `sudo -D`, or `env -` (bare or path-qualified, including on shell wrappers
+#     such as `bash -c` or a shell heredoc); a re-pointed destructive command
+#     still asks even from a non-repo cwd. Test seam: env SYG_DISCARD_TEMP_ROOTS_OVERRIDE
 #     (newline-separated roots replacing the list; empty means none);
 #   - the delegation step-0 heal: `reset --hard` (only that form, to ANY
 #     ref/commit — the heal's conditions do not pin the reset's target) in a
@@ -132,11 +139,12 @@
 #     recursive family; a plain `rm -f <tracked>` discards the working copy
 #     unasked).
 #   - `checkout -m` without a pathspec passes (not in the judged flag set).
-#   - `--work-tree`/`--git-dir`/`GIT_WORK_TREE=`/`GIT_DIR=` re-pointers on the
-#     judged command are not followed by the dir resolution (only `-C` is), so
-#     the clean passes judge the payload-side repo, not the re-pointed tree —
-#     inside the step-0 skeleton they refuse the allowance (span-bad tokens),
-#     elsewhere they are a documented bound.
+#   - Re-pointers (`--work-tree`, `--git-dir`, `GIT_DIR`, `GIT_WORK_TREE`,
+#     `GIT_COMMON_DIR`, `GIT_CONFIG*`, and `core.worktree`/`include.`/`includeIf.`
+#     overrides) drop the temp-repo, step-0 heal, single-positional absence, and
+#     clean-path excuses (and still ask from a non-repo cwd); the hook does not
+#     resolve the re-pointed tree itself, so a dirty path in the target tree
+#     asks rather than denying.
 #   - a re-pointer hidden inside a quoted wrapper (an inner `cd`, `-C`, or
 #     `GIT_DIR=` assignment the walk judges at the wrapper's base) is not
 #     followed by the join check; the allowance validates the WT and

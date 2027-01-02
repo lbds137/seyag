@@ -136,9 +136,12 @@ def push_tree_dependent(rest):
     return not (flags & REFLESS_FLAGS)
 
 
-def judge_git(unwrapped, state, payload_cwd):
+def judge_git(unwrapped, state, payload_cwd, repointed=False):
     base = payload_cwd if state.unknown else state.cwd
-    eff_dir, subcmd, rest = commit_diff.parse_git(strip_redirections(unwrapped[1:]), base)
+    args = strip_redirections(unwrapped[1:])
+    eff_dir, subcmd, rest = commit_diff.parse_git(args, base)
+    global_args = args[: len(args) - len(rest) - 1] if subcmd is not None else args
+    repointed = repointed or commit_diff.global_repoints(global_args)
     # A `$`-word is judged as the one word the walk resolves it to, never split;
     # unresolvable or IFS-bearing, it drops out (shell_state.expand_judged_word,
     # TASK-603). A push that loses its refspec that way judges refless.
@@ -146,10 +149,10 @@ def judge_git(unwrapped, state, payload_cwd):
     eff_dir = expand_home(expand_vars(eff_dir, state))
     unresolvable = unresolvable_cd_target(eff_dir)
     if subcmd == "commit" and "--dry-run" not in rest:
-        if state.unknown or unresolvable:
+        if state.unknown or unresolvable or repointed:
             return ("commit", None, "git commit")
         return ("commit", eff_dir, "git commit")
-    if subcmd == "push" and not state.unknown and not unresolvable:
+    if subcmd == "push" and not state.unknown and not unresolvable and not repointed:
         if push_tree_dependent(rest):
             return ("push", eff_dir, "git push")
     return None
@@ -185,9 +188,15 @@ def _main():
         name = unwrapped[0].rsplit("/", 1)[-1].lower()
         if name not in ("git", "gh"):
             return
+        for k in ("GIT_DIR", "GIT_WORK_TREE"):
+            if k in state.vars:
+                state.env[k] = state.vars[k] or ""
         eff_state = effective_state(state, info)
         if name == "git":
-            ev = judge_git(unwrapped, eff_state, payload_cwd)
+            repointed = any(k in ("GIT_DIR", "GIT_WORK_TREE") for k in eff_state.env) or any(
+                "=" in w and w.partition("=")[0].rstrip("+") in ("GIT_DIR", "GIT_WORK_TREE") for w in argv
+            )
+            ev = judge_git(unwrapped, eff_state, payload_cwd, repointed)
         else:
             ev = judge_gh(unwrapped, eff_state)
         if ev is not None:
