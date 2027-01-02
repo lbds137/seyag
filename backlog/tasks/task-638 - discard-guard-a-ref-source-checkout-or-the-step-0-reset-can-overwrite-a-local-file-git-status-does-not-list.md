@@ -3,7 +3,7 @@ id: TASK-638
 title: >-
   discard-guard: a ref-source checkout or the step-0 reset can overwrite a local
   file git status does not list
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-28T14:55:00Z'
 labels:
@@ -22,5 +22,17 @@ Found by the TASK-434 review (same result before and after that change), reprodu
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Both repros deny, pinned red-first in discard-guard.probe.sh
+- [x] #1 Both repros deny, pinned red-first in discard-guard.probe.sh
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+- needs Opus read before release
+- Driver: Gemini Neon (High)
+- Review rounds: 0
+- `plugins/seyag/hooks/lib/discard_git.py`: added `_git_run_bytes` (with `literal_pathspecs`), delegated `_git_bytes` to it, added `_parse_pathspec` and `non_dir_ancestor` (catches edited/ignored/symlink non-directory proper ancestors and trailing `/`, `/.`, `/..`, supports `:/` and `:(top)` magic, fails closed to `ask` on unsupported magic like `:(icase)`), and added `target_overwrites_ignored` (compares `HEAD^{tree}` vs `<target>^{tree}` with `diff-tree -r -z --no-renames --name-status`, `lstat`s added paths/ancestors while allowing clean tracked file<->dir swaps, and runs chunked `--literal-pathspecs status --ignored=matching -z` for real directories on disk; unknown refs return `False` to preserve `R45`).
+- `plugins/seyag/hooks/lib/discard.py`: dropped 7 unused `discard_git` imports (folds `#1086` low 3), added `_reset_target`, threaded `target` through `heal_tree_verdict`/`step0_heal`/`wt_literal_verdict`, updated `_paths_porcelain` to return `(verdict, porcelain, cause)` and check `non_dir_ancestor` on empty-porcelain non-HEAD/index sources, and emitted `pv_cause` on non-dir ancestor denies.
+- Updated `plugins/seyag/hooks/discard-guard.sh`, `docs/hooks.md`, and `docs/ask-to-block-audit.md` for both checks.
+- Added `$R638`/`$WT638`/`$WT638_CLEAN` fixture and rows `R638a`–`R638t` to `plugins/seyag/hooks/discard-guard.probe.sh` (verified red-first via scratch Python harness: 14/21 repro diffs at base -> 21/21 passing after edit, incl. unknown-ref control).
+<!-- SECTION:NOTES:END -->

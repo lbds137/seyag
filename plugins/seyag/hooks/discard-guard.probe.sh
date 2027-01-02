@@ -1599,6 +1599,117 @@ deny "issue-69 shape: real-position checkout of a clean tree, cap-depth span rep
 pass "issue-69 dedup pin: same argv in the same dir is still deduped" "$WTA" \
   "git checkout -- .; "'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(git checkout -- .)\\\\\\\"\\\"\""'
 
+# --- TASK-638: ref-source checkout/restore with a non-directory ancestor
+# --- inside the worktree, and step-0 reset --hard whose target tree would
+# --- overwrite an ignored file or directory on disk.
+R638="$TMP/r638"
+WT638="$TMP/wt638"
+WT638_CLEAN="$TMP/wt638-clean"
+REAL638="$TMP/real638"
+mkdir -p "$R638/sub" "$R638/old_dir" "$REAL638"
+echo ext > "$REAL638/q"
+git -C "$R638" init -q -b main >/dev/null 2>&1
+printf '*.log\nnode_modules/\nign_file\nign_dir/\n' > "$R638/.gitignore"
+echo base-p > "$R638/p"
+echo clean-f > "$R638/clean_f"
+echo s > "$R638/sub/s"
+echo old > "$R638/old_dir/f"
+git -C "$R638" add .gitignore p clean_f sub old_dir
+"${GIT[@]}" -C "$R638" commit -q -m init638
+
+git -C "$R638" checkout -q -b other
+rm "$R638/p"
+mkdir -p "$R638/p" "$R638/ign_p.log" "$R638/sym_p"
+echo other-pq > "$R638/p/q"
+echo other-ign > "$R638/ign_p.log/q"
+echo other-sym > "$R638/sym_p/q"
+git -C "$R638" add -f -A
+"${GIT[@]}" -C "$R638" commit -q -m other638
+
+git -C "$R638" checkout -q -b other_a main
+echo tracked-a > "$R638/a.log"
+git -C "$R638" add -f a.log
+"${GIT[@]}" -C "$R638" commit -q -m other_a
+
+git -C "$R638" checkout -q -b other_dir_over_file main
+mkdir -p "$R638/ign_file"
+echo c > "$R638/ign_file/child"
+git -C "$R638" add -f ign_file/child
+"${GIT[@]}" -C "$R638" commit -q -m other_dir_over_file
+
+git -C "$R638" checkout -q -b other_file_over_dir main
+echo now-file > "$R638/ign_dir"
+git -C "$R638" add -f ign_dir
+"${GIT[@]}" -C "$R638" commit -q -m other_file_over_dir
+
+git -C "$R638" checkout -q -b other_disjoint main
+echo d > "$R638/disjoint.txt"
+git -C "$R638" add disjoint.txt
+"${GIT[@]}" -C "$R638" commit -q -m other_disjoint
+
+git -C "$R638" checkout -q -b other_clean_swap main
+rm "$R638/clean_f" "$R638/old_dir/f"
+rmdir "$R638/old_dir"
+mkdir -p "$R638/clean_f"
+echo c > "$R638/clean_f/child"
+echo now-file > "$R638/old_dir"
+git -C "$R638" add -A
+"${GIT[@]}" -C "$R638" commit -q -m other_clean_swap
+
+git -C "$R638" checkout -q main
+echo edited-local > "$R638/p"
+echo ignored-local > "$R638/ign_p.log"
+ln -s "$REAL638" "$R638/sym_p"
+{ [ -z "$(git -C "$R638" status --porcelain --untracked-files=all --ignored=matching -- p/q)" ] \
+  && [ -z "$(git -C "$R638" ls-files -v -- p/q)" ]; } \
+  || { echo "FAIL [setup]: R638 p/q is not empty in status and ls-files"; exit 1; }
+
+"${GIT[@]}" -C "$R638" worktree add -q -b worktree-agent-t638 "$WT638" main >/dev/null 2>&1
+mkdir -p "$WT638/node_modules/pkg" "$WT638/ign_dir"
+echo nm > "$WT638/node_modules/pkg/index.js"
+echo secret-log > "$WT638/a.log"
+echo secret-file > "$WT638/ign_file"
+echo secret-dir > "$WT638/ign_dir/secret"
+[ -z "$(git -C "$WT638" status --porcelain --untracked-files=all)" ] \
+  || { echo "FAIL [setup]: WT638 is not porcelain-clean"; exit 1; }
+
+"${GIT[@]}" -C "$R638" worktree add -q -b worktree-agent-t638-clean "$WT638_CLEAN" main >/dev/null 2>&1
+mkdir -p "$WT638_CLEAN/node_modules/pkg"
+echo nm > "$WT638_CLEAN/node_modules/pkg/index.js"
+[ -z "$(git -C "$WT638_CLEAN" status --porcelain --untracked-files=all)" ] \
+  || { echo "FAIL [setup]: WT638_CLEAN is not porcelain-clean"; exit 1; }
+
+skill_cmd2_req() {  # command 2 with WT=$1 and REQ=$2
+  local blk
+  blk=$(printf '%s\n' "$SKILL_CMD2_TXT" \
+    | sed -e "s|^REQ=.*|REQ=$2|" \
+          -e "s|^WT=.*|WT='$1'|")
+  printf '%s' "$blk"
+}
+
+R638_HEAD=$(git -C "$R638" rev-parse HEAD)
+deny_cause "R638a: checkout other -- p/q (edited file ancestor) denies" "$R638" "git checkout other -- p/q" "not a directory"
+deny_cause "R638b: checkout other -- ign_p.log/q (ignored file ancestor) denies" "$R638" "git checkout other -- ign_p.log/q" "not a directory"
+deny_cause "R638c: restore --source=other -- p/q denies" "$R638" "git restore --source=other -- p/q" "not a directory"
+deny_cause "R638d: checkout other -- p/ (trailing slash) denies" "$R638" "git checkout other -- p/" "not a directory"
+deny_cause "R638e: checkout other -- p/. denies" "$R638" "git checkout other -- p/." "not a directory"
+deny_cause "R638f: checkout other -- p/sub/.. denies" "$R638" "git checkout other -- p/sub/.." "not a directory"
+deny_cause "R638g: checkout other -- :/p/q from sub denies" "$R638/sub" "git checkout other -- :/p/q" "not a directory"
+deny_cause "R638h: checkout other -- ':(top)p/q' from sub denies" "$R638/sub" "git checkout other -- ':(top)p/q'" "not a directory"
+deny_cause "R638i: checkout other -- sym_p/q (symlink-to-dir ancestor) denies" "$R638" "git checkout other -- sym_p/q" "not a directory"
+ask        "R638j: checkout other -- ':(icase)P/q' (opaque magic) asks" "$R638" "git checkout other -- ':(icase)P/q'"
+pass       "R638k: checkout HEAD -- p/q passes" "$R638" "git checkout HEAD -- p/q"
+pass       "R638l: checkout other -- sub/s (clean real dir) passes" "$R638" "git checkout other -- sub/s"
+
+deny_cause "R638m: step-0 reset other_a (ignored a.log) denies" "$R638" "$(skill_cmd2_req "$WT638" other_a)" "would overwrite an ignored"
+ask        "R638n: bare reset --hard other_a in WT638 asks" "$WT638" "git reset --hard other_a"
+deny_cause "R638o: step-0 reset other_dir_over_file (ignored file) denies" "$R638" "$(skill_cmd2_req "$WT638" other_dir_over_file)" "would overwrite an ignored"
+deny_cause "R638p: step-0 reset other_file_over_dir (ignored dir) denies" "$R638" "$(skill_cmd2_req "$WT638" other_file_over_dir)" "would overwrite an ignored"
+pass       "R638q: step-0 reset other_disjoint (node_modules untouched) passes" "$R638" "$(skill_cmd2_req "$WT638" other_disjoint)"
+pass       "R638r: step-0 reset other_clean_swap (clean tracked swaps) passes" "$R638" "$(skill_cmd2_req "$WT638_CLEAN" other_clean_swap)"
+pass       "R638s: bare reset --hard other_disjoint in WT638 passes" "$WT638" "git reset --hard other_disjoint"
+pass       "R638t: step-0 reset HEAD sha (same tree fast-path) passes" "$R638" "$(skill_cmd2_req "$WT638" "$R638_HEAD")"
+
 # --- the fixture repo is untouched: nothing destructive ever ran ---
 count=$((count + 1))
 if [ "$(cat "$REPO/f")" = base ] && [ -f "$WT_DIRTY/new-file" ] && [ "$(git -C "$REPO" rev-list --count HEAD)" = 2 ] \
