@@ -781,8 +781,6 @@ def _bind_stage(argv, state):
     ):
         items = []
         for t in argv[3:]:
-            if t == "do":
-                break
             if isinstance(t, str):
                 items.append(t)
         bind_loop_header(argv[0], argv[1], items, state)
@@ -1344,15 +1342,7 @@ def _main():
             or ctx.config_repointed
             or (runner.get("chdir") and eff_state.unknown)
         )
-        # Judged words read vars (TASK-603): a repeat under different bindings is a
-        # different judgment, so the leftover replay must re-judge it.
-        wkey = (
-            tuple(argv),
-            eff_state.cwd,
-            eff_state.unknown,
-            tuple(sorted(eff_state.env.items())),
-            tuple(sorted(eff_state.vars.items())),
-        )
+        wkey = eff_state.judgment_key(argv)
         if ctx.leftover_mode:
             if wkey in ctx.judged:
                 return
