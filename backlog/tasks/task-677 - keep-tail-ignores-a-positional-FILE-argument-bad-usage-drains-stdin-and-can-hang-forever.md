@@ -3,10 +3,11 @@ id: TASK-677
 title: >-
   keep-tail ignores a positional FILE argument - bad usage drains stdin and can
   hang forever
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - seyag
 created_date: '2027-01-01T21:33:00Z'
-updated_date: '2027-01-01T21:33:00Z'
+updated_date: '2027-01-02T00:22:00Z'
 labels: []
 dependencies: []
 priority: medium
