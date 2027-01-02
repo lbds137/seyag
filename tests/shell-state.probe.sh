@@ -2562,6 +2562,133 @@ check(
     ["$"],
 )
 
+# --- TASK-530: mapfile/readarray -C callbacks void tracked vars and env ---
+_, _t530_s = _walk_env("D=a; export GH_REPO=own/x; mapfile -c1 -C export arr")
+check(
+    "t530: mapfile -c1 -C export arr voids tracked D and GH_REPO",
+    (_t530_s.env.get("GH_REPO"), _t530_s.vars.get("D"), end_state('D=a; mapfile -c1 -C export arr; cd "$D"')),
+    ("$", None, (BASE, True)),
+)
+_t530_spellings = (
+    "mapfile -c1 -Cexport arr",
+    "mapfile -tC export arr",
+    "mapfile -tCexport arr",
+    "mapfile -C export arr",
+    "readarray -c1 -C export arr",
+    "readarray -Cexport arr",
+    "builtin mapfile -C export arr",
+    "command readarray -C export arr",
+)
+check(
+    "t530: mapfile/readarray -C option spellings void tracked D and GH_REPO",
+    [
+        (
+            _walk_env(f"D=a; export GH_REPO=own/x; {c}")[1].env.get("GH_REPO"),
+            _walk_env(f"D=a; export GH_REPO=own/x; {c}")[1].vars.get("D"),
+            end_state(f'D=a; {c}; cd "$D"'),
+        )
+        for c in _t530_spellings
+    ],
+    [("$", None, (BASE, True))] * len(_t530_spellings),
+)
+_t530_var_cases = (
+    'C=mapfile; D=a; $C -C export arr; cd "$D"',
+    'OPT=-C; D=a; mapfile "$OPT" export arr; cd "$D"',
+    'OPT=-C; D=a; mapfile "$OPT" export OPT; cd "$D"',
+    'OPT="-c1 -C"; D=a; mapfile $OPT export arr; cd "$D"',
+    'D=a; mapfile -"$F" export arr; cd "$D"',
+)
+check(
+    "t530: variable-held mapfile command/options void tracked D",
+    [end_state(c) for c in _t530_var_cases],
+    [(BASE, True)] * len(_t530_var_cases),
+)
+_t530_fail_r, _ = _walk_env('export GH_REPO=own/x; D=a; mapfile -c1 -C export arr || { probe; cd "$D"; }')
+check(
+    "t530: mapfile -C failure arm propagates voided GH_REPO and D",
+    (
+        [e.get("GH_REPO") for n, e, _ in _t530_fail_r if n == "probe"],
+        end_state('export GH_REPO=own/x; D=a; mapfile -c1 -C export arr || { probe; cd "$D"; }'),
+    ),
+    (["$"], (BASE, True)),
+)
+_t530_loop_r, _ = _walk_env("export GH_REPO=own/x; for i in 1 2; do probe; mapfile -c1 -C export arr; done")
+check(
+    "t530: mapfile -C inside for loop voids GH_REPO at loop entry",
+    [e.get("GH_REPO") for n, e, _ in _t530_loop_r if n == "probe"],
+    ["$"],
+)
+check(
+    "t530: mapfile -C inside for loop voids tracked V at loop entry",
+    git_recs("V=status; for i in 1 2; do git $V --hard; mapfile -c1 -C export arr; done"),
+    [{"V": None, "i": None}],
+)
+from shell_state import expand_vars as _t530_expand_vars
+_t530_saved_v = os.environ.get("V")
+os.environ["V"] = "status"
+try:
+    _t530_env_v = []
+    walk(
+        "for i in 1 2; do git $V --hard; mapfile -c1 -C export arr; done",
+        0,
+        State(BASE, payload_cwd=BASE),
+        Ctx(),
+        lambda a, s, _c: _t530_env_v.append((dict(s.vars), _t530_expand_vars("$V", s)))
+        if tuple(a) == ("git", "$V", "--hard")
+        else None,
+    )
+    check(
+        "t530: mapfile -C inside for loop masks env-only V via is_eval_like",
+        _t530_env_v,
+        [({"i": None, "V": None}, "$V")],
+    )
+finally:
+    if _t530_saved_v is None:
+        del os.environ["V"]
+    else:
+        os.environ["V"] = _t530_saved_v
+_t530_non_cb = (
+    "mapfile -dC arr",
+    "mapfile -d C arr",
+    "mapfile -d -C arr",
+    "mapfile arr -C export",
+    "mapfile -- -C arr",
+    "mapfile -c1 -t arr",
+    "readarray -n 5 arr",
+    'mapfile -c"$N" arr',
+    'mapfile -t "$ARR"',
+    "env mapfile -c1 -C export arr",
+)
+check(
+    "t530: non-callback mapfile/readarray forms preserve D and GH_REPO",
+    [
+        (
+            _walk_env(f"D=a; export GH_REPO=own/x; {c}")[1].env.get("GH_REPO"),
+            _walk_env(f"D=a; export GH_REPO=own/x; {c}")[1].vars.get("D"),
+            end_state(f'D=a; {c}; cd "$D"'),
+        )
+        for c in _t530_non_cb
+    ],
+    [("own/x", "a", (START + "/a", False))] * len(_t530_non_cb),
+)
+check(
+    "t530: re-assignment after mapfile -C is still tracked",
+    end_state('D=a; mapfile -c1 -C export arr; D=b; cd "$D"'),
+    (START + "/b", False),
+)
+
+# Carried low #1087 #3: multi-line case inside loop.
+check(
+    "t1087-low3: multi-line case inside loop nulls V on arm rebind",
+    git_recs("V=status; for i in 1 2; do case $x in\n  a) V=status;;\nesac; git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}, {"V": "status", "i": None}],
+)
+check(
+    "t1087-low3: multi-line case inside loop with unconditional V=status before git allows status",
+    git_recs("V=reset; for i in 1 2; do case $x in\n  a) V=log;;\nesac; V=status; git $V --hard; V=reset; done"),
+    [{"V": "status", "i": None}],
+)
+
 print("---")
 if failures:
     print(f"{failures} shell-state case(s) failed")

@@ -217,6 +217,55 @@ def _disable_vars(state):
             state.env[k] = "$"
 
 
+def _parse_mapfile_opts(args, state=None):
+    """Parse `mapfile`/`readarray` option words, returning `(arg_idx, has_callback)`.
+    When `state` is provided, option words are expanded via `expand_vars` first.
+    `has_callback` is True when `-C` appears as an option (separate, attached, or
+    clustered with other short options before `--` or the first non-option word),
+    when an option-position word carries an unresolvable `$`/`` ` `` before any
+    value-taking option consumes the rest of that word, or when a `$`-expanded
+    option-position word contains IFS whitespace and begins with `-`."""
+    i = 0
+    has_callback = False
+    while i < len(args):
+        raw = args[i]
+        opt = expand_vars(raw, state) if state is not None else raw
+        if _ifs_bearing(raw, opt) and opt.lstrip(" \t\n").startswith("-"):
+            has_callback = True
+            i += 1
+            break
+        if not (opt.startswith("-") and len(opt) > 1):
+            break
+        i += 1
+        if opt == "--":
+            break
+        for j, ch in enumerate(opt[1:], 1):
+            if ch == "C":
+                has_callback = True
+                if j == len(opt) - 1:
+                    i += 1
+                break
+            if ch in "dnOsuc":
+                if j == len(opt) - 1:
+                    i += 1
+                break
+            if ch in ("$", "`"):
+                has_callback = True
+                break
+    return i, has_callback
+
+
+def _is_mapfile_callback_argv(unwrapped, state=None):
+    """True when `unwrapped` invokes `mapfile`/`readarray` with a `-C` callback
+    (or an unresolvable / IFS-splitting option flag)."""
+    if not unwrapped:
+        return False
+    cmd = expand_vars(unwrapped[0], state) if state is not None else unwrapped[0]
+    if cmd not in ("mapfile", "readarray"):
+        return False
+    return _parse_mapfile_opts(strip_redirections(unwrapped[1:]), state)[1]
+
+
 def _track_vars(argv, state):
     words = strip_redirections(argv)
     if not words:
@@ -299,17 +348,7 @@ def _track_vars(argv, state):
             if _IDENT_RE.match(v):
                 state.vars[v] = None
     elif name in ("mapfile", "readarray"):
-        i = 0
-        while i < len(args) and args[i].startswith("-") and len(args[i]) > 1:
-            opt = args[i]
-            i += 1
-            if opt == "--":
-                break
-            for j, ch in enumerate(opt[1:], 1):
-                if ch in "dnOsuCc":
-                    if j == len(opt) - 1:
-                        i += 1
-                    break
+        i, _ = _parse_mapfile_opts(args, state)
         v = (args[i] if i < len(args) else "MAPFILE").split("[", 1)[0]
         if _IDENT_RE.match(v):
             state.vars[v] = None
@@ -349,14 +388,14 @@ def _track_vars(argv, state):
 
 
 def _is_voiding_cmd(argv, state, void_names):
-    """True when `argv` invokes a voiding builtin/function (directly, via
-    `builtin`/`command`, or via a tracked variable), or runs an unresolvable
-    command word while a `TRACKED_ENV` key is already present."""
+    """True when `argv` invokes a voiding builtin/function or `mapfile`/`readarray -C`
+    callback (directly, via `builtin`/`command`, or via a tracked variable), or runs
+    an unresolvable command word while a `TRACKED_ENV` key is already present."""
     unwrapped, info = unwrap_runners(argv)
     if not unwrapped or not (set(info["runners"]) <= _BUILTIN_RUNNERS):
         return False
     cmd = expand_vars(unwrapped[0], state)
-    if cmd in void_names:
+    if cmd in void_names or _is_mapfile_callback_argv(unwrapped, state):
         return True
     if ("$" in cmd or "`" in cmd) and any(k in state.env for k in TRACKED_ENV):
         return True
@@ -451,6 +490,8 @@ def _scan_env_writes(argvs, void_names, _depth=0, func_env=None, func_calls=None
                     )
                     exported_keys.update(i_exp)
                     unset_keys.update(i_unset)
+        elif _is_mapfile_callback_argv(unwrapped):
+            has_void = True
         elif name in ("export", "declare", "typeset"):
             is_decl = name in ("declare", "typeset")
             exporting = not is_decl
@@ -600,6 +641,7 @@ def _apply_loop_entry(
         var_ref_re=var_ref_re,
         builtin_runners=_BUILTIN_RUNNERS,
         state_factory=state_factory,
+        is_eval_like=_is_mapfile_callback_argv,
     )
     # Nulling not-taken and zero-iteration worlds (worlds + S + F + list_entry) is a deliberate fail-closed over-count.
     if rebinds:

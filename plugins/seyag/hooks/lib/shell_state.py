@@ -13,14 +13,17 @@ a one-item `for` list binds its name to the item when the walk can follow
 it, other lists and `select` leave it unknown), and exported values; each
 caller passes its own `run_command(argv, state, ctx)`.
 Known gap: directory moves inside `eval` (walked on a state copy), `source`/`.`
-scripts, and same-text function calls are not tracked in the outer state.
-After `eval`, `source`, `.`, or a same-text function call (including via
-`builtin`/`command` or a tracked variable, or an unresolvable command word
-when `TRACKED_ENV` is already set), tracked `state.vars` are nulled and
-already-tracked `TRACKED_ENV` entries in `state.env` are marked `"$"`
+scripts, same-text function calls, and `mapfile`/`readarray -C` callbacks (and
+newly exported `TRACKED_ENV` inside `-C` callbacks, which are not walked as
+inner commands like `source`/`.`) are not tracked in the outer state.
+After `eval`, `source`, `.`, a same-text function call, or `mapfile`/`readarray -C`
+(including via `builtin`/`command` or a tracked variable, or an unresolvable
+command word when `TRACKED_ENV` is already set), tracked `state.vars` are
+nulled and already-tracked `TRACKED_ENV` entries in `state.env` are marked `"$"`
 (unverifiable); `TRACKED_ENV` exports observed inside an `eval`/`source`/`.`
 inner walk propagate back as `"$"`; loop bodies containing a voiding command
-or `TRACKED_ENV` export/unset void `TRACKED_ENV` at loop entry. Pinned
+(including `mapfile`/`readarray -C`) or `TRACKED_ENV` export/unset void
+`TRACKED_ENV` and loop-entry rebinds at loop entry. Pinned
 directly by tests/shell-state.probe.sh and end-to-end by the guards' probes.
 """
 
@@ -624,6 +627,15 @@ def walk(
     _CASE_ABORT_OPS = frozenset((";", "&&", "||", "&", ";;", ";&", ";;&"))
 
     def _classify_case_after_in(tokens, op, *, skip_subject=False):
+        """Classify case state after `in` in `tokens` ending at `op`.
+
+        `skip_subject=True` skips the subject word right after `case` so a
+        subject spelled `in` is not mistaken for the keyword; when `tokens[0]`
+        is the `$(…)` placeholder left by a glued substitution subject, skip
+        both placeholder and suffix (`start = 2`). Once `in` is found, checks
+        in order: `op == ")"` -> `arm`; `op == "("` with no trailing `$` and
+        empty `after_in` -> `pat` with `pat_paren=True`; `after_in == ["esac"]`
+        with `op != ")"` -> `(None, False)` (immediately closed); else `pat`."""
         if skip_subject:
             start = 1
         elif tokens and tokens[0] == "$(…)":
@@ -751,7 +763,7 @@ def walk(
                 for frame in frames:
                     if frame[4] is not None:
                         func_calls.setdefault(frame[4], set()).add(called_func)
-        voided = _is_voiding_cmd(argv, w, void_names)
+        voided = _is_voiding_cmd(argv, before, void_names)
         if voided:
             _void_tracked(w)
             if called_func:
@@ -800,6 +812,7 @@ def walk(
         return matched
 
     def _walk_header_spans(words, in_worlds):
+        # Uses outer _approved deliberately (fail-closed over-block).
         for span in _take_matched(words, in_worlds):
             for w_in in in_worlds:
                 _walk_span(span, w_in, _approved)
@@ -1036,11 +1049,10 @@ def walk(
                     cs = None
                     case_pat_paren_op = False
                 if cs is None:
-                    if arm is not None:
-                        _exit_arm(arm, op)
-                    elif func_name is None and op in ("&&", "||"):
-                        F = [st.copy() for st in worlds]
-                    list_entry = _dedup([st.copy() for st in saved_list] + [st.copy() for st in worlds])
+                    _close_compound_popped(
+                        ([st.copy() for st in worlds], saved_list, arm, func_name, None),
+                        op,
+                    )
                 else:
                     frames.append(("case", [st.copy() for st in worlds], saved_list, arm, func_name, cs))
                 idx = len(piece)
