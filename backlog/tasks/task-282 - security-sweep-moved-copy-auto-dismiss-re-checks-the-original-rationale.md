@@ -1,9 +1,10 @@
 ---
 id: TASK-282
 title: 'security-sweep: moved-copy auto-dismiss re-checks the original rationale'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-29T07:01:15Z'
+updated_date: '2027-01-02T04:18:15Z'
 labels:
   - skills
   - security
@@ -24,6 +25,13 @@ Promote when: the next PR that touches skills/security-sweep.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 the moved-copy checks include "the original rationale holds at the new location, or the alert goes to the owner"
-- [ ] #2 the owner has ruled on narrowing the auto-dismiss rule, if it narrows it
+- [x] #1 the moved-copy checks include "the original rationale holds at the new location, or the alert goes to the owner"
+- [x] #2 the owner has ruled on narrowing the auto-dismiss rule, if it narrows it
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+- Owner approved 2027-01-01 20:39 EST (`"Yes, add the check (Recommended)"`), recorded in the maintainer's role handoff.
+- Added the fourth moved-copy check to `plugins/seyag/skills/security-sweep/SKILL.md` §2 verifying that the original dismissal's stated rationale (`dismissed_comment` or tracked evidence) still holds at the new location (otherwise, or if missing/unverifiable, the alert goes to the owner).
+<!-- SECTION:NOTES:END -->
