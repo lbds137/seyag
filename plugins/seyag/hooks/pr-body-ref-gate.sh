@@ -126,7 +126,9 @@
 #     (`--body-file -` stdin bodies included); the `-F body=@path` form, the
 #     substitution and inline-value ladders and rule 1's command-text scan
 #     still run (fail-open direction, never a block), and the required-flag
-#     pre-check falls back to its raw `CMD_JOINED` grep.
+#     pre-check falls back to its raw `CMD_JOINED` grep. The degraded bash-only
+#     fallback path does not cover quoted `-b`/`-F` flags or multi-space and
+#     line-continuation PR-write family tokens.
 #   - The `--body-file` / `-F` search masks quoted spans, `#` comments and
 #     heredoc bodies through shell_quotes.py, so a heredoc delimiter that lib
 #     does not recognize leaves its body as command text, and a flag spelled
@@ -244,6 +246,9 @@
 #     wrapped_command_strings does not yield shell-fed heredoc bodies, so
 #     find_body_file_flag never searches them (an inline `-b "…"` there is
 #     still caught by the pre-check's argv arm and the inline ladder).
+#
+#   - `sg GROUP 'cmd'` without `-c` is not treated as a wrapper (`sg` requires
+#     `-c` so `ast-grep`'s `sg scan`/`sg run` never match).
 #
 #   The bullets above are misses. The bullets BELOW are deliberate
 #   under-blocking — choices not to over-block. Append a new miss above this
@@ -579,6 +584,7 @@ $(printf '%s' "$CMD" | grep -obP -- "${GH_PR_CMD_PREFIX}(?:[^\n;&|]*[[:space:]])
 # back to raw CMD_JOINED when python3 is missing or exits nonzero.
 has_gh_pr_short_flag() {
   local masked rc
+  # Broad quote/backslash arms run only after the PR-write family pre-filter matched.
   case "$CMD" in
     *"-b"* | *"-F"* | *"'"* | *'"'* | *"\\"* ) ;;
     *) return 1 ;;
@@ -833,7 +839,7 @@ else
   # admit short-flag (`-b`/`-F`) PR writes, and those commands are rare so
   # nothing is added for an ordinary Bash call.
   case "$INPUT" in
-    *"--body"* | *"body="* | *"pr create"* | *"pr edit"* | *'pr\tcreate'* | *'pr\tedit'* | *"pr"$'\t'"create"* | *"pr"$'\t'"edit"*) ;;
+    *"--body"* | *"body="* | *"pr create"* | *"pr edit"* | *'pr\tcreate'* | *'pr\tedit'* | *"pr"$'\t'"create"* | *"pr"$'\t'"edit"* | *'pr  '*'create'* | *'pr  '*'edit'* | *'pr \\\n'*'create'* | *'pr\\\n'*'create'* | *'pr \\\n'*'edit'* | *'pr\\\n'*'edit'*) ;;
     *) exit 0 ;;
   esac
 
@@ -844,7 +850,7 @@ else
   EXTRA_COMMANDS="${SYG_PR_BODY_EXTRA_COMMANDS:-}"
   if [ -z "$EXTRA_COMMANDS" ]; then
     case "$INPUT" in
-      *"pr create"* | *"pr edit"* | *"gh api"* | *'pr\tcreate'* | *'pr\tedit'* | *'gh\tapi'* | *"pr"$'\t'"create"* | *"pr"$'\t'"edit"* | *"gh"$'\t'"api"*) ;;
+      *"pr create"* | *"pr edit"* | *"gh api"* | *'pr\tcreate'* | *'pr\tedit'* | *'gh\tapi'* | *"pr"$'\t'"create"* | *"pr"$'\t'"edit"* | *"gh"$'\t'"api"* | *'pr  '*'create'* | *'pr  '*'edit'* | *'gh  '*'api'* | *'pr \\\n'*'create'* | *'pr\\\n'*'create'* | *'pr \\\n'*'edit'* | *'pr\\\n'*'edit'* | *'gh \\\n'*'api'* | *'gh\\\n'*'api'*) ;;
       *) exit 0 ;;
     esac
   fi

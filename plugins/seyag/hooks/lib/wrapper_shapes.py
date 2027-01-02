@@ -221,6 +221,7 @@ def script_strings(argv):
     return []
 
 
+# `-newerXY` and `-D` are intentionally omitted.
 _FIND_VALUE_OPTS = frozenset((
     "-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename",
     "-regex", "-iregex", "-lname", "-ilname", "-type", "-xtype", "-perm",
@@ -252,3 +253,19 @@ def find_exec_argvs(argv):
                 found.append(inner)
         j += 1
     return found
+
+
+def extra_wrapper_strings(name, argv, recurse):
+    """Command strings carried by `su`, `runuser`, `sg`, `script`, or `find -exec`."""
+    if name in ("su", "runuser"):
+        return su_strings(argv)
+    if name == "sg":
+        return sg_strings(argv)
+    if name == "script":
+        return script_strings(argv)
+    if name == "find":
+        out = []
+        for inner in find_exec_argvs(argv):
+            out.extend(recurse([[inner]]))
+        return out
+    return ()

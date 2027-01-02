@@ -96,7 +96,7 @@ import functools
 import re
 import types
 
-from wrapper_shapes import echoed_text, find_exec_argvs, flock_strings, here_strings, is_shell_word, script_strings, sg_strings, source_strings, su_strings, unwrap_runuser
+from wrapper_shapes import echoed_text, extra_wrapper_strings, flock_strings, here_strings, is_shell_word, source_strings, unwrap_runuser
 
 
 def _scan_events(text, bash_words=False):
@@ -1629,8 +1629,10 @@ def _consume_bodies(text, openers, cursor, no_terminator_from, regions=None, exp
         if end is None:
             no_terminator_from[key] = cursor
             return cursor, False
-        if regions is not None: regions.append((cursor, end.end()))
-        if openers_out is not None: openers_out.append((match.start(), cursor, end.end()))
+        if regions is not None:
+            regions.append((cursor, end.end()))
+        if openers_out is not None:
+            openers_out.append((match.start(), cursor, end.end()))
         cursor = end.end()
     return cursor, True
 
@@ -2200,11 +2202,8 @@ def _wrapped_strings(pipelines, with_index=False):
                         break
                 if _reads_script_from_stdin(argv):
                     found.extend(here_strings(argv) + echoed_text(upstream))
-            elif name in ("su", "runuser"): found.extend(su_strings(argv))
-            elif name == "sg": found.extend(sg_strings(argv))
-            elif name == "script": found.extend(script_strings(argv))
-            elif name == "find":
-                for inner in find_exec_argvs(argv): found.extend(_wrapped_strings([[inner]]))
+            elif name in ("su", "runuser", "sg", "script", "find"):
+                found.extend(extra_wrapper_strings(name, argv, _wrapped_strings))
             elif name == "flock":
                 found.extend(flock_strings(argv))
             elif argv[:1] in (["source"], ["."]):
@@ -2550,8 +2549,11 @@ def unwrap_runners(argv):
         name = argv[0].rsplit("/", 1)[-1]
         if name == "runuser":
             tail = unwrap_runuser(argv)
-            if tail is None: break
-            info["runners"].append("runuser"); argv = tail; continue
+            if tail is None:
+                break
+            info["runners"].append("runuser")
+            argv = tail
+            continue
         if name in ("distrobox", "distrobox-enter"):
             rest = argv[1:] if name == "distrobox-enter" else argv[2:]
             if (name == "distrobox-enter" or argv[1:2] == ["enter"]) and "--" in rest:
@@ -3182,15 +3184,13 @@ def simple_commands(text):
     - a backslash-newline continues the same command (bash deletes the pair);
     - leading reserved words (`if`, `then`, `do`, `{`, `!`, `time [-p] [--]`,
       `function NAME`, …) are dropped, so argv[0] is the program;
-    - heredoc BODIES are data and are not split into commands
-      (`strip_heredoc_bodies`), EXCEPT when a command in the text is a shell
-      shell (`cat <<'EOF' | bash`, `bash <<'EOF'`, `sh -s <<EOF`): then only
-      attributed shell-fed bodies are split (unbalanced quotes neutralized from
-      that line on).
+    - heredoc BODIES are data (`strip_heredoc_bodies`), EXCEPT when a stdin
+      shell reads them (`cat <<'EOF' | bash`, `bash <<'EOF'`, `sh -s <<EOF`):
+      only attributed shell-fed bodies are split, with unclosed quotes neutralized.
     - the string argument of a wrapper (`bash -c`, `sh -c`, `zsh -c`, `eval`,
-      a `trap` action, `watch`'s joined arguments, also behind a runner such as `sudo`/`timeout`; a
-      here-string or an `echo … |` fed to a shell; `source`, `flock -c`; `wrapped_command_strings`) is split as
-      commands in its own right, recursively to `MAX_WRAPPER_DEPTH`.
+      a `trap` action, `watch`, also behind a runner such as `sudo`/`timeout`;
+      here-strings, `echo … |` to a shell, `source`, `flock -c`;
+      `wrapped_command_strings`) is split recursively to `MAX_WRAPPER_DEPTH`.
 
     An UNTERMINATED quote ends the scan where it opens (the `_words` rule):
     the commands before it are returned, the text after it is not.
@@ -3261,14 +3261,14 @@ def command_pipelines(text, body_spans=True, *, mark=None):
 
 
 def _command_pipelines_context(text, depth, body_spans=True, mark=None, inherited=False, out_marks=None):
-    # Heredoc-body regions and span offsets are shared with the span readers.
     raw = text  # `heredoc_body_spans` keeps reading quotes as written
     opener_triples = []
     body_free, heredoc_regions = _strip_heredoc(text, openers_out=opener_triples)
     offsets = substitution_span_offsets(text, heredoc_regions)
     pipelines = _pipelines_context(_tokens(body_free, with_context=True))
     if body_free != text and opener_triples and any(
-        _reads_script_from_stdin(c) or c[:1] in (["source"], ["."]) for p in pipelines for c, _ in p
+        _reads_script_from_stdin(c) or unwrap_runners(c)[0][:1] in (["source"], ["."])
+        for p in pipelines for c, _ in p
     ):
         from open_quote import select_heredoc_bodies  # it imports this module
         tok_text, text, heredoc_regions, kept = select_heredoc_bodies(text, opener_triples)

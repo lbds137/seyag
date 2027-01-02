@@ -1206,6 +1206,77 @@ _flat = [a for p in command_pipelines("{ cat <<'EOF' > notes.md; }; echo hi | ba
 report("command_pipelines: brace notes heredoc + unrelated echo|bash drops notes body",
        ['rm', '-rf', '/tmp/foo'] not in _flat, _flat, "no rm -rf /tmp/foo")
 
+# Round-2 attribution checks (TASK-544 M1, M2, M3, L6).
+_shared_eof = (
+    "cat > notes.md <<'EOF'\nrm -rf /tmp/notes\nEOF\n"
+    "bash <<'EOF'\necho \"$(rm -rf /tmp/real)\"\nEOF\n"
+)
+_st, _dropped = heredoc_scan_text(_shared_eof)
+report("heredoc_scan_text: shared EOF keeps first terminator so second body survives",
+       _dropped is False and "rm -rf /tmp/real" in _st and "rm -rf /tmp/notes" not in _st
+       and "rm -rf /tmp/real" in strip_heredoc_bodies(_st)
+       or (not _dropped and "rm -rf /tmp/real" in _st and "rm -rf /tmp/notes" not in _st
+           and "EOF\nbash <<'EOF'" in _st),
+       _st, "notes dropped, EOF terminator kept, bash <<'EOF' body intact")
+_flat = [a for p in command_pipelines(_shared_eof) for a in p]
+report("command_pipelines: shared EOF drops notes and keeps shell-fed body",
+       ['rm', '-rf', '/tmp/notes'] not in _flat and ['rm', '-rf', '/tmp/real'] in _flat,
+       _flat, "real kept, notes dropped")
+from shell_quotes import substitution_spans_matching
+report("substitution_spans_matching: shared EOF matches real and not notes",
+       substitution_spans_matching(_shared_eof, lambda s: "rm -rf /tmp/real" in s)
+       and not substitution_spans_matching(_shared_eof, lambda s: "rm -rf /tmp/notes" in s),
+       _shared_eof, "real matched, notes not matched")
+for _label, _inp, _want, _keep in (
+    ("M2 cat /tmp/s.sh | bash keeps body",
+     "cat <<'EOF' > /tmp/s.sh\nrm -rf /tmp/foo\nEOF\ncat /tmp/s.sh | bash\n",
+     ['rm', '-rf', '/tmp/foo'], True),
+    ("M2 cat /tmp/s.sh | tee /dev/null | sh -s keeps body",
+     "cat <<'EOF' > /tmp/s.sh\nrm -rf /tmp/foo\nEOF\ncat /tmp/s.sh | tee /dev/null | sh -s\n",
+     ['rm', '-rf', '/tmp/foo'], True),
+    ("M2 < /tmp/s.sh bash keeps body",
+     "cat <<'EOF' > /tmp/s.sh\nrm -rf /tmp/foo\nEOF\n< /tmp/s.sh bash\n",
+     ['rm', '-rf', '/tmp/foo'], True),
+    ("M2 cat /tmp/other.sh | bash drops notes body",
+     "cat <<'EOF' > /tmp/notes.md\nrm -rf /tmp/foo\nEOF\ncat /tmp/other.sh | bash\n",
+     ['rm', '-rf', '/tmp/foo'], False),
+    ("M3 diff <(...) bash drops body",
+     "diff <(cat <<'EOF'\nrm -rf /tmp/foo\nEOF\n) bash\n",
+     ['rm', '-rf', '/tmp/foo'], False),
+    ("M3 tee 2>/dev/null /tmp/s.sh keeps body",
+     "cat <<'EOF' | tee 2>/dev/null /tmp/s.sh\nrm -rf /tmp/foo\nEOF\nbash </tmp/s.sh\n",
+     ['rm', '-rf', '/tmp/foo'], True),
+    ("M3 cat>/tmp/s.sh mid-word redirect keeps body",
+     "cat <<'EOF' | cat>/tmp/s.sh\nrm -rf /tmp/foo\nEOF\nbash </tmp/s.sh\n",
+     ['rm', '-rf', '/tmp/foo'], True),
+    ("L6 env source <(cat <<'EOF') keeps body",
+     "env source <(cat <<'EOF'\nrm -rf /tmp/foo\nEOF\n)\n",
+     ['rm', '-rf', '/tmp/foo'], True),
+):
+    _flat = [a for p in command_pipelines(_inp) for a in p]
+    report("command_pipelines: " + _label, (_want in _flat) is _keep, _flat, f"keep={_keep} {_want}")
+
+# M3 parity check: _tokenize_with_spans tokens match shell_quotes._tokens once
+# `$(` and `<(` compound ops are split back into their two chars.
+from open_quote import _tokenize_with_spans
+from shell_quotes import _tokens as _sq_tokens
+for _p_inp in (
+    "echo $(ls)",
+    "diff <(cat a) b",
+    "a | b && c",
+    "{ x; } | y",
+    "echo hi 2>/dev/null",
+):
+    _got = []
+    for _k, _v, _s, _e in _tokenize_with_spans(_p_inp):
+        if _k == "op" and _v in ("$(", "<("):
+            _got.append(_v[0])
+            _got.append("(")
+        else:
+            _got.append(_v)
+    _want_t = _sq_tokens(_p_inp)
+    check_equal("tokenize_with_spans parity: " + _p_inp, _got, _want_t)
+
 # TASK-544 wrappers: su, sg, runuser, script, find -exec <shell> -c.
 for _label, _inp, _want in (
     ("su -c", "su -c 'rm -rf /x'", ['rm -rf /x']),
@@ -1230,15 +1301,13 @@ for _label, _inp, _want in (
     ("find -exec rm (not wrapped)", r"find . -exec rm -rf {} +", []),
 ):
     check_equal("wrapped_command_strings: " + _label, wrapped_command_strings(_inp), _want)
-check_equal(
-    "unwrap_runners: runuser -u alice -- rm -rf /x",
-    unwrap_runners(['runuser', '-u', 'alice', '--', 'rm', '-rf', '/x']),
-    (['rm', '-rf', '/x'], {'runners': ['runuser'], 'stdin': False, 'arg_file': False,
-                          'chdir': False, 'chdir_dir': None, 'fanout': False, 'watch_exec': False}),
-)
 
 # unwrap_runners — [label, argv, expected argv, expected info subset]
 UNWRAP_CASES = [
+    ('runuser -u alice --', ['runuser', '-u', 'alice', '--', 'rm', '-rf', '/x'], ['rm', '-rf', '/x'],
+     {'runners': ['runuser']}),
+    ('runuser -u alice without --', ['runuser', '-u', 'alice', 'rm', '-rf', '/x'], ['rm', '-rf', '/x'],
+     {'runners': ['runuser']}),
     ('assignments and sudo with a value', ['FOO=1', 'sudo', '-u', 'root', 'rm', 'x'], ['rm', 'x'], {}),
     ('timeout duration', ['timeout', '-s', 'KILL', '60', 'rm', 'x'], ['rm', 'x'], {}),
     ('nice -n value', ['nice', '-n', '5', 'rm', 'x'], ['rm', 'x'], {}),

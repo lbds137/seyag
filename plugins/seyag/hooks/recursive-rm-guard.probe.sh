@@ -158,6 +158,7 @@ run 2 "su root -c 'rm -rf /home/example/x'"
 run 2 "sg docker -c 'rm -rf /home/example/x'"
 run 2 "runuser -u alice -c 'rm -rf /home/example/x'"
 run 2 'runuser -u alice -- rm -rf /home/example/x'
+run 2 'runuser -u alice rm -rf /home/example/x'
 run 2 "script -q -c 'rm -rf /home/example/x' /dev/null"
 run 2 "script -qfec 'rm -rf /home/example/x' /dev/null"
 run 2 'find . -exec bash -c '\''rm -rf "$1"'\'' _ {} \;'
@@ -234,6 +235,12 @@ run 2 $'if true; then bash; fi <<\'EOF\'\nrm -rf /home/example/x\nEOF'
 run 0 $'{ cat <<\'EOF\' > notes.md; }; echo hi | bash\nrm -rf /home/example/x\nEOF'
 run 2 $'cat <<\'EOF\' >f.sh\nrm -rf /home/example/x\nEOF\nbash <f.sh'
 run 0 $'cat <<\'EOF\' >notes.md\nrm -rf /home/example/x\nEOF\nbash <other.sh'
+run 2 $'cat > notes.md <<\'EOF\'\nrm -rf /home/example/notes\nEOF\nbash <<\'EOF\'\necho "$(rm -rf /home/example/real)"\nEOF'
+run 2 $'cat <<\'EOF\' > /tmp/s.sh\nrm -rf /home/example/x\nEOF\ncat /tmp/s.sh | bash'
+run 2 $'cat <<\'EOF\' > /tmp/s.sh\nrm -rf /home/example/x\nEOF\ncat /tmp/s.sh | tee /dev/null | sh -s'
+run 2 $'cat <<\'EOF\' > /tmp/s.sh\nrm -rf /home/example/x\nEOF\n< /tmp/s.sh bash'
+run 0 $'cat <<\'EOF\' > /tmp/notes.md\nrm -rf /home/example/x\nEOF\ncat /tmp/other.sh | bash'
+run 0 $'diff <(cat <<\'EOF\'\nrm -rf /home/example/x\nEOF\n) bash'
 run 0 "sg scan -p 'rm -rf'"  # ast-grep, not a shell wrapper
 run 0 'find . -name -exec -print'
 run 0 'SYG_ALLOW_RM=1 find . -exec bash -c '\''rm -rf /home/example/x'\'' _ {} \;'

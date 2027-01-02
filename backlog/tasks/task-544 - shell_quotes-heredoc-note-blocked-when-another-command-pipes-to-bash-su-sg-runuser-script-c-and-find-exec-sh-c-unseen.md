@@ -6,7 +6,7 @@ title: >-
 status: Done
 assignee: []
 created_date: '2026-12-22T23:16:00Z'
-updated_date: '2027-01-02T06:25:19Z'
+updated_date: '2027-01-02T07:00:33Z'
 labels:
   - hooks
   - guards
@@ -63,4 +63,12 @@ Verification:
   - `pr-body-ref-gate` (`--since 7`, uncapped): before `30/20357` across 198 files -> after `30/20379` across 198 files; identical set of 30 blocked entries (0 new false blocks).
   - `recursive-rm-guard` (`--since 7 --max-calls 3000`): before `0/3000` across 7 files (`606s`, `~202 ms/cmd`) -> after `0/3000` across 6 files (`305s`, `~102 ms/cmd`); 0 new false blocks (capped because uncapped replay at ~100–200 ms/cmd across ~20k commands would take ~35–70 min each way).
 - `TASK-510` checked: already `Done` (`2026-12-29`, closed via TASK-146/152/154); no reopen needed.
+
+Round 2 (addressing Round-1 BLOCK findings M1–M3 and L1–L11; review rounds: 1):
+- Note on the 3000-command `recursive-rm-guard` replay above: it is a **sample** confirming 0 new false blocks in that sample; loosening coverage rests on the probe rows and `tests/shell_quotes_cases.py`.
+- M1: `select_heredoc_bodies` keeps dropped heredocs' terminator lines in `tok_text` so shared delimiters (`EOF`) cannot swallow a later shell-fed body (while keeping `data_regions` unchanged for span offsets).
+- M2: Rule 4 now collects `< file` redirects and `cat` operands from stage-0 stdin shells and every stage upstream of a stdin shell (`cat /tmp/s.sh | bash`, `cat /tmp/s.sh | tee /dev/null | sh -s`, `< /tmp/s.sh bash`).
+- M3 + L7: `_tokenize_with_spans` pops trailing `$`/`<`/`>` before `$(`/`<(` ops and documents why it stays in `open_quote.py`; `<(...)` saves/restores outer command state so `diff <(...) bash` stays one stage; `_extract_redirects` strips redirections before `tee` operand scanning and handles mid-word `>`/`>>`; `ps_pending` replaced by `cur_ps_kids`.
+- L1: moved `su`/`runuser`/`sg`/`script`/`find` dispatch into `wrapper_shapes.extra_wrapper_strings` and expanded packed single-line statements in `shell_quotes.py` (still 3350/3350).
+- L2–L5, L8–L10: moved and fixed `_PR_WRITE_RAW_RE` for JSON-escaped continuations (`\\\\\\n`) and widened bash pre-filters/family checks; documented degraded bash-only fallback and `sg` without `-c`; extracted `_gh_pr_write_tail`; fixed `tilde_ok` and single-quoted `'$X/f'` on `_argv_gh_body` fallback; unwrapped runners in `source`/`.` fast-path gates; added targeted regression tests and moved `runuser` into `UNWRAP_CASES`.
 <!-- SECTION:NOTES:END -->

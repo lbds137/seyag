@@ -70,6 +70,7 @@
 #   - Abbreviated runner flags (`sudo --chd=` / `-nD`, `parallel ::::+` / `--workd` / `--arg-f`,
 #     `env -iu` / `--un`, `xargs -0a`, `cp --sym`)
 #   - `parallel rm` combined with the cache-dir heuristic (`cache_only` / `stdin_cache`)
+#   - `sg GROUP 'cmd'` without `-c` (`sg` requires `-c` so `ast-grep`'s `sg scan`/`sg run` never match)
 #
 # Out of scope: an `rm -r` inside a script FILE the command runs (a `trap` cleanup in foo.sh);
 # the hook sees only the Bash tool command. Also not seen: a command inside a QUOTED

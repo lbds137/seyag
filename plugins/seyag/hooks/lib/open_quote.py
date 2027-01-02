@@ -24,6 +24,7 @@ from shell_quotes import (
     _strip_heredoc,
     command_pipelines,
     strip_heredoc_bodies,
+    strip_redirections,
     substitution_span_offsets,
     unwrap_runners,
 )
@@ -93,14 +94,29 @@ def _extract_redirects(argv):
                         dyn_r = True
                     else:
                         reads.add(_norm_path(tgt))
+                elif ">" in w and not w.startswith(">"):
+                    pos = w.find(">")
+                    prefix = w[:pos]
+                    if not (prefix.isdigit() and int(prefix) >= 2):
+                        rest = w[pos:]
+                        if rest.startswith((">>", ">|")):
+                            tgt = rest[2:]
+                        else:
+                            tgt = rest[1:]
+                        if tgt and not tgt.startswith("&"):
+                            if _is_dynamic(tgt):
+                                dyn_w = True
+                            else:
+                                writes.add(_norm_path(tgt))
         j += 1
-    # Check tee file targets.
+    # Check tee file targets after stripping redirections (e.g. `tee 2>/dev/null f`).
     unwrapped, _ = unwrap_runners(argv)
-    if unwrapped and unwrapped[0].rsplit("/", 1)[-1] == "tee":
+    clean = strip_redirections(unwrapped)
+    if clean and clean[0].rsplit("/", 1)[-1] == "tee":
         k = 1
         opts_done = False
-        while k < len(unwrapped):
-            a = unwrapped[k]
+        while k < len(clean):
+            a = clean[k]
             if not opts_done and a == "--":
                 opts_done = True
                 k += 1
@@ -111,9 +127,6 @@ def _extract_redirects(argv):
                 else:
                     k += 1
                 continue
-            if _OUT_REDIR_RE.match(a) or _IN_REDIR_RE.match(a) or a.startswith("<<"):
-                k += 1
-                continue
             if a == "-":
                 k += 1
                 continue
@@ -123,6 +136,30 @@ def _extract_redirects(argv):
                 writes.add(_norm_path(a))
             k += 1
     return writes, reads, dyn_w, dyn_r, has_stdin_op
+
+
+def _cat_read_files(argv):
+    """Return `(reads, has_dynamic_read)` for file operands of a `cat` command."""
+    unwrapped, _ = unwrap_runners(argv)
+    clean = strip_redirections(unwrapped)
+    if not clean or clean[0].rsplit("/", 1)[-1] != "cat":
+        return set(), False
+    reads = set()
+    dyn_r = False
+    opts_done = False
+    for a in clean[1:]:
+        if not opts_done and a == "--":
+            opts_done = True
+            continue
+        if not opts_done and a.startswith("-") and a != "-":
+            continue
+        if a == "-":
+            continue
+        if _is_dynamic(a):
+            dyn_r = True
+        else:
+            reads.add(_norm_path(a))
+    return reads, dyn_r
 
 
 def _neutralize_selected(raw, opener_triples, keep_flags):
@@ -155,7 +192,11 @@ def _is_source_cmd(argv):
 
 def _tokenize_with_spans(blanked):
     """Tokenize `blanked` (bodies replaced with spaces) into tokens and control ops,
-    preserving `(start, end)` offsets and noting `dq_subst` boundaries."""
+    preserving `(start, end)` offsets and noting `dq_subst` boundaries.
+
+    Kept in `open_quote.py` rather than `shell_quotes.py`: it needs `(start, end)`
+    offsets and `descend_dq=True` for `select_heredoc_bodies`, and `shell_quotes.py`
+    sits at its 3350-line ceiling in `.github/homes.toml`."""
     state = _ScanState(None, len(blanked))
     events = list(_scan(blanked, descend_dq=True, state=state))
     # Detect dq_subst/dq_arith_subst transitions via context stack tracking.
@@ -203,18 +244,27 @@ def _tokenize_with_spans(blanked):
             ):
                 flush()
             elif payload in _WORD_SEPARATORS and not redirect_amp:
-                flush()
                 op = payload
+                op_start = pos
                 end_pos = pos + 1
+                prev = char_at(k - 1) if payload == "(" else None
+                if payload == "(" and prev in ("$", "<", ">"):
+                    if started and value and value[-1] == prev and tok_end == pos:
+                        value.pop()
+                        if value:
+                            tok_end = pos - 1
+                        else:
+                            started, value, tok_start, tok_end = False, [], None, None
+                    op = "$(" if prev == "$" else "<("
+                    op_start = pos - 1
+                flush()
                 if payload == "|" and nxt in ("|", "&"):
                     op, k, end_pos = "|" + nxt, k + 1, pos + 2
                 elif payload == "&" and nxt == "&":
                     op, k, end_pos = "&&", k + 1, pos + 2
                 elif payload == ";" and nxt in (";", "&"):
                     op, k, end_pos = ";" + nxt, k + 1, pos + 2
-                if payload == "(" and char_at(k - 1) in ("<", ">"):
-                    op = "<("
-                out.append(("op", op, pos, end_pos))
+                out.append(("op", op, op_start, end_pos))
                 if payload == ")" and ctx[0] in ("dq_subst", "dq_arith_subst"):
                     prev_dq_depth = 0
             else:
@@ -235,8 +285,10 @@ def select_heredoc_bodies(raw, opener_triples):
     - when no body is shell-fed: `(None, raw, [(s, e), ...], False)`;
     - when >=1 body is shell-fed: `neutralized_raw` has unbalanced quotes
       neutralized in kept bodies only, `data_regions` holds ONLY the dropped
-      bodies' ranges, and `tok_text` is `neutralized_raw` with `data_regions`
-      deleted."""
+      bodies' ranges, and `tok_text` is `neutralized_raw` with dropped body
+      lines omitted while keeping their terminator lines so consumers that
+      re-strip heredocs cannot pair an earlier opener with a later shared
+      delimiter."""
     if not opener_triples:
         return None, raw, [], False
     all_regions = [(s, e) for _, s, e in opener_triples]
@@ -247,17 +299,17 @@ def select_heredoc_bodies(raw, opener_triples):
     # Each pipeline is a list of dicts: {argv, start, end}.
     pipelines = []
     cur_pipe = []
+    cur_ps_kids = []
     cur_words = []
     cur_start = None
     cur_end = None
     at_cmd_start = True
-    # Frames: [closer, pipe_start_idx, is_proc_subst, owner_pipe_idx, owner_cmd_idx]
+    # Frames: [closer, pipe_start_idx, is_proc_subst, saved_outer_state]
     frames = []
     # Map src_pipe_idx -> set of downstream dst_pipe_idx via piped compound/proc_subst.
     pipe_edges = {}
     # Map pipe_idx -> list of pipeline indices whose openers feed it via <(...).
     ps_children = {}
-    ps_pending = {}  # id(pipe_list) -> list of child pipeline indices
     closed_pipe_start = None
     piped = False
 
@@ -284,13 +336,13 @@ def select_heredoc_bodies(raw, opener_triples):
         at_cmd_start = True
 
     def finish_pipe():
-        nonlocal cur_pipe
+        nonlocal cur_pipe, cur_ps_kids
         flush_cmd()
         if cur_pipe:
             pidx = len(pipelines)
-            kids = ps_pending.pop(id(cur_pipe), None)
-            if kids:
-                ps_children.setdefault(pidx, []).extend(kids)
+            if cur_ps_kids:
+                ps_children.setdefault(pidx, []).extend(cur_ps_kids)
+                cur_ps_kids = []
             if closed_pipe_start is not None:
                 for tgt in range(closed_pipe_start, pidx):
                     pipe_edges.setdefault(pidx, set()).add(tgt)
@@ -301,27 +353,31 @@ def select_heredoc_bodies(raw, opener_triples):
 
     for kind, val, p_s, p_e in items + [("op", ";", len(raw), len(raw))]:
         if kind == "op":
+            if val == "<(":
+                # Save outer command intact so words after `)` stay in the same stage.
+                saved = (cur_pipe, cur_words, cur_start, cur_end, at_cmd_start, cur_ps_kids)
+                frames.append([")", len(pipelines), True, saved])
+                cur_pipe, cur_words, cur_start, cur_end, at_cmd_start, cur_ps_kids = (
+                    [], [], None, None, True, []
+                )
+                closed_pipe_start = None
+                continue
+            if val == ")" and frames and frames[-1][0] == ")" and frames[-1][2]:
+                finish_pipe()
+                _cl, p_start, _is_ps, saved = frames.pop()
+                cur_pipe, cur_words, cur_start, cur_end, at_cmd_start, cur_ps_kids = saved
+                cur_ps_kids.extend(range(p_start, len(pipelines)))
+                closed_pipe_start = None
+                continue
             flush_cmd()
-            if val in ("(", "$(", "<("):
-                is_ps = val == "<("
-                if is_ps:
-                    saved_pipe = cur_pipe
-                    cur_pipe = []
-                    frames.append([")", len(pipelines), True, saved_pipe])
-                else:
-                    frames.append([")", len(pipelines), False, None])
+            if val in ("(", "$("):
+                frames.append([")", len(pipelines), False, None])
                 closed_pipe_start = None
             elif val == ")":
                 pidx = finish_pipe()
                 if frames and frames[-1][0] == ")":
-                    _cl, p_start, is_ps, saved_pipe = frames.pop()
-                    if is_ps:
-                        cur_pipe = saved_pipe
-                        for src in range(p_start, len(pipelines)):
-                            ps_pending.setdefault(id(cur_pipe), []).append(src)
-                        closed_pipe_start = None
-                    else:
-                        closed_pipe_start = p_start
+                    _cl, p_start, _is_ps, _saved = frames.pop()
+                    closed_pipe_start = p_start
                 elif pidx is not None:
                     closed_pipe_start = None
                 piped = False
@@ -335,9 +391,7 @@ def select_heredoc_bodies(raw, opener_triples):
                 elif pidx is not None:
                     # Standard pipe: next stage joins the same pipeline.
                     cur_pipe = pipelines.pop()
-                    kids = ps_children.pop(pidx, None)
-                    if kids:
-                        ps_pending.setdefault(id(cur_pipe), []).extend(kids)
+                    cur_ps_kids = ps_children.pop(pidx, [])
                 closed_pipe_start = None
                 piped = True
             else:
@@ -386,20 +440,11 @@ def select_heredoc_bodies(raw, opener_triples):
     # Determine which pipelines contain a stdin-reading shell or source.
     shell_stages = {}  # pidx -> list of stage indices where _reads_script_from_stdin is True
     source_pipes = set()
-    # Rule 4: unattributed standalone stdin-reading shells (stage 0, no << or <<<).
-    read_files = set()
-    dyn_read = False
     for pidx, pipe in enumerate(pipelines):
         for sidx, stage in enumerate(pipe):
             argv = stage["argv"]
             if _reads_script_from_stdin(argv):
                 shell_stages.setdefault(pidx, []).append(sidx)
-                if sidx == 0 and pidx not in opener_pipe_set:
-                    _w, reads, _dw, dr, has_in = _extract_redirects(argv)
-                    if not has_in or reads or dr:
-                        if dr:
-                            dyn_read = True
-                        read_files.update(reads)
             if _is_source_cmd(argv):
                 source_pipes.add(pidx)
 
@@ -422,6 +467,29 @@ def select_heredoc_bodies(raw, opener_triples):
     for owner_pidx, children in ps_children.items():
         if owner_pidx in shell_stages or owner_pidx in source_pipes:
             feeds_shell.update(children)
+
+    # Rule 4: collect file reads from stage-0 stdin shells and every stage
+    # upstream of a stdin shell (including `cat FILE | bash` and compound pipes).
+    read_files = set()
+    dyn_read = False
+    for pidx, pipe in enumerate(pipelines):
+        sh_list = shell_stages.get(pidx)
+        max_sh = max(sh_list) if sh_list else -1
+        for sidx, stage in enumerate(pipe):
+            argv = stage["argv"]
+            if sidx == 0 and sh_list and 0 in sh_list and pidx not in opener_pipe_set:
+                _w, reads, _dw, dr, has_in = _extract_redirects(argv)
+                if not has_in or reads or dr:
+                    if dr:
+                        dyn_read = True
+                    read_files.update(reads)
+            elif (sidx < max_sh or pidx in feeds_shell) and (pidx not in opener_pipe_set or sidx != max_sh):
+                _w, reads, _dw, dr, _has_in = _extract_redirects(argv)
+                c_reads, c_dr = _cat_read_files(argv)
+                if dr or c_dr:
+                    dyn_read = True
+                read_files.update(reads)
+                read_files.update(c_reads)
 
     # Rule 4: match pipelines whose file writes feed an unattributed stdin shell.
     if read_files or dyn_read:
@@ -456,8 +524,10 @@ def select_heredoc_bodies(raw, opener_triples):
     pieces = []
     last = 0
     for s, e in data_regions:
+        cut = neutralized.rfind("\n", s, e)
+        drop_end = cut + 1 if cut >= 0 else s
         pieces.append(neutralized[last:s])
-        last = e
+        last = drop_end
     pieces.append(neutralized[last:])
     return "".join(pieces), neutralized, data_regions, True
 
@@ -498,7 +568,7 @@ def heredoc_scan_text(text):
     if _has_executed_heredoc_span(body_free):
         return neutralize_unbalanced_bodies(text), False
     if any(
-        _reads_script_from_stdin(c) or c[:1] in (["source"], ["."])
+        _reads_script_from_stdin(c) or _is_source_cmd(c)
         for p in command_pipelines(body_free, body_spans=False)
         for c in p
     ):
