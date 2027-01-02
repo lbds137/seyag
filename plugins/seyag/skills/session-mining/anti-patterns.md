@@ -15,3 +15,4 @@
 | Read the agent extract linearly | Marker-first |
 | Hand-write jq to answer a question about past sessions | session-log list or grep |
 | Mine procedures per session | One procedure miner over the whole window's stubs |
+| Treat a shipped row as permanently closed when the PR merges | Record `recheck_after` (+7d) and `signal`, then re-count in Step 0 (`closure-recheck.md`) |

@@ -1,11 +1,11 @@
 ---
 id: TASK-250
 title: session-mining re-checks a shipped closure before it stays closed
-status: In Progress
+status: Done
 assignee:
   - seyag
 created_date: '2026-11-26T11:20:00Z'
-updated_date: '2027-01-02T00:49:00Z'
+updated_date: '2027-01-02T00:52:00Z'
 labels:
   - skills
   - session-mining
@@ -24,8 +24,14 @@ Mechanism (generic, in the seyag:session-mining skill and any helper it uses): a
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The closure-row format has a re-check date and the original signal (query or count recipe)
-- [ ] #2 The mining procedure re-counts every row past its re-check date before new findings are reported
-- [ ] #3 A row whose rate did not drop materially reopens as "partial" with before/after rates in the run report
-- [ ] #4 The threshold for "materially" is stated in the skill with its reasoning
+- [x] #1 The closure-row format has a re-check date and the original signal (query or count recipe)
+- [x] #2 The mining procedure re-counts every row past its re-check date before new findings are reported
+- [x] #3 A row whose rate did not drop materially reopens as "partial" with before/after rates in the run report
+- [x] #4 The threshold for "materially" is stated in the skill with its reasoning
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Done 2027-01-01: added plugins/seyag/skills/session-mining/closure-recheck.md (closure-row format with shipped_at/recheck_after (+7d)/baseline/signal, Step 0 re-check procedure before new findings with sample-sufficiency floor, reopening as partial with before/after rates and tracking, and >= 75% rate-drop / <4-hit 0-hit threshold with reasoning); updated SKILL.md Step 0 and Step 4 (body 23626/24000, headroom 374, frontmatter unchanged), anti-patterns.md, and docs/skills.md. All 6 local checks passed (skill-body-cap, lines-check, docs-coverage, coupling-lint, homes-check, store-lint).
+<!-- SECTION:NOTES:END -->
