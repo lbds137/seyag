@@ -295,6 +295,190 @@ EOF")"
 block_case "16ap: Bash printf 3-word dynamic why-memory %s" \
   "$(jq_bash "printf '---\nwhy-memory: dynamic reason %s\n---\nbody\n' \"\$WHY\" > '$MEM/b29b.md'")"
 
+# --- 17. Round-2 coverage and edge cases (TASK-73) ----------------------------------
+printf '%s' "$FM_OK" >"$TMP/src_valid.md"
+printf '# Legacy\n\nno frontmatter\n' >"$MEM/legacy_no_fm.md"
+printf '# Memory index\n' >"$MEM/MEMORY.md"
+ln -s "$TMP/no-such-target" "$MEM/dangling_bad.md"
+ln -s "$TMP/no-such-target" "$MEM/dangling_ok.md"
+
+# M2: pushd / popd
+block_case "17a: Bash pushd into memory dir + plain write" \
+  "$(jq_bash "pushd '$MEM' >/dev/null && printf 'plain\n' > pd_bad.md && popd >/dev/null")"
+pass_case "17b: Bash pushd then popd returns outside memory dir" \
+  "$(jq_bash "pushd '$MEM' >/dev/null && popd >/dev/null && printf 'plain\n' > pop_ok.md")"
+pass_case "17c: Bash pushd into memory dir + valid frontmatter" \
+  "$(jq_bash "pushd '$MEM' >/dev/null && printf '---\nwhy-memory: pushd target reason\n---\nbody\n' > pd_ok.md && popd >/dev/null")"
+
+# M2: eval
+block_case "17d: Bash eval plain write" \
+  "$(jq_bash "eval \"printf 'plain\\n' > '$MEM/ev_bad.md'\"")"
+pass_case "17e: Bash eval valid frontmatter" \
+  "$(jq_bash "eval \"printf '---\\nwhy-memory: eval valid reason\\n---\\nbody\\n' > '$MEM/ev_ok.md'\"")"
+
+# M2: flock
+block_case "17f: Bash flock sh -c plain write" \
+  "$(jq_bash "flock '$TMP/lock' sh -c \"printf 'plain\\n' > '$MEM/fl_bad.md'\"")"
+pass_case "17g: Bash flock sh -c valid frontmatter" \
+  "$(jq_bash "flock '$TMP/lock' sh -c \"printf '---\\nwhy-memory: flock valid reason\\n---\\nbody\\n' > '$MEM/fl_ok.md'\"")"
+block_case "17f2: Bash flock -c plain write" \
+  "$(jq_bash "flock '$TMP/lock' -c \"printf 'plain\\n' > '$MEM/flc_bad.md'\"")"
+pass_case "17g2: Bash flock -c valid frontmatter" \
+  "$(jq_bash "flock '$TMP/lock' -c \"printf '---\\nwhy-memory: flock dash c reason\\n---\\nbody\\n' > '$MEM/flc_ok.md'\"")"
+
+# M2: sh -c
+block_case "17h: Bash sh -c plain write" \
+  "$(jq_bash "sh -c \"printf 'plain\\n' > '$MEM/sh_bad.md'\"")"
+pass_case "17i: Bash sh -c valid frontmatter" \
+  "$(jq_bash "sh -c \"printf '---\\nwhy-memory: sh valid reason\\n---\\nbody\\n' > '$MEM/sh_ok.md'\"")"
+
+# M2: here-strings (<<<)
+block_case "17j: Bash here-string plain write" \
+  "$(jq_bash "cat <<< 'plain' > '$MEM/hs_bad.md'")"
+pass_case "17k: Bash here-string valid frontmatter" \
+  "$(jq_bash "cat <<< \"---
+why-memory: here string reason
+---
+body\" > '$MEM/hs_ok.md'")"
+
+# M2: command groups ({ ...; } > f), including has_out
+block_case "17l: Bash command group plain write" \
+  "$(jq_bash "{ echo 'plain'; } > '$MEM/grp_bad.md'")"
+pass_case "17m: Bash command group valid frontmatter" \
+  "$(jq_bash "{ printf '---\nwhy-memory: group valid reason\n---\n'; echo 'body'; } > '$MEM/grp_ok.md'")"
+pass_case "17n: Bash command group inner stdout redirected away" \
+  "$(jq_bash "{ echo 'plain' > '$TMP/elsewhere/inner.md'; printf '---\nwhy-memory: inner redirected away\n---\n'; } > '$MEM/grp_hasout_ok.md'")"
+pass_case "17o: Bash command group inner unknown cmd redirected away" \
+  "$(jq_bash "{ curl -s https://example.invalid > '$TMP/elsewhere/inner2.md'; printf '---\nwhy-memory: inner unknown redirected\n---\n'; } > '$MEM/grp_hasout2_ok.md'")"
+
+# M2: command substitutions ($(...))
+block_case "17p: Bash command substitution plain write" \
+  "$(jq_bash "x=\$(printf 'plain\n' > '$MEM/cs_bad.md')")"
+pass_case "17q: Bash command substitution valid frontmatter" \
+  "$(jq_bash "x=\$(printf '---\nwhy-memory: cmdsub valid reason\n---\n' > '$MEM/cs_ok.md')")"
+
+# M2: &>, &>>, 2>, 2>>, >&file
+block_case "17r: Bash &> plain write" \
+  "$(jq_bash "printf 'plain\n' &> '$MEM/amp_bad.md'")"
+pass_case "17s: Bash &> valid frontmatter" \
+  "$(jq_bash "printf '---\nwhy-memory: ampredir valid reason\n---\n' &> '$MEM/amp_ok.md'")"
+block_case "17t: Bash &>> plain write" \
+  "$(jq_bash "printf 'plain\n' &>> '$MEM/ampapp_bad.md'")"
+pass_case "17u: Bash &>> valid frontmatter" \
+  "$(jq_bash "printf '---\nwhy-memory: ampappend valid reason\n---\n' &>> '$MEM/ampapp_ok.md'")"
+block_case "17v: Bash 2> new file" \
+  "$(jq_bash "printf 'plain\n' 2> '$MEM/err_bad.md'")"
+pass_case "17w: Bash 2> existing file" \
+  "$(jq_bash "printf 'plain\n' 2> '$MEM/existing.md'")"
+block_case "17x: Bash 2>> new file" \
+  "$(jq_bash "printf 'plain\n' 2>> '$MEM/errapp_bad.md'")"
+pass_case "17y: Bash 2>> existing file" \
+  "$(jq_bash "printf 'plain\n' 2>> '$MEM/existing.md'")"
+block_case "17z: Bash >&file plain write" \
+  "$(jq_bash "printf 'plain\n' >&'$MEM/ampgt_bad.md'")"
+pass_case "17aa: Bash >&file valid frontmatter" \
+  "$(jq_bash "printf '---\nwhy-memory: ampgt valid reason\n---\n' >&'$MEM/ampgt_ok.md'")"
+
+# M2: cp -T, --target-directory=, --target-directory DIR
+block_case "17ab: Bash cp -T plain" \
+  "$(jq_bash "cp -T '$TMP/src_plain.md' '$MEM/cpt_bad.md'")"
+pass_case "17ac: Bash cp -T valid frontmatter" \
+  "$(jq_bash "cp -T '$TMP/src_valid.md' '$MEM/cpt_ok.md'")"
+block_case "17ad: Bash cp --target-directory= plain" \
+  "$(jq_bash "cp --target-directory='$MEM' '$TMP/src_plain.md'")"
+pass_case "17ae: Bash cp --target-directory= valid frontmatter" \
+  "$(jq_bash "cp --target-directory='$MEM' '$TMP/src_valid.md'")"
+block_case "17af: Bash cp --target-directory DIR plain" \
+  "$(jq_bash "cp --target-directory '$MEM' '$TMP/src_plain.md'")"
+pass_case "17ag: Bash cp --target-directory DIR valid frontmatter" \
+  "$(jq_bash "cp --target-directory '$MEM' '$TMP/src_valid.md'")"
+
+# M2: single-item for binding + multi-item for fail-open
+block_case "17ah: Bash single-item for plain write" \
+  "$(jq_bash "for f in '$MEM/for_bad.md'; do printf 'plain\n' > \"\$f\"; done")"
+pass_case "17ai: Bash single-item for valid frontmatter" \
+  "$(jq_bash "for f in '$MEM/for_ok.md'; do printf '---\nwhy-memory: single for reason\n---\n' > \"\$f\"; done")"
+pass_case "17aj: Bash multi-item for fails open" \
+  "$(jq_bash "for f in '$MEM/for_m1.md' '$MEM/for_m2.md'; do printf 'plain\n' > \"\$f\"; done")"
+
+# M2: export and unset tracking
+block_case "17ak: Bash export var plain write" \
+  "$(jq_bash "export MF='$MEM/exp_bad.md'; printf 'plain\n' > \"\$MF\"")"
+pass_case "17al: Bash export var valid frontmatter" \
+  "$(jq_bash "export MF='$MEM/exp_ok.md'; printf '---\nwhy-memory: exported var reason\n---\n' > \"\$MF\"")"
+pass_case "17am: Bash unset var fails open" \
+  "$(jq_bash "export MF='$MEM/uns_ok.md'; unset MF; printf 'plain\n' > \"\$MF\"")"
+block_case "17an: Bash unset unrelated var keeps tracked target" \
+  "$(jq_bash "MF='$MEM/uns_other_bad.md'; unset OTHER; printf 'plain\n' > \"\$MF\"")"
+
+# L2: builtin redirects
+block_case "17ao: Bash cd redirect creates new memory file" \
+  "$(jq_bash "cd . > '$MEM/cd_bad.md'")"
+pass_case "17ap: Bash cd redirect to existing memory file" \
+  "$(jq_bash "cd . > '$MEM/existing.md'")"
+pass_case "17aq: Bash cd redirect evaluated with pre-cd cwd" \
+  "$(jq_bash "cd '$MEM' > '$TMP/elsewhere/pre_cd.md'")"
+
+# L3: touch
+block_case "17ar: Bash touch new memory file" \
+  "$(jq_bash "touch '$MEM/t_bad.md'")"
+block_case "17as: Bash touch -t timestamp new memory file" \
+  "$(jq_bash "touch -t 202601010000 '$MEM/t_opt_bad.md'")"
+block_case "17at: Bash touch --date= new memory file" \
+  "$(jq_bash "touch --date=\"2026-01-01\" '$MEM/t_date_bad.md'")"
+pass_case "17au: Bash touch existing memory file" \
+  "$(jq_bash "touch '$MEM/existing.md'")"
+pass_case "17av: Bash touch -c no-create" \
+  "$(jq_bash "touch -c '$MEM/t_nocreate.md'")"
+pass_case "17aw: Bash touch --no-create" \
+  "$(jq_bash "touch --no-create '$MEM/t_nocreate2.md'")"
+
+# L4: mv rename exemption
+pass_case "17ax: Bash mv rename existing memory file exempted" \
+  "$(jq_bash "mv '$MEM/legacy_no_fm.md' '$MEM/renamed_legacy.md'")"
+block_case "17ay: Bash mv from outside memory dir gated" \
+  "$(jq_bash "mv '$TMP/src_plain.md' '$MEM/ext_mv_bad.md'")"
+block_case "17az: Bash mv from MEMORY.md gated" \
+  "$(jq_bash "mv '$MEM/MEMORY.md' '$MEM/from_index.md'")"
+
+# L5: unquoted heredoc escaped chars
+pass_case "17ba: Bash unquoted heredoc escaped dollar passes" \
+  "$(jq_bash "cat > '$MEM/hd_esc_ok.md' <<EOF
+---
+why-memory: costs \\\$5 per month
+---
+body
+EOF")"
+block_case "17bb: Bash unquoted heredoc unescaped dynamic var blocks" \
+  "$(jq_bash "cat > '$MEM/hd_dyn_bad.md' <<EOF
+---
+why-memory: costs \$PRICE per month
+---
+body
+EOF")"
+
+# L6: echo -e with dynamic args
+pass_case "17bc: Bash echo -e static FM + dynamic body passes" \
+  "$(jq_bash "echo -e '---\nwhy-memory: echo dyn reason\n---\n' \"\$BODY\" > '$MEM/ed_ok.md'")"
+block_case "17bd: Bash echo -e dynamic why-memory blocks" \
+  "$(jq_bash "echo -e '---\nwhy-memory:' \"\$REASON\" '\n---' > '$MEM/ed_bad.md'")"
+
+# L7: fd != 1/2/& and <>
+block_case "17be: Bash fd 3> does not inherit stdout frontmatter" \
+  "$(jq_bash "printf -- '---\nwhy-memory: fd3 reason here\n---\n' 3> '$MEM/fd3_bad.md'")"
+block_case "17bf: Bash : 1<> new memory file blocks" \
+  "$(jq_bash ": 1<> '$MEM/rw_bad.md'")"
+pass_case "17bg: Bash printf 1<> valid frontmatter passes" \
+  "$(jq_bash "printf -- '---\nwhy-memory: rw reason here\n---\n' 1<> '$MEM/rw_ok.md'")"
+pass_case "17bh: Bash : 1<> existing memory file passes" \
+  "$(jq_bash ": 1<> '$MEM/existing.md'")"
+
+# L8: Write dangling symlink
+block_case "17bi: Write dangling symlink plain blocks" \
+  "$(jq_write "$MEM/dangling_bad.md" "$PLAIN")"
+pass_case "17bj: Write dangling symlink valid frontmatter passes" \
+  "$(jq_write "$MEM/dangling_ok.md" "$FM_OK")"
+
 # --- 14. Purpose canary: a hook that always allows must fail this probe ---------------
 if [ -z "${MRG_PROBE_HOOK:-}" ]; then
   mkdir -p "$TMP/stub"
