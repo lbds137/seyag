@@ -290,6 +290,7 @@ verdict() {
     SINCE="${6-2026-01-01T00:00:00Z}" \
     COMMENTS="repos/octo/widget/issues/7/comments?per_page=100" \
     ROUTE="$route" MODE="${SWITCH_IS-}" REASON="${REASON_IS-}" \
+    DIFF_OUTCOME="${DIFF_OUTCOME_IS-$([ "$route" = normal ] && echo clean || echo "")}" \
     GITHUB_OUTPUT="$tmp/out" GITHUB_STEP_SUMMARY="$tmp/summary" \
     bash -e "$tmp/verify.sh" >"$tmp/log" 2>&1
   rc=$?
@@ -386,6 +387,7 @@ dverdict() { # dverdict LABEL WANT_RC MESSAGE MODE(pass|block|missing|symlink|wr
   esac
   PATH="$tmp:$PATH" STUB_COMMENTS="$comments" GH_TOKEN=tok SINCE="2026-01-01T00:00:00Z" \
     COMMENTS="repos/octo/widget/issues/7/comments?per_page=100" \
+    DIFF_OUTCOME="${DIFF_OUTCOME_IS-clean}" \
     MARKS="$tmp/marks" SHA="$SHA" bash -e "$tmp/dispatched-verify.sh" >"$tmp/log" 2>&1
   local rc=$?
   [ "$rc" = 0 ] || rc=1

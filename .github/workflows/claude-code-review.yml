@@ -502,6 +502,10 @@ jobs:
       # classifies unreadable blobs as covered (unreadable-blob-only) or uncovered
       # (unreadable-blob-block). Patterns matching workflow files or review config are refused
       # at load time and never exclude or cover paths at filter time.
+      # Residual risk: an excluded file (for example under `vendor/**`) is omitted from the
+      # reviewer's diff even if first-party code loads or imports it. Repositories should only
+      # exclude vendored or generated files they accept skipping review on (or use `swept:`
+      # for unreadable blobs so they stay visible in the diff summary without hiding text).
       - name: Filter the review diff
         id: diff-filter
         if: (github.event_name == 'workflow_dispatch' || needs.review-route.outputs.route == 'normal')
@@ -552,6 +556,26 @@ jobs:
               sys.exit(1)
 
 
+          def sanitize_display_path(path):
+              out = []
+              for ch in path:
+                  if ch == "\r":
+                      out.append("\\r")
+                  elif ch == "\n":
+                      out.append("\\n")
+                  elif ch == "\t":
+                      out.append("\\t")
+                  elif ord(ch) < 32 or ord(ch) == 127:
+                      out.append(f"\\x{ord(ch):02x}")
+                  else:
+                      out.append(ch)
+              return "".join(out)
+
+
+          # Kept inline rather than reusing plugins/seyag/bin/change-class's compile_glob:
+          # the workflow runs before checkout trust (so it cannot import PR code) and supports
+          # root-less basename globs (such as *.min.js) at any depth alongside root-anchored
+          # slash patterns.
           def compile_glob(pattern, case_insensitive=False):
               out = []
               i = 0
@@ -573,27 +597,6 @@ jobs:
                   elif c == "?":
                       out.append("[^/]")
                       i += 1
-                  elif c == "[":
-                      j = i + 1
-                      neg = False
-                      if j < n and pattern[j] in ("!", "^"):
-                          neg = True
-                          j += 1
-                      if j < n and pattern[j] == "]":
-                          j += 1
-                      while j < n and pattern[j] != "]":
-                          j += 1
-                      if j >= n:
-                          out.append(re.escape("["))
-                          i += 1
-                      else:
-                          body = pattern[i + 1 + (1 if neg else 0):j]
-                          escaped = body.replace("\\", "\\\\")
-                          if neg:
-                              out.append("[^/" + escaped + "]")
-                          else:
-                              out.append("(?!/)" + "[" + escaped + "]")
-                          i = j + 1
                   else:
                       out.append(re.escape(c))
                       i += 1
@@ -651,11 +654,15 @@ jobs:
                   if (
                       not pat
                       or pat.startswith("/")
+                      or pat.endswith("/")
                       or pat.startswith("./")
                       or "//" in pat
                       or "\\" in pat
+                      or "[" in pat
+                      or "]" in pat
                       or any(ord(c) < 32 or ord(c) == 127 for c in pat)
                       or any(part in ("..", ".") for part in pat.split("/"))
+                      or any("**" in part and part != "**" for part in pat.split("/"))
                   ):
                       fail(f".github/review-excludes pattern '{pat}' is invalid")
                   rx = compile_glob(pat)
@@ -928,10 +935,6 @@ jobs:
                   else:
                       preamble = diff_bytes
 
-              if preamble and is_unreadable(preamble):
-                  has_uncovered_unreadable = True
-                  uncovered_unreadable.add("<preamble>")
-
               output_chunks = [preamble] if preamble else []
               excluded_section_count = 0
               excluded_paths = set()
@@ -939,6 +942,10 @@ jobs:
               uncovered_unreadable = set()
               has_covered_unreadable = False
               has_uncovered_unreadable = False
+
+              if preamble and is_unreadable(preamble):
+                  has_uncovered_unreadable = True
+                  uncovered_unreadable.add("<preamble>")
 
               for sec in sections:
                   paths, unparseable = parse_section_paths(sec)
@@ -997,16 +1004,19 @@ jobs:
               excluded_list = sorted(excluded_paths)
               covered_list = sorted(covered_unreadable)
               uncovered_list = sorted(uncovered_unreadable)
+              excluded_display = [sanitize_display_path(p) for p in excluded_list]
+              covered_display = [sanitize_display_path(p) for p in covered_list]
+              uncovered_display = [sanitize_display_path(p) for p in uncovered_list]
 
               with open(EXCL_OUT, "w", encoding="utf-8") as f:
-                  if excluded_list:
-                      f.write("\n".join(excluded_list) + "\n")
+                  if excluded_display:
+                      f.write("\n".join(excluded_display) + "\n")
 
               summary_lines = [
                   f"outcome: {outcome}",
-                  f"excluded ({len(excluded_list)}): {', '.join(excluded_list) if excluded_list else 'none'}",
-                  f"covered unreadable ({len(covered_list)}): {', '.join(covered_list) if covered_list else 'none'}",
-                  f"uncovered unreadable ({len(uncovered_list)}): {', '.join(uncovered_list) if uncovered_list else 'none'}",
+                  f"excluded ({len(excluded_display)}): {', '.join(excluded_display) if excluded_display else 'none'}",
+                  f"covered unreadable ({len(covered_display)}): {', '.join(covered_display) if covered_display else 'none'}",
+                  f"uncovered unreadable ({len(uncovered_display)}): {', '.join(uncovered_display) if uncovered_display else 'none'}",
               ]
               with open(SUMMARY_OUT, "w", encoding="utf-8") as f:
                   f.write("\n".join(summary_lines) + "\n")
@@ -1707,8 +1717,14 @@ jobs:
           if [ -z "$fresh" ]; then
             echo "::error::claude-review completed without posting a comment (no matching claude[bot] comment since $SINCE). Re-run all jobs of this run (re-running only the failed one starts no new review when the default branch's copy did the review)."; exit 1
           elif grep -qE "^VERDICT: PASS ${sha}[[:space:]]*\$" <<< "$fresh"; then
-            if [ "${DIFF_OUTCOME:-clean}" = "unreadable-blob-block" ]; then
-              echo "::error::The diff contains an unreadable blob that is neither excluded nor recorded as swept; verdict stays BLOCK."; exit 1
+            if [ "$ROUTE" = normal ]; then
+              case "$DIFF_OUTCOME" in
+                clean|unreadable-blob-only) ;;
+                unreadable-blob-block)
+                  echo "::error::The diff contains an unreadable blob that is neither excluded nor recorded as swept; verdict stays BLOCK."; exit 1 ;;
+                *)
+                  echo "::error::Unexpected or missing diff-filter outcome '${DIFF_OUTCOME}'; failing closed."; exit 1 ;;
+              esac
             fi
             echo "Review of $sha passed."
           else
@@ -1753,9 +1769,13 @@ jobs:
           if [ -z "$fresh" ]; then
             echo "::error::Dispatched review completed without posting the approved review comment (no matching claude[bot] comment since $SINCE). Re-run all jobs of the pull request's run."; exit 1
           elif grep -qE "^VERDICT: PASS ${sha}[[:space:]]*\$" <<< "$fresh"; then
-            if [ "${DIFF_OUTCOME:-clean}" = "unreadable-blob-block" ]; then
-              echo "::error::The diff contains an unreadable blob that is neither excluded nor recorded as swept; verdict stays BLOCK."; exit 1
-            fi
+            case "$DIFF_OUTCOME" in
+              clean|unreadable-blob-only) ;;
+              unreadable-blob-block)
+                echo "::error::The diff contains an unreadable blob that is neither excluded nor recorded as swept; verdict stays BLOCK."; exit 1 ;;
+              *)
+                echo "::error::Unexpected or missing diff-filter outcome '${DIFF_OUTCOME}'; failing closed."; exit 1 ;;
+            esac
             echo "Dispatched review of $sha passed."
           else
             echo "::error::No VERDICT line naming $sha in this run's posted review, so this review can't gate a merge. Re-run all jobs of the pull request's run."; exit 1
