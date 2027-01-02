@@ -1529,6 +1529,47 @@ check(
     git_recs("V=log; for i in 1 2; do V=status && if :; then :; fi; git $V --hard; V=reset; done"),
     [{"V": "status", "i": None}],
 )
+check(
+    "t674: brace group followed by || keeps post-group worlds",
+    git_recs("V=status; { V=reset; false; } || git $V --hard"),
+    [{"V": "status"}, {"V": "reset"}],
+)
+check(
+    "t674: if compound followed by || keeps post-compound worlds",
+    git_recs("V=status; if :; then V=reset; false; fi || git $V --hard"),
+    [{"V": "status"}, {"V": "reset"}],
+)
+check(
+    "t674: for loop followed by || keeps post-loop worlds",
+    git_recs("V=status; for i in 1; do V=reset; false; done || git $V --hard"),
+    [{"V": "status", "i": "1"}, {"V": "reset", "i": "1"}],
+)
+check(
+    "t674: case compound followed by || keeps post-compound worlds",
+    git_recs("V=status; case x in x) V=reset; false ;; esac || git $V --hard"),
+    [{"V": "status"}, {"V": "reset"}],
+)
+# Bash prints status here; walk conservatively merges entry + worlds for non-subst (, preserving pre-PR behavior.
+check(
+    "t674: subshell followed by || keeps conservative post-subshell worlds",
+    git_recs("V=status; ( V=reset; false ) || git $V --hard"),
+    [{"V": "status"}, {"V": "reset"}],
+)
+check(
+    "t674: backgrounded list after if compound forks worlds at the use",
+    git_recs("V=log; for i in 1 2; do V=status && if :; then :; fi && : & git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}, {"V": "status", "i": None}],
+)
+check(
+    "t674: backgrounded list of subshells forks worlds at the use",
+    git_recs("V=log; for i in 1 2; do (V=status) && (V=other) & git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}, {"V": "status", "i": None}, {"V": "other", "i": None}],
+)
+check(
+    "t674: nested if closer inside backgrounded group forks worlds at the use",
+    git_recs("V=log; for i in 1 2; do { if :; then V=status; fi; } & git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}, {"V": "status", "i": None}],
+)
 # A nested loop opener directly after a `{`/`else`/`elif` frame word (same
 # piece, no operator between) must not truncate the outer body scan: the
 # frame word is retained and `head` stays true across it, so the nested

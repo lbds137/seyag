@@ -1289,7 +1289,7 @@ ask  "t662-bypass-subshell-asks: a subshell assignment before the use does not h
 # a `}` pop must not drop the group from the open and-or list a trailing
 # `&` backgrounds.
 # Withheld ask shapes (pinning one now would pin a guard miss as ok — the
-# N4 convention; waits on the walk's world forking and carries a
+# N4 convention; it waits on the walk's world forking and carries a
 # `: flips when fixed` marker on its walk-probe pin):
 # - the braced and-or arm (TASK-672: flips when fixed).
 ask  "t662-nested-loop-asks: an assignment in a nested loop body does not hide the rebind" "$REPO" 'V=main; for i in 1 2; do while false; do V=status; done; git $V --hard; V=reset; done'
@@ -1312,6 +1312,15 @@ ask  "t674-amp-space: a spaced &> redirect after a backgrounded group does not h
 ask  "t674-dup-space: a spaced fd-dup redirect after a backgrounded group does not hide the rebind" "$REPO" 'V=log; for i in 1 2; do { V=status; } 2>& 1 & git $V --hard; V=reset; done'
 pass "t674-neg-redir: a plain redirected group does not falsely fork" "$REPO" 'V=reset; for i in 1 2; do { V=status; } >/dev/null; git $V --hard; V=reset; done'
 pass "t674-neg-list: a non-backgrounded compound and-or list does not falsely fork" "$REPO" 'V=reset; for i in 1 2; do V=status && { :; }; git $V --hard; V=reset; done'
+ask  "t674-brace-or: brace group followed by || keeps post-group worlds" "$REPO" 'V=status; { V=reset; false; } || git $V --hard'
+ask  "t674-if-or: if compound followed by || keeps post-compound worlds" "$REPO" 'V=status; if :; then V=reset; false; fi || git $V --hard'
+ask  "t674-for-or: for loop followed by || keeps post-loop worlds" "$REPO" 'V=status; for i in 1; do V=reset; false; done || git $V --hard'
+ask  "t674-case-or: case compound followed by || keeps post-compound worlds" "$REPO" 'V=status; case x in x) V=reset; false ;; esac || git $V --hard'
+# Conservative merge: in bash a subshell does not leak V=reset; walk keeps entry+worlds (pre-PR behavior).
+ask  "t674-sub-or: subshell followed by || keeps conservative post-subshell worlds" "$REPO" 'V=status; ( V=reset; false ) || git $V --hard'
+ask  "t674-if-and-bg: backgrounded list after if compound does not hide the rebind" "$REPO" 'V=log; for i in 1 2; do V=status && if :; then :; fi && : & git $V --hard; V=reset; done'
+ask  "t674-sub-and-bg: backgrounded list of subshells does not hide the rebind" "$REPO" 'V=log; for i in 1 2; do (V=status) && (V=other) & git $V --hard; V=reset; done'
+ask  "t674-nested-if-bg: nested if closer inside backgrounded group does not hide the rebind" "$REPO" 'V=log; for i in 1 2; do { if :; then V=status; fi; } & git $V --hard; V=reset; done'
 # A nested loop opener directly after a `{`/`else`/`elif` frame word must not
 # truncate the outer body scan: the rebind after the nested loop closes has
 # to land, or the hook stays silent where bash really rebinds.
