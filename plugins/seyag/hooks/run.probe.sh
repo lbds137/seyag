@@ -15,6 +15,7 @@
 #      a missing registry, an unknown profile or a broken resolver fails toward on
 #   8. event mode (run.sh --event <Event>): matcher selection, parallel runs, and
 #      the merge of blocks, context, systemMessage and stderr in hooks.json order
+#      (8f forces the plain-C locale fallback and asserts strict UTF-8 JSON)
 #   9. stdin contract: every skip path drains the caller's pipe (a >64KB payload
 #      makes a non-draining exit deterministic), and the exec path consumes
 # Uses throwaway fake hooks placed next to run.sh in temp copies, so the real
@@ -1549,6 +1550,214 @@ if [ "$(id -u)" != 0 ]; then
   done
   chmod -R u+w "$TMP"/wk-full.* 2>/dev/null
 fi
+
+# --- 8f. plain-C locale fallback: cut multibyte text stays valid UTF-8 JSON ---
+# Under syg_c_locale's plain-C fallback, bash ${x:0:N} cuts UTF-8 mid-character
+# (e.g. 'héllo' -> 'h' + 0xc3). Verify that jq --arg/--rawfile and agy_adapter.py
+# replace dangling bytes with U+FFFD so emitted JSON stays strictly valid UTF-8
+# and guard decisions are preserved (TASK-377).
+PC_HOOKS="$TMP/plain-c/hooks"
+mkdir -p "$PC_HOOKS/lib" "$TMP/plain-c/out"
+cp "$SCRIPT_DIR/lib/components.sh" "$PC_HOOKS/lib/components.sh"
+cp "$SCRIPT_DIR/lib/agy_adapter.py" "$PC_HOOKS/lib/agy_adapter.py"
+cp "$SCRIPT_DIR/route-check.sh" "$PC_HOOKS/route-check.sh"
+cp "$SCRIPT_DIR/dispatch-spec-ledger-gate.sh" "$PC_HOOKS/dispatch-spec-ledger-gate.sh"
+sed 's/for c in C\.UTF-8 C\.utf8;/for c in __syg_no_such_locale__;/' "$SCRIPT_DIR/run.sh" > "$PC_HOOKS/run.sh"
+if grep -Fq '__syg_no_such_locale__' "$PC_HOOKS/run.sh"; then
+  echo "ok   : plain-C: forced fallback rewrite matched syg_c_locale"
+else
+  echo "FAIL : plain-C: forced fallback rewrite did not match run.sh"
+  fail=1
+fi
+cat > "$PC_HOOKS/loc-check.sh" <<'EOF'
+#!/bin/bash
+cat >/dev/null
+e=$'\xc3\xa9'
+printf 'LC_ALL=%s|LEN=%s\n' "${LC_ALL-unset}" "${#e}"
+EOF
+cat > "$PC_HOOKS/cut-ask.sh" <<'EOF'
+#!/bin/bash
+cat >/dev/null
+x="héllo"
+jq -nc --arg r "ask: ${x:0:2}" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"ask",permissionDecisionReason:$r}}'
+EOF
+cat > "$PC_HOOKS/cut-stderr.sh" <<'EOF'
+#!/bin/bash
+cat >/dev/null
+x="héllo"
+printf 'blocked stderr: %s\n' "${x:0:2}" >&2
+exit 2
+EOF
+cat > "$PC_HOOKS/cut-json.sh" <<'EOF'
+#!/bin/bash
+cat >/dev/null
+x="héllo"
+jq -nc --arg r "blocked json: ${x:0:2}" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}'
+EOF
+cat > "$PC_HOOKS/cut-raw-json.sh" <<'EOF'
+#!/bin/bash
+cat >/dev/null
+x="héllo"
+printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"raw deny: %s"}}\n' "${x:0:2}"
+EOF
+chmod +x "$PC_HOOKS/run.sh" "$PC_HOOKS/loc-check.sh" "$PC_HOOKS/cut-ask.sh" \
+  "$PC_HOOKS/cut-stderr.sh" "$PC_HOOKS/cut-json.sh" "$PC_HOOKS/cut-raw-json.sh" \
+  "$PC_HOOKS/route-check.sh" "$PC_HOOKS/dispatch-spec-ledger-gate.sh"
+cat > "$PC_HOOKS/components.tsv" <<'EOF'
+loc-check	stubs
+cut-ask	stubs
+cut-stderr	stubs
+cut-json	stubs
+cut-raw-json	stubs
+route-check	stubs
+dispatch-spec-ledger-gate	stubs
+@profile	full	session stubs
+EOF
+cat > "$PC_HOOKS/events.json" <<'EOF'
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {"type": "command", "command": "\"hooks/run.sh\" cut-stderr"},
+          {"type": "command", "command": "\"hooks/run.sh\" cut-json"},
+          {"type": "command", "command": "\"hooks/run.sh\" cut-raw-json"}
+        ]
+      },
+      {
+        "matcher": "Agent",
+        "hooks": [
+          {"type": "command", "command": "\"hooks/run.sh\" dispatch-spec-ledger-gate"}
+        ]
+      }
+    ]
+  }
+}
+EOF
+
+pc_run() { # $1 out-prefix, $2 payload, $3.. env assignments then run.sh args
+  local prefix=$1 payload=$2
+  shift 2
+  local -a set=()
+  while [[ "${1:-}" == *=* ]]; do set+=("$1"); shift; done
+  printf '%s' "$payload" | env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED \
+    -u SYG_ROLE_HEADLESS -u SYG_PROFILE -u SYG_ENABLE -u SYG_DISABLE -u SYG_FAIL_CLOSED_HOOKS \
+    -u SYG_ROUTE_REQUIRED -u SYG_ROUTE_MARKER_FILE -u SYG_ROUTE_MARKER_FIELD \
+    -u SYG_ROUTE_CHECK_CMD -u SYG_ROUTE_CHECK_OK -u SYG_DISPATCH_SPEC_RE -u SYG_DISPATCH_SPEC_INLINE \
+    SYG_CONFIG=0 HOME="$TMP/home" CLAUDE_PROJECT_DIR="$TMP/proj-without" \
+    "${set[@]+"${set[@]}"}" bash "$PC_HOOKS/run.sh" "$@" \
+    >"$TMP/plain-c/out/$prefix.out" 2>"$TMP/plain-c/out/$prefix.err"
+  PCRC=$?
+}
+
+pc_check_text() { # $1 label, $2 want-rc, $3 got-rc, $4 file, $5.. required substrings
+  local label=$1 want=$2 got=$3 file=$4
+  shift 4
+  if [ "$got" != "$want" ]; then
+    echo "FAIL [rc $got want $want]: $label"
+    fail=1
+    return
+  fi
+  if python3 -I -B -c '
+import sys
+b = open(sys.argv[1], "rb").read()
+s = b.decode("utf-8")
+missing = [w for w in sys.argv[2:] if w not in s]
+if missing:
+    sys.stderr.write("missing: " + repr(missing) + " in " + repr(s) + "\n")
+    sys.exit(1)
+' "$file" "$@" 2>"$TMP/plain-c/out/check.err"; then
+    echo "ok   [$got]: $label"
+  else
+    echo "FAIL [utf8/text $(cat "$TMP/plain-c/out/check.err")]: $label"
+    fail=1
+  fi
+}
+
+pc_check_json() { # $1 label, $2 want-rc, $3 got-rc, $4 file, $5 expr-kind, $6.. required substrings
+  local label=$1 want=$2 got=$3 file=$4 kind=$5
+  shift 5
+  if [ "$got" != "$want" ]; then
+    echo "FAIL [rc $got want $want]: $label"
+    fail=1
+    return
+  fi
+  if python3 -I -B -c '
+import json, sys
+b = open(sys.argv[1], "rb").read()
+s = b.decode("utf-8")
+d = json.loads(s)
+kind = sys.argv[2]
+needles = sys.argv[3:]
+if kind == "ask":
+    hso = d["hookSpecificOutput"]
+    assert hso["permissionDecision"] == "ask", hso
+    target = hso["permissionDecisionReason"]
+elif kind == "agy-deny":
+    assert d["decision"] == "deny", d
+    target = d["reason"]
+elif kind == "route":
+    assert "additionalContext" in d["hookSpecificOutput"], d
+    target = d["systemMessage"] + "\n" + d["hookSpecificOutput"]["additionalContext"]
+else:
+    raise AssertionError("unknown kind: " + kind)
+missing = [w for w in needles if w not in target]
+if missing:
+    sys.stderr.write("missing: " + repr(missing) + " in " + repr(target) + "\n")
+    sys.exit(1)
+' "$file" "$kind" "$@" 2>"$TMP/plain-c/out/check.err"; then
+    echo "ok   [$got]: $label"
+  else
+    echo "FAIL [utf8/json $(cat "$TMP/plain-c/out/check.err")]: $label"
+    fail=1
+  fi
+}
+
+PC_BASH_PAYLOAD='{"tool_name":"Bash","tool_input":{"command":"echo hi"}}'
+PC_AGY_PAYLOAD='{"hookEventName":"PreToolUse","toolCall":{"name":"run_command","args":{"CommandLine":"echo hi"}}}'
+PC_UFFFD=$(python3 -I -B -c 'print("\ufffd", end="")')
+
+# Control: prove syg_c_locale actually fell back to plain C (2 bytes for 'é').
+pc_run loc "$PC_BASH_PAYLOAD" loc-check
+pc_check_text "plain-C: control confirms LC_ALL=C and LEN=2 for multibyte char" 0 "$PCRC" "$TMP/plain-c/out/loc.out" "LC_ALL=C|LEN=2"
+
+# Single-hook cut ask JSON via jq --arg.
+pc_run ask "$PC_BASH_PAYLOAD" cut-ask
+pc_check_json "plain-C: single-hook cut-ask emits strict UTF-8 JSON with U+FFFD" 0 "$PCRC" "$TMP/plain-c/out/ask.out" ask "ask: h${PC_UFFFD}"
+
+# Event mode Claude PreToolUse: combined cut stderr + cut jq deny + raw invalid-UTF-8 deny JSON.
+pc_run ev-claude "$PC_BASH_PAYLOAD" --event PreToolUse
+pc_check_text "plain-C: event mode Claude PreToolUse preserves all blocks as strict UTF-8" 2 "$PCRC" "$TMP/plain-c/out/ev-claude.err" \
+  "blocked stderr: h${PC_UFFFD}" "blocked json: h${PC_UFFFD}" "raw deny: h${PC_UFFFD}"
+
+# Event mode Claude PreToolUse: raw invalid-UTF-8 deny JSON alone (exit 0) must still block.
+pc_run ev-raw "$PC_BASH_PAYLOAD" --event PreToolUse --only cut-raw-json
+pc_check_text "plain-C: event mode raw invalid-UTF-8 deny JSON still blocks as strict UTF-8" 2 "$PCRC" "$TMP/plain-c/out/ev-raw.err" \
+  "raw deny: h${PC_UFFFD}"
+
+# Event mode agy PreToolUse: combined cut stderr + cut jq deny + raw invalid-UTF-8 deny JSON.
+pc_run ev-agy "$PC_AGY_PAYLOAD" --event PreToolUse --harness agy
+pc_check_json "plain-C: event mode agy PreToolUse emits strict UTF-8 deny JSON" 0 "$PCRC" "$TMP/plain-c/out/ev-agy.out" agy-deny \
+  "blocked stderr: h${PC_UFFFD}" "blocked json: h${PC_UFFFD}" "raw deny: h${PC_UFFFD}"
+
+# Real route-check.sh with cut multibyte SYG_ROUTE_REQUIRED (${RV:0:20}).
+PC_RV="aaaaaaaaaaaaaaaaaaaé"
+pc_run route '{}' SYG_ROUTE_REQUIRED="$PC_RV" route-check
+pc_check_json "plain-C: real route-check.sh emits strict UTF-8 JSON with U+FFFD" 0 "$PCRC" "$TMP/plain-c/out/route.out" route \
+  "SYG_ROUTE_REQUIRED=aaaaaaaaaaaaaaaaaaa${PC_UFFFD}"
+
+# Real dispatch-spec-ledger-gate.sh with cut multibyte uncited row (${BAD_ROW:0:160}).
+PC_SPEC="$TMP/plain-c/spec.md"
+printf '## Premise ledger\n- %sé tail\n' "$(printf 'a%.0s' {1..157})" > "$PC_SPEC"
+PC_AGENT_PAYLOAD=$(jq -nc --arg p "Implement $PC_SPEC" '{tool_name:"Agent",tool_input:{prompt:$p}}')
+PC_AGY_AGENT_PAYLOAD=$(jq -nc --arg p "Implement $PC_SPEC" '{hookEventName:"PreToolUse",toolCall:{name:"invoke_subagent",args:{Prompt:$p,TypeName:"self",Role:"Worker"}}}')
+pc_run spec-claude "$PC_AGENT_PAYLOAD" SYG_DISPATCH_SPEC_RE="$TMP/plain-c/spec\\.md" --event PreToolUse
+pc_check_text "plain-C: real dispatch-spec-ledger-gate (Claude) blocks with strict UTF-8" 2 "$PCRC" "$TMP/plain-c/out/spec-claude.err" \
+  "DISPATCH SPEC" "$PC_UFFFD"
+pc_run spec-agy "$PC_AGY_AGENT_PAYLOAD" SYG_DISPATCH_SPEC_RE="$TMP/plain-c/spec\\.md" --event PreToolUse --harness agy
+pc_check_json "plain-C: real dispatch-spec-ledger-gate (agy) emits strict UTF-8 deny JSON" 0 "$PCRC" "$TMP/plain-c/out/spec-agy.out" agy-deny \
+  "DISPATCH SPEC" "$PC_UFFFD"
 
 # --- 9. stdin contract: a skipped run.sh still drains the caller's pipe --------
 BIG='{"tool_name":"Bash","tool_input":{"command":"true","description":"'
