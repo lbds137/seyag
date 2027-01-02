@@ -171,6 +171,130 @@ for _ in 1 2 3; do
 done
 if [ "$big_ok" = 1 ]; then ok; else bad "15: large payload" "writer=${pst[0]} hook=${pst[1]} (141 is SIGPIPE)"; fi
 
+# --- 16. Bash writes (TASK-73) ------------------------------------------------------
+jq_bash() { # CMD [CWD]
+  jq -cn --arg cmd "$1" --arg c "${2:-$CWD}" \
+    '{tool_name: "Bash", cwd: $c, tool_input: {command: $cmd}}'
+}
+
+printf '%s' "$PLAIN" >"$TMP/src_plain.md"
+printf '%s' "$FM_OK" >"$TMP/src_ok.md"
+
+block_case "16a: Bash printf > plain" \
+  "$(jq_bash "printf '# Note\n\nbody\n' > '$MEM/b1a.md'")"
+pass_case "16b: Bash printf > valid frontmatter" \
+  "$(jq_bash "printf '%s' '---
+why-memory: a pointer to an external dashboard
+---
+body
+' > '$MEM/b1b.md'")"
+block_case "16c: Bash printf >> new file" \
+  "$(jq_bash "printf 'plain\n' >> '$MEM/b2a.md'")"
+pass_case "16d: Bash printf >> existing file" \
+  "$(jq_bash "printf 'more\n' >> '$MEM/existing.md'")"
+block_case "16e: Bash echo >| clobber redirect" \
+  "$(jq_bash "echo plain >| '$MEM/b3.md'")"
+block_case "16f: Bash quoted heredoc plain" \
+  "$(jq_bash "cat > '$MEM/b4a.md' <<'EOF'
+# Note
+
+body
+EOF")"
+pass_case "16g: Bash quoted heredoc valid frontmatter" \
+  "$(jq_bash "cat > '$MEM/b4b.md' <<'EOF'
+---
+why-memory: a pointer to an external dashboard
+---
+body
+EOF")"
+pass_case "16h: Bash unquoted heredoc static FM + dynamic body" \
+  "$(jq_bash "cat > '$MEM/b5a.md' <<EOF
+---
+why-memory: a pointer to an external dashboard
+---
+\$BODY
+EOF")"
+block_case "16i: Bash unquoted heredoc dynamic why-memory" \
+  "$(jq_bash "cat > '$MEM/b5b.md' <<EOF
+---
+why-memory: \$WHY
+---
+body
+EOF")"
+block_case "16j: Bash printf | tee plain" \
+  "$(jq_bash "printf 'plain\n' | tee '$MEM/b6a.md'")"
+pass_case "16k: Bash printf | tee valid frontmatter" \
+  "$(jq_bash "printf '---\nwhy-memory: a pointer to an external dashboard\n---\nbody\n' | tee '$MEM/b6b.md'")"
+pass_case "16l: Bash tee -a existing file" \
+  "$(jq_bash "printf 'more\n' | tee -a '$MEM/existing.md'")"
+block_case "16m: Bash tee -a new file" \
+  "$(jq_bash "printf 'plain\n' | tee -a '$MEM/b7b.md'")"
+block_case "16n: Bash cp plain" \
+  "$(jq_bash "cp '$TMP/src_plain.md' '$MEM/b8a.md'")"
+pass_case "16o: Bash cp valid frontmatter" \
+  "$(jq_bash "cp '$TMP/src_ok.md' '$MEM/b8b.md'")"
+block_case "16p: Bash cp into dir trailing slash" \
+  "$(jq_bash "cp '$TMP/src_plain.md' '$MEM/'")"
+block_case "16q: Bash cp -t into memory dir" \
+  "$(jq_bash "cp -t '$MEM' '$TMP/src_plain.md'")"
+pass_case "16r: Bash cp over existing file" \
+  "$(jq_bash "cp '$TMP/src_plain.md' '$MEM/existing.md'")"
+block_case "16s: Bash mv plain" \
+  "$(jq_bash "mv '$TMP/src_plain.md' '$MEM/b10.md'")"
+block_case "16t: Bash install -m 644 plain" \
+  "$(jq_bash "install -m 644 '$TMP/src_plain.md' '$MEM/b11.md'")"
+block_case "16u: Bash cd into memory dir + relative redirect" \
+  "$(jq_bash "cd '$MEM' && printf 'plain\n' > rel.md")"
+block_case "16v: Bash variable expansion target" \
+  "$(jq_bash "F='$MEM/b13.md'; printf 'plain\n' > \"\$F\"")"
+printf '{"autoMemoryDirectory": "~/mem"}\n' >"$CONF/settings.json"
+block_case "16w: Bash autoMemoryDirectory ~/mem + tilde redirect" \
+  "$(jq_bash "printf 'plain\n' > ~/mem/b17.md")"
+rm -f "$CONF/settings.json"
+pass_case "16x: Bash MEMORY.md is never gated" \
+  "$(jq_bash "printf 'plain\n' > '$MEM/MEMORY.md'")"
+pass_case "16y: Bash subdirectory roles/sub.md is never gated" \
+  "$(jq_bash "printf 'plain\n' > '$MEM/roles/sub.md'")"
+pass_case "16z: Bash non-.md file in memory dir" \
+  "$(jq_bash "printf 'plain\n' > '$MEM/data.txt'")"
+pass_case "16aa: Bash write outside memory dir" \
+  "$(jq_bash "printf 'plain\n' > '$TMP/elsewhere/out.md'")"
+pass_case "16ab: Bash quoted redirect operator" \
+  "$(jq_bash "echo \"a > $MEM/quoted.md\"")"
+block_case "16ac: Bash two-step staged cp plain" \
+  "$(jq_bash "printf 'plain\n' > '$TMP/stage.md' && cp '$TMP/stage.md' '$MEM/b20a.md'")"
+pass_case "16ad: Bash two-step staged cp valid frontmatter" \
+  "$(jq_bash "printf '---\nwhy-memory: a pointer to an external dashboard\n---\nbody\n' > '$TMP/stage.md' && cp '$TMP/stage.md' '$MEM/b20b.md'")"
+pass_case "16ae: Bash printf static FM + dynamic %s body" \
+  "$(jq_bash "printf '---\nwhy-memory: a pointer to an external dashboard\n---\n%s\n' \"\$BODY\" > '$MEM/b21a.md'")"
+block_case "16af: Bash printf dynamic why-memory %s" \
+  "$(jq_bash "printf '---\nwhy-memory: %s\n---\nbody\n' \"\$WHY\" > '$MEM/b21b.md'")"
+block_case "16ag: Bash bash -c wrapper" \
+  "$(jq_bash "bash -c \"printf 'plain\\n' > '$MEM/b22.md'\"")"
+block_case "16ah: Bash empty file via : >" \
+  "$(jq_bash ": > '$MEM/b23.md'")"
+block_case "16ai: Bash unknown producer" \
+  "$(jq_bash "curl -s https://example.invalid > '$MEM/b24.md'")"
+block_case "16aj: Bash redirect with 2>&1" \
+  "$(jq_bash "printf 'plain\n' > '$MEM/b25a.md' 2>&1")"
+pass_case "16ak: Bash echo with 2>&1 only" \
+  "$(jq_bash "echo hi 2>&1")"
+pass_case "16al: Bash unresolved target fails open" \
+  "$(jq_bash 'echo hi > "$OUT"')"
+pass_case "16am: Bash install -d creates directory, not file" \
+  "$(jq_bash "install -d '$MEM/newdir.md'")"
+pass_case "16an: Bash valid create followed by append" \
+  "$(jq_bash "printf '---\nwhy-memory: a pointer to an external dashboard\n---\nbody\n' > '$MEM/b28.md' && echo more >> '$MEM/b28.md'")"
+block_case "16ao: Bash unquoted heredoc 3-word dynamic why-memory" \
+  "$(jq_bash "cat > '$MEM/b29a.md' <<EOF
+---
+why-memory: dynamic reason \$WHY
+---
+body
+EOF")"
+block_case "16ap: Bash printf 3-word dynamic why-memory %s" \
+  "$(jq_bash "printf '---\nwhy-memory: dynamic reason %s\n---\nbody\n' \"\$WHY\" > '$MEM/b29b.md'")"
+
 # --- 14. Purpose canary: a hook that always allows must fail this probe ---------------
 if [ -z "${MRG_PROBE_HOOK:-}" ]; then
   mkdir -p "$TMP/stub"

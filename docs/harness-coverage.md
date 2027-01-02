@@ -49,10 +49,10 @@ The columns say what the wiring and the adapter carry for each event; tool match
 | `pr-body-ref-gate` | guards-pr | PreToolUse | yes | yes | no |
 | `pr-parity-gate` | pr-parity | PreToolUse | yes | yes | no |
 | `role-file-size-guard` | role-file-size | PreToolUse | yes | yes | no |
+| `memory-route-gate` | memory-route | PreToolUse | yes | yes | no |
 | `dispatch-posture-gate` | dispatch | PreToolUse | yes | yes | no |
 | `clock-stamp-guard` | clock-stamp | PreToolUse | yes | yes | no |
 | `section-write-guard` | section-write | PreToolUse | yes | yes | no |
-| `memory-route-gate` | memory-route | PreToolUse | yes | yes | no |
 | `status-claim-cite` | status-claim-cite | PreToolUse | yes | yes | no |
 | `unchecked-admission-gate` | unchecked-admission | PreToolUse | yes | yes | no |
 | `ask-pretext-guard` | ask-pretext | PreToolUse | yes | yes | no |

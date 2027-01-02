@@ -1,7 +1,7 @@
 ---
 id: TASK-73
 title: 'memory-route-gate: new memory files written through Bash bypass the gate'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-22T05:50:00Z'
 labels:
@@ -21,3 +21,12 @@ Its header lists a known gap: Bash writes (`printf >`, `tee`, `cp`) do not go th
 
 Fix: add a Bash-side check for redirections, tee and cp whose target is a new `.md` directly under a memory directory. Reuse the gate's directory resolution, and add probe cases.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+- Migrated `memory-route-gate` to Python check module `plugins/seyag/hooks/lib/checks/memory-route-gate.py` with thin wrapper `plugins/seyag/hooks/memory-route-gate.sh` and `"runner": "python"` wired under both `Bash` and `Edit|Write|MultiEdit|NotebookEdit` in `plugins/seyag/hooks/events.json`.
+- Gated Bash creates targeting a new `.md` (excluding `MEMORY.md`, subdirectories, and existing files) directly inside a resolved memory directory across output redirections (`>`, `>>`, `>|`, `&>`, `&>>`, `1>`, `1>>`, `2>`, `2>>`, `>&file`), `tee`, `cp`, `mv`, and `install`, tracking `cd`/`pushd`/`popd`, shell variables, single-item `for` bindings, `vfiles` staged chains, heredocs, here-strings, command groups, `bash -c`/`sh -c`/`eval`/`flock` wrappers, and command substitutions.
+- Added section 16 Bash write cases to `plugins/seyag/hooks/memory-route-gate.probe.sh` and added `memory-route-gate` bundle equivalence and rc-2 Bash/Write block verdict rows to `tests/event-bundle.probe.sh`.
+- Updated `docs/hooks.md` and regenerated `docs/harness-coverage.md` and `docs/config.md`.
+<!-- SECTION:NOTES:END -->

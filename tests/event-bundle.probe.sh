@@ -30,7 +30,8 @@ COHORT=(cache-rm-redirect force-push-guard discard-guard cwd-drift-guard pr-pari
   grep-escaped-dollar-guard long-job-chain-guard live-checkout-guard
   python-heredoc-edit-guard upstream-submission-guard lossy-pipe-guard
   env-print-guard pr-body-ref-gate pipe-status-guard repo-declaration-guard
-  subagent-alias-notice command-rules-guard push-bypass-guard role-file-size-guard)
+  subagent-alias-notice command-rules-guard push-bypass-guard role-file-size-guard
+  memory-route-gate)
 fail=0
 ok() { echo "ok: $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
@@ -687,6 +688,36 @@ if [ "$RFS_W_RC" = 2 ] && grep -qF "role-file-size-guard" "$TMP/rfs-w.err"; then
   ok "bundle block verdict role-file-size-guard (Write)"
 else
   bad "bundle block verdict role-file-size-guard (Write): rc=$RFS_W_RC err=$(cat "$TMP/rfs-w.err")"
+fi
+
+# memory-route-gate: Bash equivalence + explicit rc-2 block verdicts for
+# both Bash and Write under bundle mode (hermetic via CLAUDE_CONFIG_DIR).
+MRG_CONF="$FIX/mrg-conf"
+MRG_MEM="$MRG_CONF/projects/-eq-proj/memory"
+mkdir -p "$MRG_MEM"
+MRG_FILE="$MRG_MEM/new-note.md"
+eq_hook memory-route-gate "CLAUDE_CONFIG_DIR=$MRG_CONF" -- \
+  "$PROJ|git status --short" \
+  "$PROJ|printf '---\nwhy-memory: a pointer to an external dashboard\n---\nbody\n' > '$MRG_FILE'" \
+  "$PROJ|printf 'plain\n' > '$MRG_FILE'"
+ev_run "$TMP/eq-memory-route-gate" "$TMP/mrg-b.out" "$TMP/mrg-b.err" \
+  memory-route-gate "printf 'plain\n' > '$MRG_FILE'" "$PROJ" \
+  env "CLAUDE_CONFIG_DIR=$MRG_CONF" XDG_STATE_HOME="$TMP/eq-state-mrg-b"
+if [ "$EV_RC" = 2 ] && grep -qF "MEMORY ROUTE GATE" "$TMP/mrg-b.err"; then
+  ok "bundle block verdict memory-route-gate (Bash)"
+else
+  bad "bundle block verdict memory-route-gate (Bash): rc=$EV_RC err=$(cat "$TMP/mrg-b.err")"
+fi
+MRG_W_RC=0
+jq -nc --arg p "$MRG_FILE" --arg c $'# Note\n\nbody\n' --arg d "$PROJ" \
+  '{tool_name: "Write", tool_input: {file_path: $p, content: $c}, cwd: $d}' \
+  | CLAUDE_PROJECT_DIR="$PROJ" env "CLAUDE_CONFIG_DIR=$MRG_CONF" XDG_STATE_HOME="$TMP/eq-state-mrg-w" \
+    bash "$TMP/eq-memory-route-gate/hooks/run.sh" --event PreToolUse --only memory-route-gate \
+    >"$TMP/mrg-w.out" 2>"$TMP/mrg-w.err" || MRG_W_RC=$?
+if [ "$MRG_W_RC" = 2 ] && grep -qF "MEMORY ROUTE GATE" "$TMP/mrg-w.err"; then
+  ok "bundle block verdict memory-route-gate (Write)"
+else
+  bad "bundle block verdict memory-route-gate (Write): rc=$MRG_W_RC err=$(cat "$TMP/mrg-w.err")"
 fi
 
 # repo-declaration-guard (opt-in component: SYG_ENABLE names it; one declared
