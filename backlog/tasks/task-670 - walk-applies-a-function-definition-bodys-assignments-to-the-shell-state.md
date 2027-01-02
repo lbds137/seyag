@@ -6,7 +6,7 @@ status: Done
 assignee:
   - seyag-b
 created_date: '2027-01-01T13:45:00Z'
-updated_date: '2027-01-02T07:58:53Z'
+updated_date: '2027-01-02T09:06:52Z'
 labels:
   - hooks
 dependencies: []
@@ -37,4 +37,5 @@ Driver model: `gemini-pro-orchestrator-neon` (plan: Gemini Neon High, exec: Gemi
 - Verification: `probe-red-check --both --base 1736e1d2` 3/3 red at base and passing at head; worker purpose canary (3 restore branches disabled) 24 failures in `shell-state.probe.sh` and 2 in `upstream-submission-guard.probe.sh`; `homes-check` (`fail: 0`, `notice: 0`), `shellcheck-gate -S warning` (clean), `json-line-readers`, `config-hermeticity`, `shell-syntax`, `pipe-early-exit`, `python-isolation`, and `coupling-lint` all pass.
 - Round-1 fixes (addressing PR #1085 `claude[bot]` `VERDICT: BLOCK` on `4ae3b04b`): `shell_state.py` 1,433 -> 1,457 lines (under 1,500 limit), `shell_walk_helpers.py` 339 -> 372 lines; added cycle-safe transitive `func_calls` / `_resolve_func_env` resolution for callers defined before callees, `_same_shell_out` merging for `eval`/`source`/`.`-defined functions, 8 new `shell-state.probe.sh` rows + 3 new `upstream-submission-guard.probe.sh` rows, conservative dynamic-command `func_env` export handling in `_scan_env_writes`, redefinition-accumulation fail-closed comment, shared `_is_valid_func_name` predicate (keeping `function` keyword branch open for `function for`/`function done`), `_t662_slr is not None` guard around `t1083-low2`, and clarified `t1083-low1` unclosed-arm comment.
 - Round-1 verification: `probe-red-check --both --base 4ae3b04b` 2/2 red at round-0 head and passing here; `probe-red-check --both --base 1736e1d2` 3/3 red at claim base and passing here; worker purpose canary (`func_calls.setdefault` and `_same_shell_out` writeback disabled) 4 failures in `shell-state.probe.sh`; `homes-check` (`fail: 0`, `notice: 0`), `shellcheck-gate -S warning` (clean), `json-line-readers`, `config-hermeticity`, `shell-syntax`, `pipe-early-exit`, `python-isolation`, and `coupling-lint` all pass.
+- Closed: PR #1085 merged as f55894a1 (2027-01-02T08:13:35Z); review rounds: 2 (round-1 BLOCK 4ae3b04b, round-2 PASS 63c49303, 5 lows carried in docs/local/next-pr-lows.md); cloud-test runs: b670-4ae3b04b04-20270102T072404Z (green, tree 25c0f9e816), b670-r1-63c49303e3-20270102T075925Z (green, tree 80713d76a7).
 <!-- SECTION:NOTES:END -->
