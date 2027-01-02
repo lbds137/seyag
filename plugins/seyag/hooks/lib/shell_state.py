@@ -1372,13 +1372,17 @@ def walk(
                 idx += 1
                 continue
             if w in ("fi", "done", "esac"):
-                kinds = ("if",) if w == "fi" else (("case",) if w == "esac" else ("while", "until", "for"))
+                kinds = (
+                    ("if",) if w == "fi"
+                    else ("case",) if w == "esac"
+                    else ("while", "until", "for")
+                )
                 popped = _pop_frame(kinds)
                 if popped is not None:
                     entry, saved_list = popped
                     worlds = _dedup([st.copy() for st in entry] + worlds)
                     S = [st.copy() for st in worlds]
-                    list_entry = [st.copy() for st in saved_list]
+                    list_entry = _dedup([st.copy() for st in saved_list] + [st.copy() for st in worlds])
                 idx += 1
                 continue
             if w == "}":
@@ -1389,7 +1393,7 @@ def walk(
                     if isinstance(nxt, _Op) and nxt in ("|", "|&", "&"):
                         worlds = _dedup([st.copy() for st in entry] + worlds)
                         S = [st.copy() for st in worlds]
-                    list_entry = [st.copy() for st in saved_list]
+                    list_entry = _dedup([st.copy() for st in saved_list] + [st.copy() for st in worlds])
                 idx += 1
                 continue
             break
@@ -1438,7 +1442,11 @@ def walk(
                 # `>(...)` process substitutions also run in child shells but
                 # keep the entry+after merge — conservative, can only
                 # over-block, never miss.
-                frames.append(("(subst" if piece and piece[-1].endswith("$") else "(", [st.copy() for st in worlds], [st.copy() for st in list_entry]))
+                frames.append((
+                    "(subst" if piece and piece[-1].endswith("$") else "(",
+                    [st.copy() for st in worlds],
+                    [st.copy() for st in list_entry],
+                ))
             elif op == ")":
                 if frames and frames[-1][0] in ("(", "(subst"):
                     kind, entry, saved_list = frames.pop()
@@ -1450,7 +1458,7 @@ def walk(
                         worlds = [st.copy() for st in entry]
                     else:
                         worlds = _dedup([st.copy() for st in entry] + worlds)
-                    list_entry = [st.copy() for st in saved_list]
+                    list_entry = _dedup([st.copy() for st in saved_list] + [st.copy() for st in worlds])
                     restored_list_entry = True
             if not restored_list_entry:
                 list_entry = [st.copy() for st in worlds]
