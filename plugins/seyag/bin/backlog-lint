@@ -2,8 +2,8 @@
 """backlog-lint: scan a backlog.md store and refuse task files without an id: field,
 task files carrying foreign frontmatter keys, priority-required tasks without a priority,
 deferred tasks carrying priority high or urgent, open tasks whose acceptance criteria are all checked,
-two task files sharing an id, Merged tasks without a usable parent, and changed cards that lose
-notes-section lines compared with HEAD.
+two task files sharing an id, Merged tasks without a usable parent, malformed frontmatter
+blocked_on: entries, and changed cards that lose notes-section lines compared with HEAD.
 
 Usage:
   backlog-lint [--store DIR]
@@ -59,6 +59,12 @@ HEAD's notes section (with multiplicity) that is missing from the working-tree c
 reported, naming the card, the lost line count, and --append-notes; set
 SYG_BACKLOG_NOTES_CHECK=0 for a deliberate rewrite. Non-git stores, unborn HEAD, and new
 cards pass silently.
+When a task carries a frontmatter blocked_on: key (any status; body prose is never scanned
+and owner: never gates status moves), each entry is checked against the accepted forms
+<repo>:TASK-N | owner:"TEXT" | event:"TEXT" (empty forms [], null, ~, none, or a bare key
+pass). Each malformed entry is reported as
+"backlog-lint: backlog/tasks/<name>: malformed blocked_on entry <raw>: <reason>", followed
+by a summary line counting distinct task files with malformed entries.
 Files without YAML frontmatter are skipped; unreadable task files are reported
 as findings. The project config (.claude/seyag.toml) is read from CLAUDE_PROJECT_DIR,
 else from the store root.
@@ -76,9 +82,10 @@ Exit codes:
      required status without a priority (or cannot be read), are in a deferred
      status with priority high or urgent, are open with every acceptance criterion
      checked, share an id with another task file, are Merged with no usable parent,
-     exceed the open urgent cap (SYG_BACKLOG_URGENT_MAX), or are changed cards that
-     lose notes-section lines compared with HEAD (SYG_BACKLOG_NOTES_CHECK=0 disables);
-     findings and summary lines are printed to stdout.
+     exceed the open urgent cap (SYG_BACKLOG_URGENT_MAX), carry a malformed
+     frontmatter blocked_on: entry, or are changed cards that lose notes-section
+     lines compared with HEAD (SYG_BACKLOG_NOTES_CHECK=0 disables); findings and
+     summary lines are printed to stdout.
   2  Usage error, no backlog/config.yml found, or backlog/tasks/ is missing or
      unreadable (message on stderr).
 """
@@ -196,7 +203,7 @@ def has_priority(path):
     for line in lines[1:]:
         if line.strip() == "---":
             break
-        m = re.match(r"^\s*priority:\s*(\S.*?)\s*$", line)
+        m = re.match(r"^priority:\s*(\S.*?)\s*$", line)
         if m and m.group(1).strip().strip("\"'"):
             return True
     return False
@@ -562,6 +569,156 @@ def parse_assignees(lines):
     return []
 
 
+BLOCKED_ON_FORMS = '<repo>:TASK-N | owner:"TEXT" | event:"TEXT"'
+_BLOCKED_TASK_RE = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*):([A-Za-z][A-Za-z0-9_]*-[0-9]+(?:\.[0-9]+)*)")
+_BARE_TASK_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]*-[0-9]+(?:\.[0-9]+)*")
+
+
+def _cut_yaml_comment(s):
+    """Drop a trailing ` # comment` outside single/double quotes."""
+    quote = None
+    i = 0
+    n = len(s)
+    while i < n:
+        ch = s[i]
+        if quote is not None:
+            if quote == "'" and ch == "'" and i + 1 < n and s[i + 1] == "'":
+                i += 2
+                continue
+            if quote == '"' and ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+        else:
+            if ch in ("'", '"') and (i == 0 or s[i - 1] in ":'\"[, \t"):
+                quote = ch
+            elif ch == "#" and (i == 0 or s[i - 1] in " \t"):
+                return s[:i].rstrip()
+        i += 1
+    return s
+
+
+def _split_flow_list(inner):
+    """Split the inside of a YAML flow list on commas outside single/double quotes."""
+    parts = []
+    buf = []
+    quote = None
+    i = 0
+    n = len(inner)
+    while i < n:
+        ch = inner[i]
+        if quote is not None:
+            buf.append(ch)
+            if quote == "'" and ch == "'" and i + 1 < n and inner[i + 1] == "'":
+                buf.append(inner[i + 1])
+                i += 2
+                continue
+            if quote == '"' and ch == "\\" and i + 1 < n:
+                buf.append(inner[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+        else:
+            if ch in ("'", '"') and (i == 0 or inner[i - 1] in ":'\"[, \t"):
+                quote = ch
+                buf.append(ch)
+            elif ch == ",":
+                parts.append("".join(buf))
+                buf = []
+                i += 1
+                continue
+            else:
+                buf.append(ch)
+        i += 1
+    parts.append("".join(buf))
+    return parts
+
+
+def parse_blocked_on(lines):
+    """Return raw frontmatter blocked_on: entries (preserving quotes and empty entries),
+    or [] when unset or empty."""
+    if not lines or lines[0].strip() != "---":
+        return []
+    fm = []
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        fm.append(line)
+    for idx, line in enumerate(fm):
+        m = re.match(r"(?i)^blocked_on:[^\S\r\n]*(.*)$", line)
+        if not m:
+            continue
+        rest = _cut_yaml_comment(m.group(1)).strip()
+        if rest.startswith("[") and rest.endswith("]"):
+            inner = rest[1:-1]
+            if not inner.strip():
+                return []
+            return [part.strip() for part in _split_flow_list(inner)]
+        if rest:
+            if _unquote(rest).strip().lower() in ("", "[]", "null", "~", "none"):
+                return []
+            return [rest]
+        items = []
+        for follow in fm[idx + 1:]:
+            if not follow.strip() or follow.lstrip().startswith("#"):
+                continue
+            if not (follow.startswith((" ", "\t", "- ")) or follow.rstrip() == "-"):
+                break
+            s = follow.strip()
+            if s.startswith("- "):
+                items.append(_cut_yaml_comment(s[2:]).strip())
+            elif s == "-":
+                items.append("")
+            else:
+                break
+        return items
+    return []
+
+
+def classify_blocked_entry(raw):
+    """Classify one raw blocked_on entry. Returns (form, value, error)."""
+    s = _cut_yaml_comment((raw or "").strip())
+    quoted = len(s) >= 2 and s[0] == s[-1] and s[0] in ("'", '"')
+    val = s[1:-1].strip() if quoted else s
+    if quoted and s[0] == "'":
+        val = val.replace("''", "'")
+    if not val:
+        return (None, None, "empty entry")
+    low = val.lower()
+    for prefix in ("owner:", "event:"):
+        if low.startswith(prefix):
+            text = val[len(prefix):]
+            text_quoted = (
+                len(text) >= 2 and text[0] == text[-1] and text[0] in ("'", '"')
+            )
+            if text_quoted:
+                text = text[1:-1]
+            elif not quoted and re.search(r"\s", text):
+                return (
+                    None,
+                    None,
+                    f'unquoted text with spaces (write {prefix}"TEXT": '
+                    f"an unquoted `{prefix} x` is a YAML mapping)",
+                )
+            text = text.strip()
+            if not text:
+                return (None, None, f"{prefix} with no text")
+            return (prefix[:-1], text, None)
+    if not quoted and re.search(r"\s", val):
+        joined = re.sub(r":\s+", ":", val)
+        if _BLOCKED_TASK_RE.fullmatch(joined):
+            return (None, None, f"space after the colon (write {joined})")
+        return (None, None, f"unquoted entry with spaces (want {BLOCKED_ON_FORMS})")
+    m = _BLOCKED_TASK_RE.fullmatch(val)
+    if m:
+        return ("task", (m.group(1), m.group(2)), None)
+    if _BARE_TASK_RE.fullmatch(val):
+        return (None, None, f"task id with no repo prefix (write <repo>:{val})")
+    return (None, None, f"unknown form (want {BLOCKED_ON_FORMS})")
+
+
 def follow_merged(ident, merged_into, known):
     """Walk merged_into: links from `ident` to the card that now carries the work.
 
@@ -759,6 +916,7 @@ def main(argv):
     unprioritized = 0
     deferred_scheduled = 0
     done_open = 0
+    bad_blocked_files = 0
     unreadable = 0
     # casefolded id -> [(first-seen spelling, name), ...] in sorted file-name order
     ids = {}
@@ -777,11 +935,24 @@ def main(argv):
             findings.append(f"backlog-lint: backlog/tasks/{name}: cannot read")
             continue
 
-        info = parse_task_lines(text.splitlines(), default_status)
+        lines = text.splitlines()
+        info = parse_task_lines(lines, default_status)
         if info is None:
             continue
         live.append((name, info))
         live_files[name] = (info, text)
+
+        blocked_entries = parse_blocked_on(lines)
+        file_bad_blocked = False
+        for raw in blocked_entries:
+            _form, _val, err = classify_blocked_entry(raw)
+            if err is not None:
+                file_bad_blocked = True
+                findings.append(
+                    f"backlog-lint: backlog/tasks/{name}: malformed blocked_on entry {raw!r}: {err}"
+                )
+        if file_bad_blocked:
+            bad_blocked_files += 1
 
         ident = info["id"]
         status = info["status"]
@@ -921,6 +1092,11 @@ def main(argv):
             f"backlog-lint: {len(open_urgent)} open urgent task(s), over the cap of {urgent_max} "
             "(SYG_BACKLOG_URGENT_MAX): the owner picks which moves down: "
             "backlog task edit <ID> --priority high"
+        )
+    if bad_blocked_files:
+        print(
+            f"backlog-lint: {bad_blocked_files} task file(s) have malformed blocked_on entries: "
+            f"expected {BLOCKED_ON_FORMS}"
         )
     return 1
 
