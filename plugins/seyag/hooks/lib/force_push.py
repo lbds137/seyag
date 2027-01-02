@@ -574,7 +574,7 @@ def _main():
         if prog != "git":
             walk_wrapped(unwrapped, eff_state, state, ctx, run_command, _prefix_elsewhere(argv, unwrapped), info.get("chdir"))
             return
-        wkey = (tuple(argv), eff_state.cwd, eff_state.unknown, tuple(sorted(eff_state.env.items())))
+        wkey = eff_state.judgment_key(argv)
         if ctx.leftover_mode:
             if wkey in ctx.judged:
                 return

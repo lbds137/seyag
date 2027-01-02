@@ -314,12 +314,7 @@ def _main():
         name = raw_name.rsplit("/", 1)[-1].lower()
         if name != "git":
             return
-        key = (
-            tuple(argv),
-            state.cwd,
-            state.unknown,
-            tuple(sorted(state.env.items())),
-        )
+        key = state.judgment_key(argv)
         if ctx.leftover_mode:
             if key in ctx.judged:
                 return

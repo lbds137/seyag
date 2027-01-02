@@ -195,6 +195,21 @@ class State:
     def snapshot(self):
         return (self.cwd, tuple(sorted(self.env.items())))
 
+    def judgment_key(self, argv, *extra):
+        """Deduplication key for leftover replay (`ctx.judged`): pairs `argv`
+        with this state's directory, `unknown` flag, sorted `TRACKED_ENV`
+        items, sorted tracked `vars` items, and `vars_disabled`, plus any
+        caller-specific hashable `extra` components (e.g.
+        `frozenset(ctx.new_worktrees)`)."""
+        return (
+            tuple(argv),
+            self.cwd,
+            self.unknown,
+            tuple(sorted(self.env.items())),
+            tuple(sorted(self.vars.items())),
+            self.vars_disabled,
+        ) + extra
+
     def _key(self):
         return (
             self.cwd,
@@ -751,7 +766,7 @@ def walk(
         run_command(argv, w, ctx)
         unwrapped_v, info_v = unwrap_runners(argv)
         called_func = (
-            expand_vars(unwrapped_v[0], w)
+            expand_vars(unwrapped_v[0], before)
             if unwrapped_v and (set(info_v["runners"]) <= _BUILTIN_RUNNERS)
             else None
         )

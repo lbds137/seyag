@@ -2796,14 +2796,19 @@ check(
     (START + "/b", False),
 )
 
-# Carried low #1087 #1: immediate-close case preserves S/F on funcdef and ||.
+# Carried low #1087 #1 / #1089 #1: immediate-close case discriminates S/F on funcdef and ||.
 check(
-    "t1087-low1: immediate-close case preserves S/F on funcdef and ||",
+    "t1087-low1: immediate-close case discriminates S/F on funcdef and ||",
     (
-        end_state('D=a; f() case x in esac; cd "$D"'),
-        set(cwds_of("x", "cd a && case x in esac || cd b; x")) >= {BASE + "/a", BASE + "/a/b"},
+        cwds_of("x", "cd a; case x in esac || cd b; x"),
+        cwds_of("x", "cd missing && f() case x in esac || x"),
+        cwds_of("x", "cd a && f() case x in esac || cd b; x"),
     ),
-    ((START + "/a", False), True),
+    (
+        [BASE + "/a", BASE + "/a/b"],
+        [BASE, BASE + "/missing"],
+        [BASE + "/a", BASE + "/a/b"],
+    ),
 )
 
 # Carried low #1087 #3: multi-line case inside loop.
@@ -2816,6 +2821,50 @@ check(
     "t1087-low3: multi-line case inside loop with unconditional V=status before git allows status",
     git_recs("V=reset; for i in 1 2; do case $x in\n  a) V=log;;\nesac; V=status; git $V --hard; V=reset; done"),
     [{"V": "status", "i": None}],
+)
+
+# TASK-605: shared State.judgment_key(argv, *extra).
+_t605_a = State(BASE, {"GH_REPO": "a/b", "GIT_DIR": "/r"}, payload_cwd=BASE)
+_t605_a.vars = {"A": "1", "B": "2"}
+_t605_b = State(BASE, {"GIT_DIR": "/r", "GH_REPO": "a/b"}, payload_cwd=BASE)
+_t605_b.vars = {"B": "2", "A": "1"}
+check(
+    "t605: judgment_key equal across env and vars insertion order",
+    _t605_a.judgment_key(["git", "status"]),
+    _t605_b.judgment_key(["git", "status"]),
+)
+
+_t605_base = State(BASE, {"GH_REPO": "a/b", "GIT_DIR": "/r"}, payload_cwd=BASE)
+_t605_base.vars = {"V": "reset"}
+_t605_base_key = _t605_base.judgment_key(["git", "status"])
+_t605_cwd = _t605_base.copy()
+_t605_cwd.cwd = START
+_t605_unk = _t605_base.copy()
+_t605_unk.unknown = True
+_t605_env = _t605_base.copy()
+_t605_env.env["GH_REPO"] = "c/d"
+_t605_vars = _t605_base.copy()
+_t605_vars.vars["V"] = "log"
+_t605_vd = _t605_base.copy()
+_t605_vd.vars_disabled = True
+_t605_wt_a = _t605_base.judgment_key(["git", "status"], frozenset({"wt-a"}))
+_t605_wt_b = _t605_base.judgment_key(["git", "status"], frozenset({"wt-b"}))
+check(
+    "t605: judgment_key distinguishes every component and appends extra",
+    (
+        len(_t605_base_key),
+        _t605_base.judgment_key(["git", "reset"]) != _t605_base_key,
+        _t605_cwd.judgment_key(["git", "status"]) != _t605_base_key,
+        _t605_unk.judgment_key(["git", "status"]) != _t605_base_key,
+        _t605_env.judgment_key(["git", "status"]) != _t605_base_key,
+        _t605_vars.judgment_key(["git", "status"]) != _t605_base_key,
+        _t605_vd.judgment_key(["git", "status"]) != _t605_base_key,
+        _t605_wt_a != _t605_base_key,
+        _t605_wt_b != _t605_base_key,
+        _t605_wt_a != _t605_wt_b,
+        _t605_wt_a[-1] == frozenset({"wt-a"}),
+    ),
+    (6, True, True, True, True, True, True, True, True, True, True),
 )
 
 print("---")
