@@ -630,6 +630,16 @@ run 2 "t604: hyphenated function name blocks" "$OWN" -- \
   "set-repo(){ export GH_REPO=other/x; }; export GH_REPO=me-owner/x; set-repo; gh pr create --fill"
 run 2 "t604: function called inside command substitution blocks" "$OWN" -- \
   'f(){ export GH_REPO=other/x; }; export GH_REPO=me-owner/x; x=$(f; gh pr create --fill)'
+# TASK-670: uncalled function body exports do not leak; calling a function that
+# exports GH_REPO without a prior outer export still voids GH_REPO.
+run 2 "t670: uncalled function exporting own GH_REPO does not excuse fork" "$FORK" -- \
+  "f() { export GH_REPO=me-owner/x; }; gh pr create --fill"
+run 2 "t670: calling function exporting other GH_REPO without prior outer export blocks" "$OWN" -- \
+  "f() { export GH_REPO=other/x; }; f; gh pr create --fill"
+run 0 "t670: uncalled empty function keeps prior own GH_REPO" "$OWN" -- \
+  "export GH_REPO=me-owner/x; f() { :; }; gh pr create --fill"
+run 0 "t670: uncalled function exporting other GH_REPO does not block own repo" "$OWN" -- \
+  "f() { export GH_REPO=other/x; }; gh pr create --fill"
 # Indirect / variable-spelled voiding commands
 run 2 "t604: eval spelled through variable blocks" "$OWN" -- \
   'export GH_REPO=me-owner/x; c=eval; $c "export GH_REPO=other/x"; gh pr create --fill'

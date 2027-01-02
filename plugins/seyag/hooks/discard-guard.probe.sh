@@ -1346,6 +1346,20 @@ ask  "t662-else-nested-loop-asks: a nested loop opened after else does not hide 
 ask  "t662-piped-while-asks: a nested loop opened in a piped stage head does not hide the rebind" "$REPO" 'V=log; for i in 1 2; do printf x | while read l; do :; done; git $V --hard; V=reset; done'
 ask  "t662-lsfiles-piped-while-asks: the realistic ls-files | while spelling does not hide the rebind" "$REPO" 'V=log; for i in 1 2; do git ls-files | while read f; do :; done; git $V --hard; V=reset; done'
 ask  "t662-function-nested-loop-asks: a nested loop opened in a function definition body does not hide the rebind" "$REPO" 'V=log; for i in 1 2; do function f { for j in a; do :; done; }; git $V --hard; V=reset; done'
+# TASK-670: walk() isolates function-definition bodies from outer shell state
+# while preserving call-site voiding of tracked vars (`: reset` satisfies
+# discard-guard.sh's prefilter so rows without another `reset` reach discard.py).
+ask  "t670-basic-asks: f() { V=status; }; git \$V --hard does not leak V" "$REPO" 'f() { V=status; }; git $V --hard; : reset'
+ask  "t670-loop-asks: f() { V=status; } inside for loop does not mask rebind" "$REPO" 'V=log; for i in 1 2; do f() { V=status; }; git $V --hard; V=reset; done'
+ask  "t670-func-kw-asks: function f { V=status; }; git \$V --hard does not leak V" "$REPO" 'function f { V=status; }; git $V --hard; : reset'
+ask  "t670-func-kw-parens-asks: function f() { V=status; }; git \$V --hard does not leak V" "$REPO" 'function f() { V=status; }; git $V --hard; : reset'
+ask  "t670-outer-reset-asks: V=reset; f() { V=status; }; git \$V --hard keeps reset" "$REPO" 'V=reset; f() { V=status; }; git $V --hard'
+ask  "t670-and-chain-asks: V=reset; f() { V=status; } && git \$V --hard keeps reset" "$REPO" 'V=reset; f() { V=status; } && git $V --hard'
+ask  "t670-subshell-loop-asks: f() ( V=status ) inside for loop does not mask rebind" "$REPO" 'V=log; for i in 1 2; do f() ( V=status ); git $V --hard; V=reset; done'
+ask  "t670-call-voids-asks: calling f after V=status; f() { V=reset; } voids V" "$REPO" 'V=status; f() { V=reset; }; f; git $V --hard'
+pass "t670-uncalled-reset-passes: V=status; f() { V=reset; }; git \$V --hard stays status" "$REPO" 'V=status; f() { V=reset; }; git $V --hard'
+pass "t670-uncalled-empty-passes: V=status; f() { :; }; git \$V --hard stays status" "$REPO" 'V=status; f() { :; }; git $V --hard; : reset'
+pass "t670-uncalled-nameref-passes: V=status; f() { declare -n ref=V; }; git \$V --hard stays status" "$REPO" 'V=status; f() { declare -n ref=V; }; git $V --hard; : reset'
 
 # T8: a second reset whose subcommand expands from the shell's V, while the
 # stage's own prefix assignment rebinds V only for git's environment. Bash
