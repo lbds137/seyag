@@ -6,7 +6,7 @@ title: >-
 status: Done
 assignee: []
 created_date: '2026-12-21T01:25:00Z'
-updated_date: '2027-01-02T04:22:47Z'
+updated_date: '2027-01-02T04:51:34Z'
 labels:
   - ci
   - review-guard
@@ -29,3 +29,4 @@ Requested by the coordinator session (12-20): two hand merges past a BLOCK came 
 - Updated both reviewer prompts (Anthropic and z.ai fallback lanes) to judge new/broadened `.github/review-excludes` patterns under `Loosened limits:` and to read `.review-context/diff-summary.txt` so `unreadable-blob-only` does not force BLOCK while any other unreadable blob still blocks.
 - Updated `Verify the review passed` and `Verify the dispatched verdict` to bind `DIFF_OUTCOME: ${{ steps.diff-filter.outputs.outcome }}` and refuse `VERDICT: PASS <sha>` whenever `DIFF_OUTCOME=unreadable-blob-block`.
 - Added executable hermetic probe `tests/review-workflow-diff-filter.probe.sh`.
+- Operational tightening: uncovered binary and non-UTF-8 diff sections now hard-block regardless of the reviewer until excluded or recorded as `swept:` in `.github/review-excludes` (from the base branch). Round-2 review hardening fixed preamble initialization ordering before checking unreadable preambles, changed `DIFF_OUTCOME` checks on `normal` and `workflow_dispatch` routes to fail closed on empty/unexpected values, escaped control characters in display paths written to `excluded-files.txt` and `diff-summary.txt`, tightened glob rejection (`pat.endswith("/")`, brackets `[`/`]`, inline `**` inside a segment) to match `change-class`, added residual-risk and inline `compile_glob` rationale comments, and expanded probe coverage (`I-refuse`, `P-filter-layer`, `F6`, `F7a`/`F7b`, `F8`, `U6a`/`U6b`, `U7`, `U8a`/`U8b`, `V1d`/`V1e`/`V2d`).
