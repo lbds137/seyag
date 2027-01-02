@@ -416,9 +416,7 @@ _DIRTY_CAUSE = "Cause: the WT tree is dirty (git status --porcelain --untracked-
 def _reset_target(rest):
     """The target commit-ish of `git reset --hard [<commit>]`, or None when
     omitted (git defaults to HEAD)."""
-    _, positional, _ = _split_flags(
-        rest, ("--unified", "--inter-hunk-context", "--pathspec-from-file"), "U"
-    )
+    _, positional, _ = _split_flags(rest, ("--pathspec-from-file",))
     return positional[0] if positional else None
 
 
