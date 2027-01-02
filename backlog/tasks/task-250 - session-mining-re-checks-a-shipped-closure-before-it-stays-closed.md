@@ -1,9 +1,11 @@
 ---
 id: TASK-250
 title: session-mining re-checks a shipped closure before it stays closed
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - seyag
 created_date: '2026-11-26T11:20:00Z'
+updated_date: '2027-01-02T00:49:00Z'
 labels:
   - skills
   - session-mining
