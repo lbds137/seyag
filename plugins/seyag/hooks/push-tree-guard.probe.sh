@@ -439,6 +439,68 @@ hook 0 "t630b push with --git-dir to A from B passes" "$WT_B" "git --git-dir=$WT
 hook 0 "t630c control commit A" "$WT_A" "git commit -m x" t630c
 hook 2 "t630c control plain push B still blocks" "$WT_B" "git push" t630c
 
+# TASK-679: prefix-only REPO_ENV scan, env - / env -S unwrapping, and exported
+# GIT_COMMON_DIR propagation into deferred heredoc spans.
+hook 0 "t679a commit -m GIT_DIR=foo" "$WT_A" "git commit -m 'GIT_DIR=foo'" t679a
+expect_record "t679a commit -m GIT_DIR=foo records A" t679a "$WT_A"
+hook 2 "t679a push B blocks" "$WT_B" "git push" t679a
+
+hook 0 "t679b commit -m GIT_COMMON_DIR=foo" "$WT_A" "git commit -m 'GIT_COMMON_DIR=foo'" t679b
+expect_record "t679b commit -m GIT_COMMON_DIR=foo records A" t679b "$WT_A"
+hook 2 "t679b push B blocks" "$WT_B" "git push" t679b
+
+hook 0 "t679c commit A" "$WT_A" "git commit -m x" t679c
+hook 2 "t679c push -o GIT_DIR=foo in B blocks" "$WT_B" "git push -o GIT_DIR=foo" t679c
+
+hook 0 "t679d commit A" "$WT_A" "git commit -m x" t679d
+hook 0 "t679d env - GIT_DIR commit" "$WT_A" "env - GIT_DIR=$WT_B/.git git commit -m x" t679d
+expect_record "t679d env - GIT_DIR commit records unknown" t679d ""
+hook 0 "t679d push B passes after env - GIT_DIR commit" "$WT_B" "git push" t679d
+
+hook 0 "t679e commit A" "$WT_A" "git commit -m x" t679e
+hook 0 "t679e prefix GIT_DIR commit" "$WT_A" "GIT_DIR=$WT_B/.git git commit -m x" t679e
+expect_record "t679e prefix GIT_DIR commit records unknown" t679e ""
+hook 0 "t679e push B passes after prefix GIT_DIR commit" "$WT_B" "git push" t679e
+hook 0 "t679e2 commit A" "$WT_A" "git commit -m x" t679e2
+hook 0 "t679e2 prefix GIT_DIR push in B passes" "$WT_B" "GIT_DIR=$WT_A/.git git push" t679e2
+
+hook 0 "t679f commit A" "$WT_A" "git commit -m x" t679f
+hook 0 "t679f exported GIT_DIR commit" "$WT_A" "export GIT_DIR=$WT_B/.git; git commit -m x" t679f
+expect_record "t679f exported GIT_DIR commit records unknown" t679f ""
+hook 0 "t679f push B passes after exported GIT_DIR commit" "$WT_B" "git push" t679f
+hook 0 "t679f2 commit A" "$WT_A" "git commit -m x" t679f2
+hook 0 "t679f2 exported GIT_DIR push in B passes" "$WT_B" "export GIT_DIR=$WT_A/.git; git push" t679f2
+
+hook 0 "t679g commit A" "$WT_A" "git commit -m x" t679g
+hook 0 "t679g prefix GIT_COMMON_DIR commit" "$WT_A" "GIT_COMMON_DIR=$WT_B/.git git commit -m x" t679g
+expect_record "t679g prefix GIT_COMMON_DIR commit records unknown" t679g ""
+hook 0 "t679g push B passes after prefix GIT_COMMON_DIR commit" "$WT_B" "git push" t679g
+hook 0 "t679g2 commit A" "$WT_A" "git commit -m x" t679g2
+hook 0 "t679g2 prefix GIT_COMMON_DIR push in B passes" "$WT_B" "GIT_COMMON_DIR=$WT_A/.git git push" t679g2
+
+hook 0 "t679h commit A" "$WT_A" "git commit -m x" t679h
+hook 0 "t679h exported GIT_COMMON_DIR commit" "$WT_A" "export GIT_COMMON_DIR=$WT_B/.git; git commit -m x" t679h
+expect_record "t679h exported GIT_COMMON_DIR commit records unknown" t679h ""
+hook 0 "t679h push B passes after exported GIT_COMMON_DIR commit" "$WT_B" "git push" t679h
+hook 0 "t679h2 commit A" "$WT_A" "git commit -m x" t679h2
+hook 0 "t679h2 exported GIT_COMMON_DIR push in B passes" "$WT_B" "export GIT_COMMON_DIR=$WT_A/.git; git push" t679h2
+hook 0 "t679h3 commit A" "$WT_A" "git commit -m x" t679h3
+hook 0 "t679h3 deferred heredoc export GIT_COMMON_DIR" "$WT_A" $'export GIT_COMMON_DIR='"$WT_B"$'/.git; cat <<EOF\n$(git commit -m x)\nEOF' t679h3
+expect_record "t679h deferred heredoc export GIT_COMMON_DIR records unknown" t679h3 ""
+
+hook 0 "t679i commit A" "$WT_A" "git commit -m x" t679i
+hook 0 "t679i env -S GIT_DIR commit" "$WT_A" "env -S \"FOO=1 GIT_DIR=$WT_B/.git git commit -m x\"" t679i
+expect_record "t679i env -S GIT_DIR commit records unknown" t679i ""
+hook 0 "t679i1b commit A" "$WT_A" "git commit -m x" t679i1b
+hook 0 "t679i1b env -S leading GIT_DIR commit" "$WT_A" "env -S \"GIT_DIR=$WT_B/.git git commit -m x\"" t679i1b
+expect_record "t679i1b env -S leading GIT_DIR commit records unknown" t679i1b ""
+hook 0 "t679i2 env -S commit -m GIT_DIR=foo" "$WT_A" 'env -S "git commit -m" GIT_DIR=foo' t679i2
+expect_record "t679i env -S commit -m GIT_DIR=foo records A" t679i2 "$WT_A"
+hook 2 "t679i env -S push B blocks" "$WT_B" "git push" t679i2
+hook 0 "t679i3 env -S single-word commit -m GIT_DIR=foo" "$WT_A" 'env -S "git commit -m GIT_DIR=foo"' t679i3
+expect_record "t679i3 env -S single-word commit -m GIT_DIR=foo records A" t679i3 "$WT_A"
+hook 2 "t679i3 env -S single-word push B blocks" "$WT_B" "git push" t679i3
+
 echo "---"
 echo "$count cases"
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

@@ -37,9 +37,9 @@ import tempfile
 import time
 
 import commit_diff
+from runner_wrap import cmd_prefix, unwrap_past_env
 from shell_quotes import (
     strip_redirections,
-    unwrap_runners,
 )
 from shell_state import (
     State,
@@ -173,6 +173,11 @@ def _main():
     state_path = os.environ.get("PT_STATE", "")
 
     def run_command(argv, state, ctx):
+        # Propagate exported REPO_ENV keys (e.g. GIT_COMMON_DIR) before early
+        # exits so deferred heredoc openers snapshot them into deferral_states.
+        for k in commit_diff.REPO_ENV:
+            if k in state.vars:
+                state.env[k] = state.vars[k] or ""
         # A call whose argv differs from the previous call's starts a new
         # occurrence; identical consecutive calls (git push; git push) stay one
         # occurrence.
@@ -180,7 +185,7 @@ def _main():
         if key != ctx.last_key or not ctx.groups:
             ctx.groups.append([])
             ctx.last_key = key
-        unwrapped, info = unwrap_runners(argv)
+        unwrapped, info = unwrap_past_env(argv)
         if not unwrapped:
             return
         if apply_dir_builtin(argv, state):
@@ -188,13 +193,11 @@ def _main():
         name = unwrapped[0].rsplit("/", 1)[-1].lower()
         if name not in ("git", "gh"):
             return
-        for k in commit_diff.REPO_ENV:
-            if k in state.vars:
-                state.env[k] = state.vars[k] or ""
         eff_state = effective_state(state, info)
         if name == "git":
+            prefix = cmd_prefix(argv, unwrapped)
             repointed = any(k in commit_diff.REPO_ENV for k in eff_state.env) or any(
-                "=" in w and w.partition("=")[0].rstrip("+") in commit_diff.REPO_ENV for w in argv
+                "=" in w and w.partition("=")[0].rstrip("+") in commit_diff.REPO_ENV for w in prefix
             )
             ev = judge_git(unwrapped, eff_state, payload_cwd, repointed)
         else:
