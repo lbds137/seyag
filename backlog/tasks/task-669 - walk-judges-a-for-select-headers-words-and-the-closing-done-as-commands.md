@@ -2,10 +2,11 @@
 id: TASK-669
 title: >-
   walk judges a for/select header's words and the closing done as commands
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - seyag-b
 created_date: '2027-01-01T13:45:00Z'
-updated_date: '2027-01-01T22:40:00Z'
+updated_date: '2027-01-02T09:29:32Z'
 labels:
   - hooks
 dependencies: []
@@ -28,3 +29,10 @@ Runtime capture (2027-01-01, TASK-662 review round 8 driver verification): a cas
 
 Runtime capture (2027-01-01, TASK-662 fix round 7 driver verification): a function definition INSIDE a loop body misses `_body_commands`' def-header recognition for all three spellings — the header words emit as a command argv (`function f`; runtime-observed records `(P['function f'],True,False,False)` / `(P['f'],True,False,False)` at the post-fix tree, round-8 harness shapes s-A/s-B), the def body's assignment is judged as a plain command write, and the scan's rebinds come out `[]`. Judged `status` throughout (masked walk-side by TASK-670), so it stays latent. The round-8 ledger's in-loop matrix (s-A/s-B `[]`, s-C `['V']`) was this gap, not the third-spelling defect fix round 7 repaired — that one is flat-level only (`function NAME ( )` at a true command position; its row pins the flat property). Mechanism (code-reading, not verified in isolation): the header follows the body's leading `do`, and the words fall through to the word-glue path instead of either recognition branch. Not fixed in round 7 (position-axis, beyond finding 1's class); the fix belongs with this card's walker work or a future round.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+needs Opus read before release
+Driver model: `gemini-pro-orchestrator-neon` (plan: Gemini Neon High, exec: Gemini Helium High); worker model: `gemini-4-neon-high` (`agy-worker`). Review rounds: 0 (in progress).
+<!-- SECTION:NOTES:END -->
