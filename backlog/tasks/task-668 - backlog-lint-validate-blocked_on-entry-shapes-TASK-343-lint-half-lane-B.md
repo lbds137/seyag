@@ -1,11 +1,11 @@
 ---
 id: TASK-668
 title: 'backlog-lint: validate blocked_on entry shapes (TASK-343 lint half, lane B)'
-status: In Progress
+status: Done
 assignee:
   - Seyag B
 created_date: '2027-01-01T10:48:00Z'
-updated_date: '2027-01-01T23:51:00Z'
+updated_date: '2027-01-02T00:14:00Z'
 labels:
   - bin
   - tests
@@ -24,8 +24,8 @@ The grammar is settled de facto: the platform side's fleet brief (lib/fleet_brie
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 backlog-lint validates blocked_on entry shapes and rejects malformed ones (empty entry, missing repo prefix on a TASK-N form, unquoted spaces in an owner: or event: line, unknown prefix), red-first with probe coverage
-- [ ] #2 Legal entries for all three forms pass the lint, including a foreign-repo prefix, on a fixture carrying both valid and invalid stores
+- [x] #1 backlog-lint validates blocked_on entry shapes and rejects malformed ones (empty entry, missing repo prefix on a TASK-N form, unquoted spaces in an owner: or event: line, unknown prefix), red-first with probe coverage
+- [x] #2 Legal entries for all three forms pass the lint, including a foreign-repo prefix, on a fixture carrying both valid and invalid stores
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -33,4 +33,5 @@ The grammar is settled de facto: the platform side's fleet brief (lib/fleet_brie
 <!-- SECTION:NOTES:BEGIN -->
 2027-01-01 (Seyag, split from TASK-343 at claim): lane B card (bin/backlog-lint + its probe); parent TASK-343 keeps the skill half (field definition, examples). Grammar reference: the platform side's lib/fleet_brief.py:3823-3881 (TASK-453 scope 2) already parses this exact grammar fleet-wide, and its blocked_on resolver and ask_stale depend on it — keep the two byte-compatible. Red-first: the probe rows land before the lint change.
 Fold, low, from the coordinator (2027-01-01, verified by Seyag A against this repo at `82020056`): the `has_priority` check at `bin/backlog-lint:189` uses `^\s*priority:` and so matches indented keys — a nested `field_updated_at:` block's indented `priority:` line (a backlog.md 2.x shape) would pass a card that has no real top-level priority. The same unanchored regex sits at `hooks/lib/checks/backlog-priority-guard.py:101`; whole-class sweep (`git grep -n 's\*priority:' -- plugins/seyag/bin plugins/seyag/hooks`) finds exactly these two sites, and the reads at `bin/backlog-lint:448` and `:453` are anchored and fine. Ride: anchor both to the line start, add a probe row with a nested key.
+Done 2027-01-01 (Seyag B): `plugins/seyag/bin/backlog-lint` now validates frontmatter `blocked_on:` entries against `<repo>:TASK-N | owner:"TEXT" | event:"TEXT"` (empty forms `[]`, bare key, `null`, `~`, `none` pass; prose is never scanned; `owner:` never gates status moves) and prints a distinct-file summary count. Both `has_priority` regexes (`plugins/seyag/bin/backlog-lint:206` and `plugins/seyag/hooks/lib/checks/backlog-priority-guard.py:101`) are anchored to line start (`^priority:`). Rebased onto `92cf5f87` (TASK-678); our `blocked_on` probe rows sit at `case 22a`, `case 22b`, `case 22c` (and `case 4b` passes `SYG_BACKLOG_EXTRA_KEYS=field_updated_at`). Red-first confirmed via `probe-red-check` at `92cf5f87` (`case 4b`, `case 22b`, `case 22c`). Canaries (verified on pre-rebase tree, plugin logic unchanged): purpose canary 13 new FAIL lines; `backlog-lint` anchor canary 1 new FAIL; `backlog-priority-guard.py` anchor canary 1 new FAIL; `_cut_yaml_comment` canary 3 new FAIL.
 <!-- SECTION:NOTES:END -->

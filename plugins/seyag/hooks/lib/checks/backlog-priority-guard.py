@@ -98,7 +98,7 @@ def has_priority(path):
     for line in lines[1:]:
         if line.strip() == "---":
             break
-        m = re.match(r"^\s*priority:\s*(\S.*?)\s*$", line)
+        m = re.match(r"^priority:\s*(\S.*?)\s*$", line)
         if m and m.group(1).strip().strip("\"'"):
             return True
     return False

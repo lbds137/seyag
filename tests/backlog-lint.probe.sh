@@ -200,6 +200,36 @@ for f in \
   fi
 done
 
+# 4b. Nested indented priority key (e.g. under field_updated_at:) must not satisfy top-level
+#     has_priority in either backlog-lint or backlog-priority-guard.sh.
+s4b="$t/store-nested-priority"
+make_store "$s4b"
+cat >"$s4b/backlog/tasks/task-1 - nested-prio.md" <<'EOF'
+---
+id: TASK-1
+title: Nested priority only
+status: To Do
+field_updated_at:
+  priority: high
+---
+EOF
+out4b=$(SYG_BACKLOG_EXTRA_KEYS=field_updated_at "$LINT" --store "$s4b" 2>&1); rc4b=$?
+g4b_rc=0
+if command -v jq >/dev/null 2>&1; then
+  jq -nc --arg c 'backlog task edit 1 -s "To Do"' --arg w "$s4b" \
+    '{tool_input: {command: $c}, cwd: $w}' \
+    | env -u SYG_BACKLOG_PRIORITY_STATUSES SYG_TRACKING_SURFACE=backlog-md bash "$GUARD" >/dev/null 2>&1
+  g4b_rc=$?
+  [ "$rc4b" = 1 ] \
+    && grep -qF 'backlog-lint: backlog/tasks/task-1 - nested-prio.md: status "To Do" has no priority' <<<"$out4b" \
+    && ! grep -qF 'foreign frontmatter' <<<"$out4b" \
+    && [ "$g4b_rc" = 2 ] \
+    && ok "case 4b: nested indented priority key is flagged by both backlog-lint and backlog-priority-guard" \
+    || bad "case 4b: nested indented priority key (lint_rc=$rc4b guard_rc=$g4b_rc out=$out4b)"
+else
+  bad "case 4b: jq missing, cannot check backlog-priority-guard parity"
+fi
+
 # 5. Status forms judged: status: 'In Progress', status: "to do" (case-insensitive),
 #    and a file with no status: line (falls to default_status To Do) — each a finding without priority.
 s5="$t/store-statuses"
@@ -554,8 +584,8 @@ out16b=$("$LINT" --store "$s16b" 2>&1); rc16b=$?
   || bad "case 16b: deferred medium/low (rc=$rc16b out=$out16b)"
 
 # 16b2. The wait fields the backlog-md skill documents are clean: trigger: on a Deferred task,
-#       blocked_on: on an open one. The lint does not read these fields yet, so this row does not
-#       check that they are valid YAML.
+#       blocked_on: on an open one. blocked_on: entry shapes are validated (see case 22);
+#       trigger: stays unchecked.
 s16w="$t/store-wait-fields"
 make_store "$s16w"
 cat >"$s16w/backlog/tasks/task-1 - deferred-wait.md" <<'EOF'
@@ -2098,5 +2128,331 @@ out="$out_ovr"
 [ "$ok21e" = 1 ] \
   && ok "case 21e: SYG_BACKLOG_EXTRA_KEYS (env and config) allows listed keys and nested sub-keys while refusing others" \
   || bad "case 21e: SYG_BACKLOG_EXTRA_KEYS (ok=$rc_ok/$out_ok env=$rc_env/$out_env cfg=$rc_cfg/$out_cfg ovr=$rc_ovr/$out_ovr)"
+
+# 22. blocked_on: entry shape validation (<repo>:TASK-N | owner:"TEXT" | event:"TEXT").
+# 22a. Valid blocked_on forms, empty forms, owner on In Progress/Done, and prose blockers exit 0.
+s22a="$t/store-blocked-valid"
+make_store "$s22a"
+cat >"$s22a/backlog/tasks/task-1 - foreign-tasks.md" <<'EOF'
+---
+id: TASK-1
+title: Foreign repo tasks
+status: To Do
+priority: medium
+blocked_on:
+  - other-repo:TASK-42
+  - my.repo_1:BUG-7.2
+---
+EOF
+cat >"$s22a/backlog/tasks/task-2 - quoted-owner-event.md" <<'EOF'
+---
+id: TASK-2
+title: Quoted owner and event
+status: To Do
+priority: medium
+blocked_on:
+  - owner:"pick the export format"
+  - event:"upstream 2.1 tagged"
+  - owner:"pick #1"
+---
+EOF
+cat >"$s22a/backlog/tasks/task-3 - unquoted-single-word.md" <<'EOF'
+---
+id: TASK-3
+title: Single-word unquoted owner and event
+status: To Do
+priority: low
+blocked_on:
+  - owner:approve
+  - event:release
+---
+EOF
+cat >"$s22a/backlog/tasks/task-4 - whole-entry-quoted.md" <<'EOF'
+---
+id: TASK-4
+title: Whole-entry quoted forms
+status: To Do
+priority: low
+blocked_on:
+  - "owner:pick a name"
+  - 'event:it''s ready'
+---
+EOF
+cat >"$s22a/backlog/tasks/task-5 - flow-list.md" <<'EOF'
+---
+id: TASK-5
+title: Inline flow list
+status: To Do
+priority: low
+blocked_on: [other-repo:TASK-1, owner:"choose, one"]
+---
+EOF
+cat >"$s22a/backlog/tasks/task-6 - empty-flow.md" <<'EOF'
+---
+id: TASK-6
+title: Empty flow list
+status: To Do
+priority: low
+blocked_on: []
+---
+EOF
+cat >"$s22a/backlog/tasks/task-7 - bare-key.md" <<'EOF'
+---
+id: TASK-7
+title: Bare blocked_on followed by another key
+status: To Do
+priority: low
+blocked_on:
+labels:
+  - sample
+---
+EOF
+cat >"$s22a/backlog/tasks/task-8 - null-val.md" <<'EOF'
+---
+id: TASK-8
+title: Null blocked_on
+status: To Do
+priority: low
+blocked_on: null
+---
+EOF
+cat >"$s22a/backlog/tasks/task-9 - tilde-val.md" <<'EOF'
+---
+id: TASK-9
+title: Tilde blocked_on
+status: To Do
+priority: low
+blocked_on: ~
+---
+EOF
+cat >"$s22a/backlog/tasks/task-10 - comment-header.md" <<'EOF'
+---
+id: TASK-10
+title: Comment on blocked_on header
+status: To Do
+priority: low
+blocked_on: # wait list
+  - other-repo:TASK-9
+---
+EOF
+cat >"$s22a/backlog/tasks/task-11 - owner-in-progress.md" <<'EOF'
+---
+id: TASK-11
+title: Owner blocker while In Progress
+status: In Progress
+priority: medium
+blocked_on:
+  - owner:"confirm naming"
+---
+EOF
+cat >"$s22a/backlog/tasks/task-12 - owner-done.md" <<'EOF'
+---
+id: TASK-12
+title: Owner blocker on Done card
+status: Done
+blocked_on:
+  - owner:"retro signoff"
+---
+EOF
+cat >"$s22a/backlog/tasks/task-13 - prose-blocker.md" <<'EOF'
+---
+id: TASK-13
+title: Prose mentions a blocker only
+status: In Progress
+priority: low
+---
+
+Waiting on owner: pick a name and blocked_on:
+- plain text here
+EOF
+out22a=$("$LINT" --store "$s22a" 2>&1); rc22a=$?
+[ "$rc22a" = 0 ] && [ -z "$out22a" ] \
+  && ok "case 22a: valid blocked_on forms, empty forms, owner on open/done, and prose blockers exit 0 with empty stdout" \
+  || bad "case 22a: valid blocked_on store (rc=$rc22a out=$out22a)"
+
+# 22b. Malformed blocked_on entries are each rejected with the expected reason substring.
+s22b="$t/store-blocked-bad"
+make_store "$s22b"
+cat >"$s22b/backlog/tasks/task-1 - empty-block.md" <<'EOF'
+---
+id: TASK-1
+title: Empty block entry
+status: To Do
+priority: low
+blocked_on:
+  -
+---
+EOF
+cat >"$s22b/backlog/tasks/task-2 - comment-block.md" <<'EOF'
+---
+id: TASK-2
+title: Comment-only block entry
+status: To Do
+priority: low
+blocked_on:
+  -   # note
+---
+EOF
+cat >"$s22b/backlog/tasks/task-3 - empty-flow-item.md" <<'EOF'
+---
+id: TASK-3
+title: Empty flow-list entry
+status: To Do
+priority: low
+blocked_on: [other-repo:TASK-1, ]
+---
+EOF
+cat >"$s22b/backlog/tasks/task-4 - bare-task.md" <<'EOF'
+---
+id: TASK-4
+title: Bare task id
+status: To Do
+priority: low
+blocked_on:
+  - TASK-42
+---
+EOF
+cat >"$s22b/backlog/tasks/task-5 - space-colon.md" <<'EOF'
+---
+id: TASK-5
+title: Space after colon
+status: To Do
+priority: low
+blocked_on:
+  - other-repo: TASK-42
+---
+EOF
+cat >"$s22b/backlog/tasks/task-6 - owner-spaces.md" <<'EOF'
+---
+id: TASK-6
+title: Unquoted owner spaces
+status: To Do
+priority: low
+blocked_on:
+  - owner: pick a name
+---
+EOF
+cat >"$s22b/backlog/tasks/task-7 - event-spaces.md" <<'EOF'
+---
+id: TASK-7
+title: Unquoted event spaces
+status: To Do
+priority: low
+blocked_on:
+  - event:vendor ships fix
+---
+EOF
+cat >"$s22b/backlog/tasks/task-8 - empty-owner.md" <<'EOF'
+---
+id: TASK-8
+title: Empty owner text
+status: To Do
+priority: low
+blocked_on:
+  - owner:""
+---
+EOF
+cat >"$s22b/backlog/tasks/task-9 - empty-event.md" <<'EOF'
+---
+id: TASK-9
+title: Empty event text
+status: To Do
+priority: low
+blocked_on:
+  - event:
+---
+EOF
+cat >"$s22b/backlog/tasks/task-10 - unknown-prefix.md" <<'EOF'
+---
+id: TASK-10
+title: Unknown prefix
+status: To Do
+priority: low
+blocked_on:
+  - foo:bar
+---
+EOF
+cat >"$s22b/backlog/tasks/task-11 - plain-spaces.md" <<'EOF'
+---
+id: TASK-11
+title: Plain unquoted text with spaces
+status: To Do
+priority: low
+blocked_on:
+  - plain text here
+---
+EOF
+out22b=$("$LINT" --store "$s22b" 2>&1); rc22b=$?
+b22_bad=0
+if [ "$rc22b" != 1 ]; then
+  b22_bad=1
+fi
+for spec in \
+  "task-1 - empty-block.md|empty entry" \
+  "task-2 - comment-block.md|empty entry" \
+  "task-3 - empty-flow-item.md|empty entry" \
+  "task-4 - bare-task.md|task id with no repo prefix" \
+  "task-5 - space-colon.md|space after the colon" \
+  "task-6 - owner-spaces.md|unquoted text with spaces" \
+  "task-7 - event-spaces.md|unquoted text with spaces" \
+  "task-8 - empty-owner.md|with no text" \
+  "task-9 - empty-event.md|with no text" \
+  "task-10 - unknown-prefix.md|unknown form" \
+  "task-11 - plain-spaces.md|unquoted entry with spaces"; do
+  file="${spec%%|*}"
+  reason="${spec#*|}"
+  if ! grep -qF "backlog-lint: backlog/tasks/$file: malformed blocked_on entry" <<<"$out22b" \
+    || ! grep -qF "$reason" <<<"$(grep -F "backlog/tasks/$file:" <<<"$out22b")"; then
+    b22_bad=1
+    bad "case 22b: missing '$reason' finding for $file"
+  fi
+done
+[ "$b22_bad" = 0 ] \
+  && ok "case 22b: malformed blocked_on entries are rejected with expected reasons" \
+  || bad "case 22b: malformed blocked_on output (rc=$rc22b out=$out22b)"
+
+# 22c. Mixed valid and invalid store reports only invalid cards and counts distinct files.
+s22c="$t/store-blocked-mixed"
+make_store "$s22c"
+cat >"$s22c/backlog/tasks/task-1 - valid-a.md" <<'EOF'
+---
+id: TASK-1
+title: Valid blocked_on A
+status: To Do
+priority: medium
+blocked_on:
+  - other-repo:TASK-10
+---
+EOF
+cat >"$s22c/backlog/tasks/task-2 - valid-b.md" <<'EOF'
+---
+id: TASK-2
+title: Valid blocked_on B
+status: To Do
+priority: medium
+blocked_on:
+  - owner:"pick one"
+---
+EOF
+cat >"$s22c/backlog/tasks/task-3 - invalid-two.md" <<'EOF'
+---
+id: TASK-3
+title: Two malformed entries in one file
+status: To Do
+priority: medium
+blocked_on:
+  - TASK-99
+  - foo:bar
+---
+EOF
+out22c=$("$LINT" --store "$s22c" 2>&1); rc22c=$?
+n22c=$(grep -c '^backlog-lint: backlog/tasks/task-3 - invalid-two.md: malformed blocked_on entry' <<<"$out22c")
+[ "$rc22c" = 1 ] \
+  && [ "$n22c" = 2 ] \
+  && ! grep -qF 'task-1 - valid-a.md' <<<"$out22c" \
+  && ! grep -qF 'task-2 - valid-b.md' <<<"$out22c" \
+  && grep -qxF 'backlog-lint: 1 task file(s) have malformed blocked_on entries: expected <repo>:TASK-N | owner:"TEXT" | event:"TEXT"' <<<"$out22c" \
+  && ok "case 22c: mixed valid and invalid store reports only invalid cards and counts distinct files" \
+  || bad "case 22c: mixed store (rc=$rc22c n=$n22c out=$out22c)"
 
 exit "$fail"
