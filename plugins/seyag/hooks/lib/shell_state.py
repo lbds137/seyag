@@ -39,6 +39,8 @@ from shell_quotes import (
     MAX_WRAPPER_DEPTH,
     _Op,
     _PIPE_OPS,
+    _REDIRECT_OPERATOR,
+    _REDIRECT_WORD,
     _executed_span_interiors,
     _pipelines,
     _tokens,
@@ -943,6 +945,20 @@ def _unplaced_anchor(span, piece_records, entry_snapshots):
     return out
 
 
+def _next_after_redirs(piece, idx, op):
+    """First token after redirections following `piece[idx]`, or `op`."""
+    j = idx + 1
+    while j < len(piece) and not isinstance(piece[j], _Op):
+        w = piece[j]
+        if _REDIRECT_OPERATOR.match(w) or (_REDIRECT_WORD.match(w) and w.endswith((">&", "<&"))):
+            j += 2 if j + 1 < len(piece) and not isinstance(piece[j + 1], _Op) else 1
+        elif _REDIRECT_WORD.match(w):
+            j += 1
+        else:
+            break
+    return piece[j] if j < len(piece) else op
+
+
 def walk(
     text,
     depth,
@@ -1108,7 +1124,7 @@ def walk(
     def _pop_frame(kinds):
         for idx in range(len(frames) - 1, -1, -1):
             if frames[idx][0] in kinds:
-                return frames.pop(idx)[1]
+                return frames.pop(idx)[1:]
         return None
 
     def _top_frame(kinds):
@@ -1290,19 +1306,21 @@ def walk(
                     idx += 1
                 continue
             if w in ("if", "while", "until"):
+                saved_list = [st.copy() for st in list_entry]
                 if w in ("while", "until"):
                     body = _loop_body_tokens(pieces, piece_index, idx)
                     if body:
                         _apply_loop_entry(body, worlds, S, F, list_entry, void_names)
                 cur = _dedup(F + S) if list_op else worlds
-                frames.append((w, [st.copy() for st in cur]))
+                frames.append((w, [st.copy() for st in cur], saved_list))
                 idx += 1
                 continue
             if w == "case":
                 cur = _dedup(F + S) if list_op else worlds
-                frames.append(("case", [st.copy() for st in cur]))
+                frames.append(("case", [st.copy() for st in cur], [st.copy() for st in list_entry]))
                 break
             if w in ("for", "select"):
+                saved_list = [st.copy() for st in list_entry]
                 if idx + 1 < len(piece) and not isinstance(piece[idx + 1], _Op):
                     vname = piece[idx + 1]
                     # The list items: the piece's plain tokens after `in`, up to
@@ -1335,11 +1353,11 @@ def walk(
                         skip_names=skip, scan_body=_body_after_header(body),
                     )
                 cur = _dedup(F + S) if list_op else worlds
-                frames.append(("for", [st.copy() for st in cur]))
+                frames.append(("for", [st.copy() for st in cur], saved_list))
                 break
             if w == "{":
                 cur = _dedup(F + S) if list_op else worlds
-                frames.append(("{", [st.copy() for st in cur]))
+                frames.append(("{", [st.copy() for st in cur], [st.copy() for st in list_entry]))
                 idx += 1
                 continue
             if w in ("else", "elif"):
@@ -1354,27 +1372,24 @@ def walk(
                 idx += 1
                 continue
             if w in ("fi", "done", "esac"):
-                kinds = (
-                    ("if",)
-                    if w == "fi"
-                    else (("case",) if w == "esac" else ("while", "until", "for"))
-                )
-                entry = _pop_frame(kinds)
-                if entry is not None:
+                kinds = ("if",) if w == "fi" else (("case",) if w == "esac" else ("while", "until", "for"))
+                popped = _pop_frame(kinds)
+                if popped is not None:
+                    entry, saved_list = popped
                     worlds = _dedup([st.copy() for st in entry] + worlds)
                     S = [st.copy() for st in worlds]
-                    if list_op is None:
-                        list_entry = [st.copy() for st in worlds]
+                    list_entry = [st.copy() for st in saved_list]
                 idx += 1
                 continue
             if w == "}":
-                entry = _pop_frame(("{",))
-                nxt = piece[idx + 1] if idx + 1 < len(piece) else op
-                if entry is not None and isinstance(nxt, _Op) and nxt in ("|", "|&", "&"):
-                    worlds = _dedup([st.copy() for st in entry] + worlds)
-                    S = [st.copy() for st in worlds]
-                    if list_op is None:
-                        list_entry = [st.copy() for st in worlds]
+                popped = _pop_frame(("{",))
+                nxt = _next_after_redirs(piece, idx, op)
+                if popped is not None:
+                    entry, saved_list = popped
+                    if isinstance(nxt, _Op) and nxt in ("|", "|&", "&"):
+                        worlds = _dedup([st.copy() for st in entry] + worlds)
+                        S = [st.copy() for st in worlds]
+                    list_entry = [st.copy() for st in saved_list]
                 idx += 1
                 continue
             break
@@ -1402,6 +1417,7 @@ def walk(
         if op in ("&&", "||"):
             list_op = str(op)
         else:
+            restored_list_entry = False
             if stages or list_op is not None:
                 combined = _dedup(F + S)
                 if not combined:
@@ -1422,10 +1438,10 @@ def walk(
                 # `>(...)` process substitutions also run in child shells but
                 # keep the entry+after merge — conservative, can only
                 # over-block, never miss.
-                frames.append(("(subst" if piece and piece[-1].endswith("$") else "(", [st.copy() for st in worlds]))
+                frames.append(("(subst" if piece and piece[-1].endswith("$") else "(", [st.copy() for st in worlds], [st.copy() for st in list_entry]))
             elif op == ")":
                 if frames and frames[-1][0] in ("(", "(subst"):
-                    kind, entry = frames.pop()
+                    kind, entry, saved_list = frames.pop()
                     if kind == "(subst":
                         # An unquoted $(...) interior is a child shell — the parent's cwd/env/vars never change, so its
                         # after-worlds must not survive the ')': an else-branch substitution's unresolvable cd once pinned
@@ -1434,7 +1450,10 @@ def walk(
                         worlds = [st.copy() for st in entry]
                     else:
                         worlds = _dedup([st.copy() for st in entry] + worlds)
-            list_entry = [st.copy() for st in worlds]
+                    list_entry = [st.copy() for st in saved_list]
+                    restored_list_entry = True
+            if not restored_list_entry:
+                list_entry = [st.copy() for st in worlds]
             S = [st.copy() for st in worlds]
             F = []
             list_op = None
