@@ -630,6 +630,36 @@ expect_allow "jq . .env > /tmp/x 2>/dev/null" "jq . .env > /tmp/x 2>/dev/null"
 expect_allow "jq . .env &> /tmp/x" "jq . .env &> /tmp/x"
 expect_allow "jq . .env > /tmp/x 2>&1" "jq . .env > /tmp/x 2>&1"
 expect_allow "jq . .env > /tmp/x 2>/tmp/err" "jq . .env > /tmp/x 2>/tmp/err"
+# TASK-68: when stdout goes to a valid non-/dev/null file sink and only fd 2 is
+# missing (non-stderr-builtin filter, single statement for relative targets),
+# name the exact fd-2 remedy instead of the generic >/dev/null 2>&1 advice.
+expect_deny "jq file sink missing fd 2 names 2>/dev/null or 2>file (abs path)" "jq . .env > /tmp/x" 'also sink stderr (`2>/dev/null` or `2>file`'
+expect_deny "jq settings.json file sink missing fd 2 (relative single-stmt)" 'jq '\''.hooks.PreToolUse[0].matcher="X"'\'' settings.json > s2.json' 'also sink stderr (`2>/dev/null` or `2>file`'
+expect_deny "jq file sink with 2>&1 before >file names fd-2 remedy" "jq . .env 2>&1 > /tmp/x" 'also sink stderr (`2>/dev/null` or `2>file`'
+expect_allow "jq settings.json file sink + 2>/dev/null" 'jq '\''.hooks.PreToolUse[0].matcher="X"'\'' settings.json > s2.json 2>/dev/null'
+expect_allow "jq settings.json file sink + 2>file" 'jq '\''.hooks.PreToolUse[0].matcher="X"'\'' settings.json > s2.json 2>err.log'
+tmp_err=$(mktemp)
+out=$(payload_for "jq 'stderr' .env > /tmp/x" | env -i PATH="$PATH" HOME="$HOME" PYTHONDONTWRITEBYTECODE=1 bash "$HOOK" 2>"$tmp_err")
+rc=$?
+err=$(cat "$tmp_err")
+rm -f "$tmp_err"
+if [ "$rc" -eq 2 ] && grep -q "ENV-PRINT BLOCKED" <<<"$err" && ! grep -qF 'sink both fds' <<<"$err" && ! grep -qF 'also sink stderr' <<<"$err"; then
+  pass=$((pass + 1))
+else
+  echo "FAIL [jq stderr-builtin file sink without sink clauses]: expected rc=2 + ENV-PRINT BLOCKED + no 'sink both fds' or 'also sink stderr' on stderr, got rc=$rc stdout=$out stderr=$err" >&2
+  fail=$((fail + 1))
+fi
+tmp_err=$(mktemp)
+out=$(payload_for 'jq '\''.hooks.PreToolUse[0].matcher="X"'\'' settings.json > s2.json && mv s2.json settings.json' | env -i PATH="$PATH" HOME="$HOME" PYTHONDONTWRITEBYTECODE=1 bash "$HOOK" 2>"$tmp_err")
+rc=$?
+err=$(cat "$tmp_err")
+rm -f "$tmp_err"
+if [ "$rc" -eq 2 ] && grep -qF 'or sink both fds (`>/dev/null 2>&1`)' <<<"$err" && ! grep -qF 'also sink stderr' <<<"$err"; then
+  pass=$((pass + 1))
+else
+  echo "FAIL [jq multi-stmt relative file sink keeps generic sink-both-fds clause]: expected rc=2 + generic sink-both-fds + no 'also sink stderr' on stderr, got rc=$rc stdout=$out stderr=$err" >&2
+  fail=$((fail + 1))
+fi
 
 # --- Bypass: SYG_ALLOW_ENV_PRINT=1 ---
 expect_allow "SYG_ALLOW_ENV_PRINT=1 env" "SYG_ALLOW_ENV_PRINT=1 env"
