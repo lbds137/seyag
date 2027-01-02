@@ -50,11 +50,14 @@
 #     behind `-`, but does not itself drop the temp-repo excuse. A re-pointed
 #     destructive command still asks even from a non-repo cwd. Test seam: env SYG_DISCARD_TEMP_ROOTS_OVERRIDE
 #     (newline-separated roots replacing the list; empty means none);
-#   - the delegation step-0 heal: `reset --hard` (only that form, to ANY
-#     ref/commit — the heal's conditions do not pin the reset's target) in a
-#     linked worktree whose branch matches the extended regex SYG_WORKTREE_BRANCH_RE
-#     (default `^worktree-agent-`; an invalid regex matches nothing) and whose
-#     `git status --porcelain --untracked-files=all` is empty at hook time.
+#   - the delegation step-0 heal: `reset --hard` (only that form) in a linked
+#     worktree whose branch matches the extended regex SYG_WORKTREE_BRANCH_RE
+#     (default `^worktree-agent-`; an invalid regex matches nothing), whose
+#     `git status --porcelain --untracked-files=all` is empty at hook time,
+#     and whose target tree (when a commit-ish other than HEAD is named) does
+#     not overwrite an ignored file or directory on disk (checked by comparing
+#     HEAD's tree against the target's tree so untouched ignored dirs such as
+#     `node_modules/` stay silent; an unknown ref passes like R45).
 #     The delegation skill's shipped step-0 block — the literal
 #     `WT='<unit worktree>'` assignment plus `git reset --hard "$REQ"` inside
 #     the `&&` chain — is recognized by that literal too: when the raw command
@@ -108,10 +111,16 @@
 #     `--ignored=matching` when the source is a ref other than HEAD or the
 #     index, which can overwrite an ignored worktree file plain porcelain
 #     never shows — is empty at hook time: nothing staged, unstaged,
-#     untracked or (for a ref source) ignored under the named paths, so the
+#     untracked or (for a ref source) ignored under the named paths, and for a
+#     non-HEAD/index source no proper ancestor inside the worktree (or the path
+#     itself when written with trailing `/`, `/.`, or `/..`, respecting `:/` /
+#     `:(top)` magic) exists on disk as a non-directory (regular file, symlink
+#     including a symlink to a directory, FIFO, etc.; unsupported magic such as
+#     `:(icase)` fails closed to an ask), so the
 #     command discards nothing. Any dirty named path, a directory pathspec
 #     holding one, untracked files under a named path, an ignored file under
-#     a named path of a ref source, a non-literal path word, a
+#     a named path of a ref source, a non-directory ancestor of a ref-source
+#     path, a non-literal path word, a
 #     `--pathspec-from-file` form, or a failing git call keeps the ask;
 #     branch-moving checkout forms are untouched, and a single positional is
 #     still judged as a path — except that a refused word resolving to a
