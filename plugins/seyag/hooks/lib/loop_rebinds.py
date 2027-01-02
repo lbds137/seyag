@@ -24,8 +24,9 @@ subshell still reads the shell's current value — and the real-wrapper gate
 stays: a non-builtin runner's argv assigns its child shell, so its uses and
 assignments alike are skipped.
 
-Known gaps: `eval`/`source` strings are not parsed (their names are covered
-by the eval_like rule's over-count); same-text function calls and
+Known gaps: `eval`/`source` strings and `mapfile`/`readarray -C` callbacks
+are not parsed (their names are covered by the eval_like rule's over-count);
+same-text function calls and
 function-call text like `f` appearing as a plain command are not resolved to
 their definitions (the def body's interior assignments are already excluded
 by the frame rule; the call's words read as uses); arithmetic `for` headers
@@ -552,7 +553,16 @@ def _body_commands(body):
     return [tuple(r) for r in records]
 
 
-def scan_loop_rebinds(body, skip_names, *, track_vars, var_ref_re, builtin_runners, state_factory):
+def scan_loop_rebinds(
+    body,
+    skip_names,
+    *,
+    track_vars,
+    var_ref_re,
+    builtin_runners,
+    state_factory,
+    is_eval_like=None,
+):
     """The names `body` expands before its first unconditional assignment of
     the same name, minus `skip_names` (a for/select site passes the
     header-bound names: the header re-binds them every iteration, so a body
@@ -569,7 +579,10 @@ def scan_loop_rebinds(body, skip_names, *, track_vars, var_ref_re, builtin_runne
         # a pure-assignment argv unwraps to []: `track_vars` reads it below,
         # the same order `track_vars` itself uses (assignments before the
         # runner gate)
-        if unwrapped and unwrapped[0] in ("eval", "source", "."):
+        if unwrapped and (
+            unwrapped[0] in ("eval", "source", ".")
+            or (is_eval_like is not None and is_eval_like(unwrapped))
+        ):
             eval_like = True  # its string assigns this shell what no scan can read
         for word in strip_redirections(unwrapped):
             for m in var_ref_re.finditer(word):
