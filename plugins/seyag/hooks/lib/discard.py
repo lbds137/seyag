@@ -82,6 +82,7 @@ Contract:
 import os
 import posixpath
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -107,6 +108,8 @@ from shell_quotes import (
     strip_heredoc_bodies,
     strip_quoted_indexed,
     strip_redirections,
+    unwrap_runners,
+    wrapped_command_strings,
 )
 from prose_skip import executed_spans, names_shell
 from shell_state import (
