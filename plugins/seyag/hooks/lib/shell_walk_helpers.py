@@ -34,6 +34,9 @@ _BUILTIN_RUNNERS = {"builtin", "command"}
 # `eval` walks a copy, `source`/`.` scripts are never read, and same-text
 # function calls join them via `_collect_functions`.
 _VOIDING_NAMES = frozenset(("eval", "source", "."))
+# Differs from loop_rebinds._CMD_POSITION_WORDS: function discovery keeps
+# if/while/until transparent and handles `function` explicitly, whereas the
+# env-scan filter matches `_loop_body_tokens`'s frame words.
 _CMD_POS_WORDS = frozenset(
     ("{", "then", "do", "else", "elif", "if", "while", "until", "!", "time")
 )
@@ -90,7 +93,7 @@ def _void_tracked(state):
             state.env[k] = "$"
 
 
-def _scan_env_writes(argvs, void_names, _depth=0):
+def _scan_env_writes(argvs, void_names, _depth=0, func_env=None):
     """Return `(has_void, has_dyn_cmd, exported_keys, unset_keys)` for `argvs`."""
     has_void = False
     has_dyn_cmd = False
@@ -103,13 +106,15 @@ def _scan_env_writes(argvs, void_names, _depth=0):
         name = unwrapped[0]
         if name in void_names:
             has_void = True
+            if func_env and name in func_env:
+                exported_keys.update(func_env[name])
             if name in _VOIDING_NAMES and _depth == 0:
                 for inner in wrapped_command_strings(shlex.join(argv)):
                     inner_argvs = [
                         a for p in _pipelines(_tokens(inner)) for a in p
                     ]
                     _, _, i_exp, i_unset = _scan_env_writes(
-                        inner_argvs, void_names, _depth=1
+                        inner_argvs, void_names, _depth=1, func_env=func_env
                     )
                     exported_keys.update(i_exp)
                     unset_keys.update(i_unset)
@@ -178,6 +183,7 @@ def _apply_loop_entry(
     void_names,
     skip_names=frozenset(),
     scan_body=None,
+    func_env=None,
     *,
     track_vars,
     var_ref_re,
@@ -232,7 +238,7 @@ def _apply_loop_entry(
         at_cmd_pos = False
         scan_tokens.append(t)
     argvs = [a for p in _pipelines(scan_tokens) for a in p]
-    has_void, has_dyn, exp_k, unset_k = _scan_env_writes(argvs, void_names)
+    has_void, has_dyn, exp_k, unset_k = _scan_env_writes(argvs, void_names, func_env=func_env)
     if has_void or has_dyn or exp_k or unset_k:
         for st in worlds + S + F + list_entry:
             if has_void or (

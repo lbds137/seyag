@@ -1778,8 +1778,8 @@ check(
     ),
     (
         [{"V": None, "i": None}],
-        # the walk emits one git record for this shape (its `function f { … }`
-        # frame handling is walk-side, pinned as emitted today)
+        # the walk restores outer state when `function f { … }` closes (TASK-670),
+        # so git sees one record with the outer loop-entry vars (no `j` leak)
         [{"V": None, "i": None}],
     ),
 )
@@ -1930,12 +1930,9 @@ check(
         {"V": "reset", "i": None, "j": None},
     ],
 )
-# The function-body shape is deliberately NOT pinned: the walk itself applies
-# a function-definition body's assignments to the state, which shadows the
-# entry-null (`f() { V=status; }; git $V --hard` judges `status` even with
-# the scan excluding the def body) — the scan does not control that
-# walk-side behavior, so no row can pass it yet. Filed as TASK-670 (walk-side
-# defect: a function-definition body's state leaks into the walk).
+# Walk-level pins for function-definition bodies live in the TASK-670 block
+# below (TASK-670 fixed the walk-side leak so function bodies no longer
+# apply to outer state).
 # The for/select header's words (NAME, in, the list) are not body uses: a
 # header expansion plus a body assign-before-use keeps the value resolved —
 # the header re-binds the list every iteration, so the entry value is stable.
@@ -1953,14 +1950,9 @@ check(
     [v for a, v in run_vars("V=0; for i in $V; do V=x; git $V --hard; done") if a == ("done",)],
     [{"V": "0", "i": "0"}, {"V": "x", "i": "0"}],
 )
-# The function-definition frame gets a classifier-level pin instead of the
-# walk-level row the other three shapes have: the walk applies a def body's
-# assignments to the state (the leak the comment above names), so the judged
-# output cannot show this row's property either way. At the pre-fix head the
-# classifier counted the def body's assignment unconditional — driver
-# capture: records [(['V=status'], True, False, False), ...], rebinds set()
-# — and the later real rebind stayed hidden. The module does not exist at
-# base, so the row's red evidence is that capture, not a base run.
+# Classifier-level pins for `scan_loop_rebinds` on function-definition frames
+# (TASK-670 added walk-level pins below now that walk() isolates function
+# bodies from outer state).
 try:
     from loop_rebinds import _loop_body_tokens as _t662_lbt, scan_loop_rebinds as _t662_slr
     from shell_state import (
@@ -2019,6 +2011,213 @@ if _t662_slr is not None:
         ),
         [";", "do", ";", "echo", "mid", ";", "done", ";", "echo", "b", ";", "done"],
     )
+
+# --- TASK-670: function-definition body isolation & func_env call-site voiding ---
+_t670_basic = run_vars("f() { V=status; }; git $V --hard")
+check(
+    "t670: f() { V=status; }; git $V --hard does not leak V or emit f",
+    (
+        [v for a, v in _t670_basic if a == ("git", "$V", "--hard")],
+        any(a == ("f",) for a, _ in _t670_basic),
+    ),
+    ([{}], False),
+)
+check(
+    "t670: V=reset; f() { V=status; }; git $V --hard keeps outer V",
+    git_recs("V=reset; f() { V=status; }; git $V --hard"),
+    [{"V": "reset"}],
+)
+check(
+    "t670: function def inside for loop does not mask loop rebind null",
+    git_recs("V=log; for i in 1 2; do f() { V=status; }; git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}],
+)
+check(
+    "t670: function f { ... } does not leak V",
+    git_recs("function f { V=status; }; git $V --hard"),
+    [{}],
+)
+check(
+    "t670: function f() { ... } does not leak V",
+    git_recs("function f() { V=status; }; git $V --hard"),
+    [{}],
+)
+check(
+    "t670: newline-separated f()\\n{ ... } does not leak V",
+    git_recs("f()\n{\n  V=status\n}\ngit $V --hard"),
+    [{}],
+)
+check(
+    "t670: newline-separated function f\\n{ ... } does not leak V",
+    git_recs("function f\n{\n  V=status\n}\ngit $V --hard"),
+    [{}],
+)
+check(
+    "t670: f() ( V=status ) subshell body keeps outer V",
+    git_recs("V=reset; f() ( V=status ); git $V --hard"),
+    [{"V": "reset"}],
+)
+check(
+    "t670: function f ( V=status ) subshell body keeps outer V",
+    git_recs("V=reset; function f ( V=status ); git $V --hard"),
+    [{"V": "reset"}],
+)
+check(
+    "t670: function f () ( V=status ) subshell body keeps outer V",
+    git_recs("V=reset; function f () ( V=status ); git $V --hard"),
+    [{"V": "reset"}],
+)
+check(
+    "t670: f() if compound body keeps outer V",
+    git_recs("V=reset; f() if true; then V=status; fi; git $V --hard"),
+    [{"V": "reset"}],
+)
+check(
+    "t670: f() for compound body keeps outer V without leaking loop var",
+    git_recs("V=reset; f() for x in a; do V=status; done; git $V --hard"),
+    [{"V": "reset"}],
+)
+check(
+    "t670: f() while compound body keeps outer V",
+    git_recs("V=reset; f() while false; do V=status; done; git $V --hard"),
+    [{"V": "reset"}],
+)
+check(
+    "t670: f() case compound body keeps outer V",
+    git_recs("V=reset; f() case x in x) V=status;; esac; git $V --hard"),
+    [{"V": "reset"}],
+)
+check(
+    "t670: false && f() { ... } arm preserves outer V",
+    git_recs("V=reset; false && f() { V=status; }; git $V --hard"),
+    [{"V": "reset"}],
+)
+check(
+    "t670: f() { ... } && git preserves outer V",
+    git_recs("V=reset; f() { V=status; } && git $V --hard"),
+    [{"V": "reset"}],
+)
+check(
+    "t670: f() { ...; false; } || git preserves outer V",
+    git_recs("V=reset; f() { V=status; false; } || git $V --hard"),
+    [{"V": "reset"}],
+)
+check(
+    "t670: redirected f() { ... } >/dev/null && git preserves outer V",
+    git_recs("V=reset; f() { V=status; } >/dev/null && git $V --hard"),
+    [{"V": "reset"}],
+)
+check(
+    "t670: exit inside uncalled function body does not kill outer state",
+    git_recs("V=reset; f() { exit 1; }; git $V --hard"),
+    [{"V": "reset"}],
+)
+check(
+    "t670: return inside uncalled function body does not kill outer state",
+    git_recs("V=reset; f() { return 0; }; git $V --hard"),
+    [{"V": "reset"}],
+)
+check(
+    "t670: nested function definitions restore outer V",
+    git_recs("V=reset; f() { g() { V=inner; }; V=outer; }; git $V --hard"),
+    [{"V": "reset"}],
+)
+check(
+    "t670: non-funcdef control x=(); { V=status; } still applies V",
+    git_recs("x=(); { V=status; }; git $V --hard"),
+    [{"x": None, "V": "status"}],
+)
+check(
+    "t670: non-funcdef control a[0]=(); { V=status; } still applies V",
+    git_recs("a[0]=(); { V=status; }; git $V --hard"),
+    [{"V": "status"}],
+)
+check(
+    "t670: unconsumed f() [[ -n $V ]]; { V=status; } does not swallow later brace group",
+    git_recs("f() [[ -n $V ]]; { V=status; }; git $V --hard"),
+    [{"V": "status"}],
+)
+check(
+    "t670: cd inside uncalled function body does not move outer cwd",
+    cwd_of_last("f() { cd /tmp; }; pwd"),
+    BASE,
+)
+_t670_nr_recs, _t670_nr_st = _walk_env("V=status; f() { declare -n ref=V; }; git $V --hard")
+check(
+    "t670: declare -n inside uncalled function body does not disable outer vars",
+    (_t670_nr_st.vars_disabled, [v for n, _, v in _t670_nr_recs if n == "git"]),
+    (False, [{"V": "status"}]),
+)
+_t670_env_keep, _ = _walk_env("export GH_REPO=own/x; f() { :; }; gh pr create")
+check(
+    "t670: uncalled empty function preserves outer GH_REPO",
+    [e.get("GH_REPO") for n, e, _ in _t670_env_keep if n == "gh"],
+    ["own/x"],
+)
+_t670_env_uncalled, _ = _walk_env("f() { export GH_REPO=other/x; }; gh pr create")
+check(
+    "t670: uncalled function export does not leak GH_REPO",
+    [e.get("GH_REPO") for n, e, _ in _t670_env_uncalled if n == "gh"],
+    [None],
+)
+_t670_env_called, _ = _walk_env("f() { export GH_REPO=other/x; }; f; gh pr create")
+check(
+    "t670: calling function that exports GH_REPO without prior outer export voids GH_REPO",
+    [e.get("GH_REPO") for n, e, _ in _t670_env_called if n == "gh"],
+    ["$"],
+)
+_t670_env_trans, _ = _walk_env("g() { export GH_REPO=other/x; }; f() { g; }; f; gh pr create")
+check(
+    "t670: transitive function call propagates GH_REPO voiding",
+    [e.get("GH_REPO") for n, e, _ in _t670_env_trans if n == "gh"],
+    ["$"],
+)
+check(
+    "t670: calling function still voids outer tracked var V",
+    git_recs("V=status; f() { V=reset; }; f; git $V --hard"),
+    [{"V": None}],
+)
+_t670_env_loop, _ = _walk_env("f() { export GH_REPO=other/x; }; for i in 1 2; do gh pr create; f; done")
+check(
+    "t670: function call in loop body voids GH_REPO at loop entry via func_env",
+    [e.get("GH_REPO") for n, e, _ in _t670_env_loop if n == "gh"],
+    ["$"],
+)
+check(
+    "t670: uncalled eval inside function body does not void outer V",
+    git_recs('V=reset; f() { eval "V=status"; }; git $V --hard'),
+    [{"V": "reset"}],
+)
+
+# Carried lows from #1083 (green-stable coverage pins):
+# #1083 low #1: current unclosed-arm EOF behavior — an unclosed `{` in an `&&`
+# arm never reaches `_exit_arm`, so final state at EOF holds the arm-only var.
+check(
+    "t1083-low1: unclosed &&-arm brace at EOF leaves arm-only state (current syntax pin)",
+    run("V=reset; false && { V=status")[2].vars,
+    {"V": "status"},
+)
+# #1083 low #2: green-stable coverage pins for `func_name_pending` in
+# `shell_walk_helpers._apply_loop_entry` (`function for` / `function done`).
+from shell_walk_helpers import _apply_loop_entry as _t1083_ale
+from shell_quotes import _tokens as _t1083_toks
+for _t1083_kw in ("for", "done"):
+    _t1083_st = State(BASE, {"GIT_DIR": "/real/repo"}, payload_cwd=BASE)
+    _t1083_ale(
+        _t1083_toks(f"function {_t1083_kw} {{ export GIT_DIR=/other; }}"),
+        [_t1083_st], [], [], [], frozenset(),
+        track_vars=_t662_tv, var_ref_re=_t662_vr, state_factory=State,
+    )
+    check(
+        f"t1083-low2: _apply_loop_entry retains function {_t1083_kw} env write",
+        _t1083_st.env.get("GIT_DIR"),
+        "$",
+    )
+check(
+    "t1083-low2: function for inside loop body voids GIT_DIR via _git_dir_recs (green-stable pin)",
+    _git_dir_recs("V=log; for i in 1 2; do git reset --hard; function for { export GIT_DIR=/other; }; done"),
+    ["$"],
+)
 
 print("---")
 if failures:

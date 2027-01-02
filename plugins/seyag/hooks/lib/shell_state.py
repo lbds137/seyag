@@ -39,6 +39,8 @@ from shell_quotes import (
     MAX_WRAPPER_DEPTH,
     _Op,
     _PIPE_OPS,
+    _REDIRECT_OPERATOR,
+    _REDIRECT_WORD,
     _executed_span_interiors,
     _pipelines,
     _tokens,
@@ -696,6 +698,7 @@ def walk(
     approve=None,
     _approved=False,
     _functions=frozenset(),
+    _func_env=None,
     _keep_bodies=False,
 ):
     """Walk `text`'s commands in EXECUTION order across possible states
@@ -748,6 +751,7 @@ def walk(
     )
     functions = set(_functions) | _collect_functions(tokens)
     void_names = functions | _VOIDING_NAMES
+    func_env = {k: set(v) for k, v in _func_env.items()} if _func_env else {}
     if depth == 0 or not hasattr(ctx, "shell_fed"):
         ctx.shell_fed = names_shell(text)
     if not hasattr(ctx, "deferral_states"):
@@ -846,6 +850,33 @@ def walk(
     list_op = None
     else_entries = []
     frames = []
+    funcdef_pending = None  # function name awaiting its compound body opener
+    skip_next_rparen = False  # True right after `NAME (` or `function NAME (` whose next piece is `([], ')')`
+
+    def _is_posix_funcdef_head(piece, idx, op, pieces, piece_index):
+        w = piece[idx]
+        return (
+            idx == len(piece) - 1
+            and op == "("
+            and piece_index + 1 < len(pieces)
+            and pieces[piece_index + 1] == ([], _Op(")"))
+            and bool(w)
+            and w not in _FUNC_SKIP_WORDS
+            and "=" not in w
+            and not w.endswith("$")
+            and not (_REDIRECT_OPERATOR.match(w) or _REDIRECT_WORD.match(w))
+        )
+
+    def _consume_funcdef():
+        nonlocal funcdef_pending, worlds, S, else_entries
+        func_name = funcdef_pending
+        funcdef_pending = None
+        if func_name is not None and else_entries:
+            for entry in else_entries:
+                worlds = _dedup(worlds + [st.copy() for st in entry])
+            S = [st.copy() for st in worlds]
+            else_entries = []
+        return func_name
 
     def _pop_frame(kinds):
         for idx in range(len(frames) - 1, -1, -1):
@@ -919,6 +950,7 @@ def walk(
                 approve=approve,
                 _approved=span_approved,
                 _functions=functions,
+                _func_env=func_env,
                 _keep_bodies=(span in exec_interiors),
             )
         before = w.copy()
@@ -928,12 +960,30 @@ def walk(
         if approve is not None:
             ctx.approved = pipe_approved
         run_command(argv, w, ctx)
+        unwrapped_v, info_v = unwrap_runners(argv)
+        called_func = (
+            expand_vars(unwrapped_v[0], w)
+            if unwrapped_v and (set(info_v["runners"]) <= _BUILTIN_RUNNERS)
+            else None
+        )
+        if any(frame[4] is not None for frame in frames):
+            _, _, exp_k, _ = _scan_env_writes([argv], void_names, func_env=func_env)
+            for k in TRACKED_ENV:
+                if k in exp_k or (k in w.env and w.env[k] != before.env.get(k)):
+                    for frame in frames:
+                        if frame[4] is not None:
+                            func_env.setdefault(frame[4], set()).add(k)
         voided = _is_voiding_cmd(argv, w, void_names)
         if voided:
             _void_tracked(w)
+            if called_func and called_func in func_env:
+                for k in func_env[called_func]:
+                    w.env[k] = "$"
+                for frame in frames:
+                    if frame[4] is not None:
+                        func_env.setdefault(frame[4], set()).update(func_env[called_func])
         ctx.visited.add(w.snapshot())
-        unwrapped, _ = unwrap_runners(argv)
-        if unwrapped and unwrapped[0] in ("exit", "return"):
+        if unwrapped_v and unwrapped_v[0] in ("exit", "return"):
             return [], []
         if voided:
             return [w], [w.copy()]
@@ -1014,6 +1064,7 @@ def walk(
                             approve=approve,
                             _approved=pipe_approved,
                             _functions=functions,
+                            _func_env=func_env,
                         )
                         if same_shell:
                             for k in TRACKED_ENV:
@@ -1023,6 +1074,9 @@ def walk(
                 for w in p_s + p_f:
                     for k in inner_tracked:
                         w.env[k] = "$"
+                for frame in frames:
+                    if frame[4] is not None:
+                        func_env.setdefault(frame[4], set()).update(inner_tracked)
                 p_s, p_f = _dedup(p_s), _dedup(p_f)
             return p_s, p_f
 
@@ -1054,14 +1108,24 @@ def walk(
                         approve=approve,
                         _approved=pipe_approved,
                         _functions=functions,
+                        _func_env=func_env,
                     )
         return [w.copy() for w in acc], [w.copy() for w in acc]
 
     for piece_index, (piece, op) in enumerate(pieces):
+        if skip_next_rparen:
+            skip_next_rparen = False
+            piece_records.append((piece, op, [_anchor_snapshot(st) for st in (S or list_entry or worlds)]))
+            continue
+        if not piece and op == "\n" and funcdef_pending is not None:
+            piece_records.append((piece, op, [_anchor_snapshot(st) for st in (S or list_entry or worlds)]))
+            continue
         # The words a `(` opens onto, when one command closes it again.
         following = pieces[piece_index + 1 : piece_index + 2] if op == "(" else []
         inside = following[0][0] if following and following[0][1] == ")" else []
         idx = 0
+        skip_piece = False
+        function_subshell_head = False
         while idx < len(piece) and not isinstance(piece[idx], _Op):
             w = piece[idx]
             if w in ("!", "then", "do"):
@@ -1074,29 +1138,63 @@ def walk(
                 if idx < len(piece) and piece[idx] == "--":
                     idx += 1
                 continue
+            if (
+                w == "function"
+                and idx + 1 < len(piece)
+                and not isinstance(piece[idx + 1], _Op)
+                and piece[idx + 1]
+            ):
+                funcdef_pending = piece[idx + 1]
+                idx += 2
+                if idx == len(piece):
+                    if (
+                        op == "("
+                        and piece_index + 1 < len(pieces)
+                        and pieces[piece_index + 1] == ([], _Op(")"))
+                    ):
+                        skip_next_rparen = True
+                        skip_piece = True
+                        break
+                    if op == "\n":
+                        skip_piece = True
+                        break
+                    if op == "(":
+                        function_subshell_head = True
+                        break
+                continue
             if w in ("if", "while", "until"):
                 saved_list = [st.copy() for st in list_entry]
                 arm = _enter_arm()
+                func_name = _consume_funcdef()
+                pre_loop_entry = [st.copy() for st in worlds]
                 if w in ("while", "until"):
                     body = _loop_body_tokens(pieces, piece_index, idx)
                     if body:
                         _apply_loop_entry(
                             body, worlds, S, F, list_entry, void_names,
+                            func_env=func_env,
                             track_vars=_track_vars, var_ref_re=VAR_REF_RE, state_factory=State,
                         )
-                cur = _dedup(F + S) if list_op else worlds
-                frames.append((w, [st.copy() for st in cur], saved_list, arm))
+                frames.append((
+                    w,
+                    pre_loop_entry if func_name is not None else [st.copy() for st in worlds],
+                    saved_list,
+                    arm,
+                    func_name,
+                ))
                 idx += 1
                 continue
             if w == "case":
                 saved_list = [st.copy() for st in list_entry]
                 arm = _enter_arm()
-                cur = _dedup(F + S) if list_op else worlds
-                frames.append(("case", [st.copy() for st in cur], saved_list, arm))
+                func_name = _consume_funcdef()
+                frames.append(("case", [st.copy() for st in worlds], saved_list, arm, func_name))
                 break
             if w in ("for", "select"):
                 saved_list = [st.copy() for st in list_entry]
                 arm = _enter_arm()
+                func_name = _consume_funcdef()
+                pre_loop_entry = [st.copy() for st in worlds]
                 if idx + 1 < len(piece) and not isinstance(piece[idx + 1], _Op):
                     vname = piece[idx + 1]
                     # The list items: the piece's plain tokens after `in`, up to
@@ -1127,16 +1225,22 @@ def walk(
                     _apply_loop_entry(
                         body, worlds, S, F, list_entry, void_names,
                         skip_names=skip, scan_body=_body_after_header(body),
+                        func_env=func_env,
                         track_vars=_track_vars, var_ref_re=VAR_REF_RE, state_factory=State,
                     )
-                cur = _dedup(F + S) if list_op else worlds
-                frames.append(("for", [st.copy() for st in cur], saved_list, arm))
+                frames.append((
+                    "for",
+                    pre_loop_entry if func_name is not None else [st.copy() for st in worlds],
+                    saved_list,
+                    arm,
+                    func_name,
+                ))
                 break
             if w == "{":
                 saved_list = [st.copy() for st in list_entry]
                 arm = _enter_arm()
-                cur = _dedup(F + S) if list_op else worlds
-                frames.append(("{", [st.copy() for st in cur], saved_list, arm))
+                func_name = _consume_funcdef()
+                frames.append(("{", [st.copy() for st in worlds], saved_list, arm, func_name))
                 idx += 1
                 continue
             if w in ("else", "elif"):
@@ -1158,9 +1262,14 @@ def walk(
                 )
                 popped = _pop_frame(kinds)
                 if popped is not None:
-                    entry, saved_list, arm = popped
-                    worlds = _dedup([st.copy() for st in entry] + worlds)
-                    S = [st.copy() for st in worlds]
+                    entry, saved_list, arm, func_name = popped
+                    if func_name is not None:
+                        worlds = [st.copy() for st in entry]
+                        S = [st.copy() for st in worlds]
+                        F = []
+                    else:
+                        worlds = _dedup([st.copy() for st in entry] + worlds)
+                        S = [st.copy() for st in worlds]
                     if arm is not None:
                         _exit_arm(arm, op)
                     list_entry = _dedup([st.copy() for st in saved_list] + [st.copy() for st in worlds])
@@ -1170,8 +1279,12 @@ def walk(
                 popped = _pop_frame(("{",))
                 nxt = _next_after_redirs(piece, idx, op)
                 if popped is not None:
-                    entry, saved_list, arm = popped
-                    if isinstance(nxt, _Op) and nxt in ("|", "|&", "&"):
+                    entry, saved_list, arm, func_name = popped
+                    if func_name is not None:
+                        worlds = [st.copy() for st in entry]
+                        S = [st.copy() for st in worlds]
+                        F = []
+                    elif isinstance(nxt, _Op) and nxt in ("|", "|&", "&"):
                         worlds = _dedup([st.copy() for st in entry] + worlds)
                         S = [st.copy() for st in worlds]
                     if arm is not None:
@@ -1179,9 +1292,22 @@ def walk(
                     list_entry = _dedup([st.copy() for st in saved_list] + [st.copy() for st in worlds])
                 idx += 1
                 continue
+            if _is_posix_funcdef_head(piece, idx, op, pieces, piece_index):
+                funcdef_pending = w
+                skip_next_rparen = True
+                skip_piece = True
+                break
             break
 
-        stages = [argv for p in _pipelines(piece) for argv in p]
+        if skip_piece:
+            if else_entries:
+                for entry in else_entries:
+                    worlds = _dedup(worlds + [st.copy() for st in entry])
+                else_entries = []
+            piece_records.append((piece, op, [_anchor_snapshot(st) for st in (S or list_entry or worlds)]))
+            continue
+
+        stages = [] if function_subshell_head else [argv for p in _pipelines(piece) for argv in p]
         if stages:
             if list_op is None or list_op == "&&":
                 piece_worlds = [_anchor_snapshot(st) for st in S]
@@ -1203,18 +1329,24 @@ def walk(
 
         if op in ("&&", "||"):
             list_op = str(op)
+            funcdef_pending = None
         else:
             restored_arm = False
             sub_arm = None
             sub_saved_list = None
+            sub_func = None
             if (
                 op == "("
                 and not stages
-                and list_op in ("&&", "||")
                 and not (piece and piece[-1].endswith("$"))
             ):
-                sub_saved_list = [st.copy() for st in list_entry]
-                sub_arm = _enter_arm()
+                sub_func = funcdef_pending
+                funcdef_pending = None
+                if list_op in ("&&", "||"):
+                    sub_saved_list = [st.copy() for st in list_entry]
+                    sub_arm = _enter_arm()
+            else:
+                funcdef_pending = None
             restored_list_entry = False
             if stages or list_op is not None:
                 combined = _dedup(F + S)
@@ -1241,16 +1373,19 @@ def walk(
                     [st.copy() for st in worlds],
                     sub_saved_list if sub_arm is not None else [st.copy() for st in list_entry],
                     sub_arm,
+                    sub_func,
                 ))
             elif op == ")":
                 if frames and frames[-1][0] in ("(", "(subst"):
-                    kind, entry, saved_list, arm = frames.pop()
-                    if kind == "(subst":
-                        # An unquoted $(...) interior is a child shell — the parent's cwd/env/vars never change, so its
-                        # after-worlds must not survive the ')': an else-branch substitution's unresolvable cd once pinned
-                        # its payload-cwd fallback onto every later command and blocked the delegation step-0 self-heal
-                        # from a live checkout (TASK-659). Interior states are already judged during the interior walk.
+                    kind, entry, saved_list, arm, func_name = frames.pop()
+                    if kind == "(subst" or func_name is not None:
+                        # An unquoted $(...) interior or function-definition subshell body
+                        # does not leak its after-worlds past ')'. Interior states are
+                        # already judged during the interior walk.
                         worlds = [st.copy() for st in entry]
+                        if func_name is not None:
+                            S = [st.copy() for st in worlds]
+                            F = []
                     else:
                         worlds = _dedup([st.copy() for st in entry] + worlds)
                     if arm is not None:
