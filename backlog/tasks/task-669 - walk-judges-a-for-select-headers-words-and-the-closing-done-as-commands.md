@@ -2,11 +2,11 @@
 id: TASK-669
 title: >-
   walk judges a for/select header's words and the closing done as commands
-status: In Progress
+status: Done
 assignee:
   - seyag-b
 created_date: '2027-01-01T13:45:00Z'
-updated_date: '2027-01-02T09:29:32Z'
+updated_date: '2027-01-02T10:34:15Z'
 labels:
   - hooks
 dependencies: []
@@ -35,4 +35,7 @@ Runtime capture (2027-01-01, TASK-662 fix round 7 driver verification): a functi
 <!-- SECTION:NOTES:BEGIN -->
 needs Opus read before release
 Driver model: `gemini-pro-orchestrator-neon` (plan: Gemini Neon High, exec: Gemini Helium High); worker model: `gemini-4-neon-high` (`agy-worker`). Review rounds: 0 (in progress).
+PR #1087 (`worktree-agent-b669`, code commit `6a76d33f`).
+Review rounds: 1 (PASS on `6a76d33f`; 6 lows filed in `docs/local/next-pr-lows.md`).
+Cloud test: `b669-6a76d33f98-20270102T101357Z` (green, tree `337d6d9f5b`).
 <!-- SECTION:NOTES:END -->
