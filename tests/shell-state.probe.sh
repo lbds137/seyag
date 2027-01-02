@@ -1183,10 +1183,14 @@ check(
     git_recs("for V in 1; do git $V --hard; V=x; done"),
     [{"V": "1"}],
 )
+_t662_post = run_vars("V=log; for i in 1 2; do git $V --hard; V=reset; done; echo after")
 check(
     "t662: post-loop worlds carry unknown and the body-end value",
-    [v for a, v in run_vars("V=log; for i in 1 2; do git $V --hard; V=reset; done") if a == ("done",)],
-    [{"V": None, "i": None}, {"V": "reset", "i": None}],
+    (
+        [v for a, v in _t662_post if a == ("echo", "after")],
+        any(a == ("done",) for a, _ in _t662_post),
+    ),
+    ([{"V": None, "i": None}, {"V": "reset", "i": None}], False),
 )
 check(
     "t662: a read-carried in-body assignment triggers",
@@ -1312,11 +1316,11 @@ _t662_n8 = run_vars("V=log; for i in 1 2; do false && { V=status; V=other; }; gi
 check(
     "t662: an arm group's second assignment does not hide the rebind (TASK-672)",
     (
-        [v for a, v in _t662_n8 if a == ("for", "i", "in", "1", "2")],
+        any(a[0] in ("for", "select", "done") for a, _ in _t662_n8),
         [v for a, v in _t662_n8 if a == ("git", "$V", "--hard")],
     ),
     (
-        [{"V": None, "i": None}],
+        False,
         [{"V": None, "i": None}, {"V": "other", "i": None}],
     ),
 )
@@ -1339,11 +1343,11 @@ _t662_rpipe = run_vars("V=log; for i in 1 2; do { V=status; } >/dev/null | cat; 
 check(
     "t662: a redirected piped group's assignment does not hide the rebind",
     (
-        [v for a, v in _t662_rpipe if a == ("for", "i", "in", "1", "2")],
+        any(a[0] in ("for", "select", "done") for a, _ in _t662_rpipe),
         [v for a, v in _t662_rpipe if a == ("git", "$V", "--hard")],
     ),
     (
-        [{"V": None, "i": None}],
+        False,
         [{"V": None, "i": None}, {"V": "status", "i": None}],
     ),
 )
@@ -1351,11 +1355,11 @@ _t662_rbg = run_vars("V=log; for i in 1 2; do { V=status; } 2>&1 & git $V --hard
 check(
     "t662: a redirected backgrounded group's assignment does not hide the rebind",
     (
-        [v for a, v in _t662_rbg if a == ("for", "i", "in", "1", "2")],
+        any(a[0] in ("for", "select", "done") for a, _ in _t662_rbg),
         [v for a, v in _t662_rbg if a == ("git", "$V", "--hard")],
     ),
     (
-        [{"V": None, "i": None}],
+        False,
         [{"V": None, "i": None}, {"V": "status", "i": None}],
     ),
 )
@@ -1366,11 +1370,11 @@ _t662_abg = run_vars("V=log; for i in 1 2; do { V=status; } && : & git $V --hard
 check(
     "t662: an and-or list backgrounded after a group's arm forks worlds at the use",
     (
-        [v for a, v in _t662_abg if a == ("for", "i", "in", "1", "2")],
+        any(a[0] in ("for", "select", "done") for a, _ in _t662_abg),
         [v for a, v in _t662_abg if a == ("git", "$V", "--hard")],
     ),
     (
-        [{"V": None, "i": None}],
+        False,
         [{"V": None, "i": None}, {"V": "status", "i": None}],
     ),
 )
@@ -1382,11 +1386,11 @@ _t662_f1a = run_vars("V=log; for i in 1 2; do V=status && { :; } & git $V --hard
 check(
     "t662: an arm head before a braced group stays in the enclosing and-or list the trailing & backgrounds",
     (
-        [v for a, v in _t662_f1a if a == ("for", "i", "in", "1", "2")],
+        any(a[0] in ("for", "select", "done") for a, _ in _t662_f1a),
         [v for a, v in _t662_f1a if a == ("git", "$V", "--hard")],
     ),
     (
-        [{"V": None, "i": None}],
+        False,
         [{"V": None, "i": None}, {"V": "status", "i": None}],
     ),
 )
@@ -1394,11 +1398,11 @@ _t662_f1b = run_vars("V=log; for i in 1 2; do V=status && if :; then :; fi & git
 check(
     "t662: an arm head before an if compound stays in the enclosing and-or list the trailing & backgrounds",
     (
-        [v for a, v in _t662_f1b if a == ("for", "i", "in", "1", "2")],
+        any(a[0] in ("for", "select", "done") for a, _ in _t662_f1b),
         [v for a, v in _t662_f1b if a == ("git", "$V", "--hard")],
     ),
     (
-        [{"V": None, "i": None}],
+        False,
         [{"V": None, "i": None}, {"V": "status", "i": None}],
     ),
 )
@@ -1406,11 +1410,11 @@ _t662_f1c = run_vars("V=log; for i in 1 2; do V=status && case x in x) : ;; esac
 check(
     "t662: an arm head before a case compound stays in the enclosing and-or list the trailing & backgrounds",
     (
-        [v for a, v in _t662_f1c if a == ("for", "i", "in", "1", "2")],
+        any(a[0] in ("for", "select", "done") for a, _ in _t662_f1c),
         [v for a, v in _t662_f1c if a == ("git", "$V", "--hard")],
     ),
     (
-        [{"V": None, "i": None}],
+        False,
         [{"V": None, "i": None}, {"V": "status", "i": None}],
     ),
 )
@@ -1418,13 +1422,13 @@ _t662_f1d = run_vars("V=log; for i in 1 2; do V=status && for j in a; do :; done
 check(
     "t662: an arm head before a nested for stays in the enclosing and-or list the trailing & backgrounds",
     (
-        [v for a, v in _t662_f1d if a == ("for", "i", "in", "1", "2")],
+        any(a[0] in ("for", "select", "done") for a, _ in _t662_f1d),
         [v for a, v in _t662_f1d if a == ("git", "$V", "--hard")],
     ),
     (
         # the j: 'a' in the post-list world is the walk's own binding of the
         # nested header name to its item value
-        [{"V": None, "i": None}],
+        False,
         [{"V": None, "i": None}, {"V": "status", "i": None, "j": "a"}],
     ),
 )
@@ -1432,11 +1436,11 @@ _t662_f1e = run_vars("V=log; for i in 1 2; do V=status && ( : ) & git $V --hard;
 check(
     "t662: an arm head before a subshell stays in the enclosing and-or list the trailing & backgrounds",
     (
-        [v for a, v in _t662_f1e if a == ("for", "i", "in", "1", "2")],
+        any(a[0] in ("for", "select", "done") for a, _ in _t662_f1e),
         [v for a, v in _t662_f1e if a == ("git", "$V", "--hard")],
     ),
     (
-        [{"V": None, "i": None}],
+        False,
         [{"V": None, "i": None}, {"V": "status", "i": None}],
     ),
 )
@@ -1447,11 +1451,11 @@ _t662_rspace = run_vars("V=log; for i in 1 2; do { V=status; } > /dev/null | cat
 check(
     "t662: a spaced redirect target after a group forks worlds at the use",
     (
-        [v for a, v in _t662_rspace if a == ("for", "i", "in", "1", "2")],
+        any(a[0] in ("for", "select", "done") for a, _ in _t662_rspace),
         [v for a, v in _t662_rspace if a == ("git", "$V", "--hard")],
     ),
     (
-        [{"V": None, "i": None}],
+        False,
         [{"V": None, "i": None}, {"V": "status", "i": None}],
     ),
 )
@@ -1459,11 +1463,11 @@ _t662_amp = run_vars("V=log; for i in 1 2; do { V=status; } &>/dev/null & git $V
 check(
     "t662: an &> redirect after a group forks worlds at the use",
     (
-        [v for a, v in _t662_amp if a == ("for", "i", "in", "1", "2")],
+        any(a[0] in ("for", "select", "done") for a, _ in _t662_amp),
         [v for a, v in _t662_amp if a == ("git", "$V", "--hard")],
     ),
     (
-        [{"V": None, "i": None}],
+        False,
         [{"V": None, "i": None}, {"V": "status", "i": None}],
     ),
 )
@@ -1702,13 +1706,13 @@ _t662_brace = run_vars("V=log; for i in 1 2; do { for j in a; do :; done; }; git
 check(
     "t662: a nested loop opened after a { group is retained to the outer body's end",
     (
-        [v for a, v in _t662_brace if a == ("for", "i", "in", "1", "2")],
+        any(a[0] in ("for", "select", "done") for a, _ in _t662_brace),
         [v for a, v in _t662_brace if a == ("git", "$V", "--hard")],
     ),
     (
         # the j: 'a' in the git view is the walk's own binding of the nested
         # header name to its item value, there once the entry-null lands
-        [{"V": None, "i": None}],
+        False,
         [{"V": None, "i": None, "j": "a"}],
     ),
 )
@@ -1716,11 +1720,11 @@ _t662_else = run_vars("V=log; for i in 1 2; do if false; then :; else while fals
 check(
     "t662: a nested loop opened after else is retained to the outer body's end",
     (
-        [v for a, v in _t662_else if a == ("for", "i", "in", "1", "2")],
+        any(a[0] in ("for", "select", "done") for a, _ in _t662_else),
         [v for a, v in _t662_else if a == ("git", "$V", "--hard")],
     ),
     (
-        [{"V": None, "i": None}],
+        False,
         [{"V": None, "i": None}],
     ),
 )
@@ -1745,11 +1749,11 @@ _t662_pwhile = run_vars("V=log; for i in 1 2; do printf x | while read l; do :; 
 check(
     "t662: a nested loop opened in a piped stage head is retained to the outer body's end (TASK-662 R6)",
     (
-        [v for a, v in _t662_pwhile if a == ("for", "i", "in", "1", "2")],
+        any(a[0] in ("for", "select", "done") for a, _ in _t662_pwhile),
         [v for a, v in _t662_pwhile if a == ("git", "$V", "--hard")],
     ),
     (
-        [{"V": None, "i": None}],
+        False,
         # the l: None is the walk's own binding of the piped read's header
         # name, there once the entry-null lands
         [{"V": None, "i": None}, {"V": None, "i": None, "l": None}],
@@ -1759,11 +1763,11 @@ _t662_lsfiles = run_vars("V=log; for i in 1 2; do git ls-files | while read f; d
 check(
     "t662: the realistic ls-files | while spelling is retained to the outer body's end (TASK-662 R6)",
     (
-        [v for a, v in _t662_lsfiles if a == ("for", "i", "in", "1", "2")],
+        any(a[0] in ("for", "select", "done") for a, _ in _t662_lsfiles),
         [v for a, v in _t662_lsfiles if a == ("git", "$V", "--hard")],
     ),
     (
-        [{"V": None, "i": None}],
+        False,
         # the f: None is the walk's own binding of the piped read's header
         # name, there once the entry-null lands
         [{"V": None, "i": None}, {"V": None, "i": None, "f": None}],
@@ -1773,11 +1777,11 @@ _t662_funcdef = run_vars("V=log; for i in 1 2; do function f { for j in a; do :;
 check(
     "t662: a nested loop opened in a function definition body is retained to the outer body's end (TASK-662 R6)",
     (
-        [v for a, v in _t662_funcdef if a == ("for", "i", "in", "1", "2")],
+        any(a[0] in ("for", "select", "done") for a, _ in _t662_funcdef),
         [v for a, v in _t662_funcdef if a == ("git", "$V", "--hard")],
     ),
     (
-        [{"V": None, "i": None}],
+        False,
         # the walk restores outer state when `function f { … }` closes (TASK-670),
         # so git sees one record with the outer loop-entry vars (no `j` leak)
         [{"V": None, "i": None}],
@@ -1787,11 +1791,11 @@ _t662_timepipe = run_vars("V=log; for i in 1 2; do time printf x | while read l;
 check(
     "t662: a nested loop opened in a time-piped stage head is retained to the outer body's end (TASK-662 R6)",
     (
-        [v for a, v in _t662_timepipe if a == ("for", "i", "in", "1", "2")],
+        any(a[0] in ("for", "select", "done") for a, _ in _t662_timepipe),
         [v for a, v in _t662_timepipe if a == ("git", "$V", "--hard")],
     ),
     (
-        [{"V": None, "i": None}],
+        False,
         # the l: None is the walk's own binding of the piped read's header
         # name, there once the entry-null lands
         [{"V": None, "i": None}, {"V": None, "i": None, "l": None}],
@@ -1807,11 +1811,11 @@ _t662_subshell = run_vars("V=log; for i in 1 2; do ( for j in a; do :; done ); g
 check(
     "t662: a nested loop opened in a subshell stays retained to the outer body's end (TASK-662 R6)",
     (
-        [v for a, v in _t662_subshell if a == ("for", "i", "in", "1", "2")],
+        any(a[0] in ("for", "select", "done") for a, _ in _t662_subshell),
         [v for a, v in _t662_subshell if a == ("git", "$V", "--hard")],
     ),
     (
-        [{"V": None, "i": None}],
+        False,
         # the j: 'a' in the git view is the walk's own binding of the nested
         # header name to its item value, there once the entry-null lands
         [{"V": None, "i": None}, {"V": None, "i": None, "j": "a"}],
@@ -1821,11 +1825,11 @@ _t662_casearm = run_vars("V=log; for i in 1 2; do case x in a) for j in a; do :;
 check(
     "t662: a nested loop opened in a case arm stays retained to the outer body's end (TASK-662 R6)",
     (
-        [v for a, v in _t662_casearm if a == ("for", "i", "in", "1", "2")],
+        any(a[0] in ("for", "select", "done") for a, _ in _t662_casearm),
         [v for a, v in _t662_casearm if a == ("git", "$V", "--hard")],
     ),
     (
-        [{"V": None, "i": None}],
+        False,
         [{"V": None, "i": None}, {"V": None, "i": None, "j": "a"}],
     ),
 )
@@ -1833,11 +1837,11 @@ _t662_twolevel = run_vars("V=log; for i in 1 2; do for j in 1; do for k in a; do
 check(
     "t662: a two-level nested loop stays retained to the outer body's end (TASK-662 R6)",
     (
-        [v for a, v in _t662_twolevel if a == ("for", "i", "in", "1", "2")],
+        any(a[0] in ("for", "select", "done") for a, _ in _t662_twolevel),
         [v for a, v in _t662_twolevel if a == ("git", "$V", "--hard")],
     ),
     (
-        [{"V": None, "i": None}],
+        False,
         # the j/k entries are the walk's own bindings of the nested header
         # names to their item values, there once the entry-null lands
         [{"V": None, "i": None, "j": "1"}, {"V": None, "i": None, "j": "1", "k": "a"}],
@@ -1847,11 +1851,11 @@ _t662_selarm = run_vars("V=log; for i in 1 2; do select v in a; do break; done; 
 check(
     "t662: a nested select body stays retained to the outer body's end (TASK-662 R6)",
     (
-        [v for a, v in _t662_selarm if a == ("for", "i", "in", "1", "2")],
+        any(a[0] in ("for", "select", "done") for a, _ in _t662_selarm),
         [v for a, v in _t662_selarm if a == ("git", "$V", "--hard")],
     ),
     (
-        [{"V": None, "i": None}],
+        False,
         # one git record: the walk's select entry binds v/REPLY and the break
         # ends the select's first pass — pinned as the walk emits them today
         [{"V": None, "i": None, "v": None, "REPLY": None}],
@@ -1861,36 +1865,24 @@ _t662_ifthen = run_vars("V=log; for i in 1 2; do if true; then for j in a; do :;
 check(
     "t662: a nested loop opened after then stays retained to the outer body's end (TASK-662 R6)",
     (
-        [v for a, v in _t662_ifthen if a == ("for", "i", "in", "1", "2")],
+        any(a[0] in ("for", "select", "done") for a, _ in _t662_ifthen),
         [v for a, v in _t662_ifthen if a == ("git", "$V", "--hard")],
     ),
     (
-        [{"V": None, "i": None}],
+        False,
         [{"V": None, "i": None}, {"V": None, "i": None, "j": "a"}],
     ),
 )
-# A positional-less `for i do …` body never runs in the hook's context (no
-# positional params, zero iterations — live bash agrees). The rebind scan
-# does NOT see this shape's body: `_loop_body_tokens` returns None for the
-# outer positional-less form, so no entry lands and no body scan runs. The
-# row pins the walk's zero-iteration emission only: the header glues into
-# one phantom record carrying the use, the body statements are walked with
-# their assignments applied, and no git record exists to judge — pinned as
-# the walk emits them today. Both the entry-null and the body scan for this
-# shape await the walk-side fix (TASK-669: flips when fixed).
+# TASK-669: positional-less `for i do ...` un-glues its body command, scans
+# rebinds across its body, and emits zero phantom `for`/`done` records.
+_t662_pos_do = run_vars("V=log; for i do git $V --hard; V=reset; done")
 check(
-    "t662: a positional-less for body's judged records stay as the walk emits them (TASK-669: flips when fixed)",
-    [
-        (a, v)
-        for a, v in run_vars("V=log; for i do git $V --hard; V=reset; done")
-        if a in (("for", "i", "do", "git", "$V", "--hard"), ("V=reset",), ("done",))
-    ],
-    [
-        (("for", "i", "do", "git", "$V", "--hard"), {"V": "log", "i": None}),
-        (("V=reset",), {"V": "reset", "i": None}),
-        (("done",), {"V": "log", "i": None}),
-        (("done",), {"V": "reset", "i": None}),
-    ],
+    "t662: a positional-less for body un-glues git and nulls rebinds (TASK-669)",
+    (
+        [v for a, v in _t662_pos_do if a == ("git", "$V", "--hard")],
+        any(a[0] in ("for", "select", "done") for a, _ in _t662_pos_do),
+    ),
+    ([{"V": None, "i": None}], False),
 )
 # A nested for/select's retained form glues its header words onto its first
 # body command (the header's `;` is skipped), so the env-writes scan reads
@@ -1916,19 +1908,11 @@ check(
     git_recs("V=log; for i in 1 2; do false && { V=status; }; git $V --hard; V=reset; done"),
     [{"V": None, "i": None}, {"V": "status", "i": None}],
 )
-# The walk's phantom records for the nested header words (the nested for's
-# header reads as a command, and the nested done too) are pinned as the walk
-# produces them today; the walk-side defect that emits them is TASK-669's (flips when fixed).
+# TASK-669: nested for headers and closing `done` no longer emit phantom records.
 check(
-    "t662: the nested for header's phantom records stay as the walk emits them (TASK-669: flips when fixed)",
+    "t662: the nested for header and done emit no phantom records (TASK-669)",
     [v for a, v in run_vars("V=log; for i in 1 2; do for j in $EMPTY; do V=status; done; git $V --hard; V=reset; done") if a in (("for", "j", "in", "$EMPTY"), ("done",))],
-    [
-        {"V": None, "i": None, "j": None},
-        {"V": None, "i": None, "j": None},
-        {"V": "status", "i": None, "j": None},
-        {"V": None, "i": None},
-        {"V": "reset", "i": None, "j": None},
-    ],
+    [],
 )
 # Walk-level pins for function-definition bodies live in the TASK-670 block
 # below (TASK-670 fixed the walk-side leak so function bodies no longer
@@ -1945,10 +1929,14 @@ check(
     git_recs("V=0; for i in $V; do V=x; git $V --hard; done"),
     [{"V": "x", "i": "0"}],
 )
+_t662_hdr_after = run_vars("V=0; for i in $V; do V=x; git $V --hard; done; echo after")
 check(
     "t662: a header-list expansion does not false-null the loop-entry value",
-    [v for a, v in run_vars("V=0; for i in $V; do V=x; git $V --hard; done") if a == ("done",)],
-    [{"V": "0", "i": "0"}, {"V": "x", "i": "0"}],
+    (
+        [v for a, v in _t662_hdr_after if a == ("echo", "after")],
+        any(a == ("done",) for a, _ in _t662_hdr_after),
+    ),
+    ([{"V": "0", "i": "0"}, {"V": "x", "i": "0"}], False),
 )
 # Classifier-level pins for `scan_loop_rebinds` on function-definition frames
 # (TASK-670 added walk-level pins below now that walk() isolates function
@@ -2266,6 +2254,237 @@ if _t662_slr is not None:
         _git_dir_recs("V=log; for i in 1 2; do git reset --hard; function for { export GIT_DIR=/other; }; done"),
         ["$"],
     )
+
+# --- TASK-669: no phantom headers/closers, positional-less loops, case keyword patterns, in-loop funcdefs ---
+def _argvs_of(text):
+    return [a for a, _ in run_vars(text)]
+
+
+# Part 1: zero phantom records for for/select headers and done/fi/esac closers.
+check(
+    "t669-p1: for-in emits only body commands (no for/done)",
+    _argvs_of("for i in $V; do echo $i; done"),
+    [("echo", "$i")],
+)
+check(
+    "t669-p1: select-in emits only body commands (no select/done)",
+    _argvs_of("select i in a b; do echo $i; done"),
+    [("echo", "$i")],
+)
+check(
+    "t669-p1: positional for i; do emits only body commands",
+    _argvs_of("for i; do echo $i; done"),
+    [("echo", "$i")],
+)
+check(
+    "t669-p1: newline positional for i\\ndo emits only body commands",
+    _argvs_of("for i\ndo echo $i; done"),
+    [("echo", "$i")],
+)
+check(
+    "t669-p1: arithmetic for emits no for/done phantom records",
+    any(a and a[0] in ("for", "done") for a in _argvs_of("for ((i=0; i<2; i++)); do echo $i; done")),
+    False,
+)
+check(
+    "t669-p1: while emits no done phantom record",
+    _argvs_of("while true; do echo a; done"),
+    [("true",), ("echo", "a")],
+)
+check(
+    "t669-p1: if emits no fi phantom record",
+    _argvs_of("if true; then echo a; fi"),
+    [("true",), ("echo", "a")],
+)
+check(
+    "t669-p1: done | cat still runs cat without phantom done",
+    _argvs_of("for i in a; do echo $i; done | cat"),
+    [("echo", "$i"), ("cat",)],
+)
+check(
+    "t669-p1: for header substitution is still judged",
+    ("git", "reset", "--hard") in _argvs_of('for i in "$(git reset --hard)"; do echo $i; done'),
+    True,
+)
+check(
+    "t669-p1: for header substitution runs on pre-loop V (allow direction)",
+    [v for a, v in run_vars('V=log; for i in "$(git $V --hard)"; do echo $V; V=reset; done') if a == ("git", "$V", "--hard")],
+    [{"V": "log"}],
+)
+check(
+    "t669-p1: done || cd b preserves both a and b worlds",
+    set(cwds_of("x", "for i in a; do cd a; done || cd b; x")) >= {BASE + "/a", BASE + "/b"},
+    True,
+)
+check(
+    "t669-p1: for i in do; do binds i='do' (not positional-less)",
+    [v for a, v in run_vars("for i in do; do echo $i; done") if a == ("echo", "$i")],
+    [{"i": "do"}],
+)
+
+# Part 2: positional-less `for NAME do` and `select NAME do`.
+check(
+    "t669-p2: set -- a; for i do git reset --hard; done un-glues git",
+    ("git", "reset", "--hard") in _argvs_of("set -- a; for i do git reset --hard; done")
+    and not any(a and a[0] in ("for", "done") for a in _argvs_of("set -- a; for i do git reset --hard; done")),
+    True,
+)
+check(
+    "t669-p2: set -- a; select i do git reset --hard; done un-glues git",
+    ("git", "reset", "--hard") in _argvs_of("set -- a; select i do git reset --hard; done")
+    and not any(a and a[0] in ("select", "done") for a in _argvs_of("set -- a; select i do git reset --hard; done")),
+    True,
+)
+check(
+    "t669-p2: positional-less for do rebind nulls V",
+    git_recs("V=log; for i do git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}],
+)
+check(
+    "t669-p2: positional-less for do without rebind keeps V='log' (allow direction)",
+    git_recs("V=log; for i do git $V --hard; done"),
+    [{"V": "log", "i": None}],
+)
+check(
+    "t669-p2: positional-less for do env write voids GIT_DIR",
+    _git_dir_recs("V=log; for i do git status; export GIT_DIR=/other; done"),
+    ["$"],
+)
+check(
+    "t669-p2: positional-less for do followed by compound opener if",
+    ("git", "reset", "--hard") in _argvs_of("for i do if true; then git reset --hard; fi; done"),
+    True,
+)
+check(
+    "t669-p2: nested positional-less for i do for j do",
+    ("git", "reset", "--hard") in _argvs_of("for i do for j do git reset --hard; done; done"),
+    True,
+)
+check(
+    "t669-p2: positional-less for do followed by subshell",
+    git_recs("V=log; for i do ( V=status ); git $V --hard; done"),
+    [{"V": "log", "i": None}, {"V": "status", "i": None}],
+)
+
+# Part 3: case keyword patterns (`done)`, `for)`, `(done)`, `a|done)`, `;&`, `;;&`).
+_t669_cdone = run_vars("V=log; for i in 1 2; do case $x in a) :;; done) :;; esac; git $V --hard; V=reset; done; echo after")
+check(
+    "t669-p3: case done) pattern keeps outer loop rebind, post-loop worlds, and emits no done command",
+    (
+        [v for a, v in _t669_cdone if a == ("git", "$V", "--hard")],
+        [v for a, v in _t669_cdone if a == ("echo", "after")],
+        any(a and a[0] in ("done", "esac") for a, _ in _t669_cdone),
+    ),
+    (
+        [{"V": None, "i": None}],
+        [{"V": None, "i": None}, {"V": "reset", "i": None}],
+        False,
+    ),
+)
+check(
+    "t669-p3: case for) pattern keeps outer loop rebind",
+    git_recs("V=log; for i in 1 2; do case $x in a) :;; for) :;; esac; git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}],
+)
+check(
+    "t669-p3: case (done) / (for) / (esac) patterns keep outer loop rebind",
+    git_recs("V=log; for i in 1 2; do case $x in (done) :;; (for) :;; (esac) :;; esac; git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}],
+)
+check(
+    "t669-p3: case a|done) pattern keeps outer loop rebind",
+    git_recs("V=log; for i in 1 2; do case $x in a|done) :;; esac; git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}],
+)
+check(
+    "t669-p3: case ;& and ;;& terminators before done)/for) keep outer loop rebind",
+    git_recs("V=log; for i in 1 2; do case $x in a) :;& done) :;;& for) :;; esac; git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}],
+)
+check(
+    "t669-p3: case done) without rebind keeps V='log' (allow direction)",
+    git_recs("V=log; for i in 1 2; do case $x in a) :;; done) :;; esac; git $V --hard; done"),
+    [{"V": "log", "i": None}],
+)
+check(
+    "t669-p3: substitution inside case pattern is still judged",
+    ("git", "reset", "--hard") in _argvs_of("case $x in a) :;; $(git reset --hard)) :;; esac"),
+    True,
+)
+
+# Part 4: in-loop function-definition header recognition in loop_rebinds._body_commands.
+if _t662_slr is not None:
+    from loop_rebinds import (
+        _CMD_POSITION_WORDS as _t669_cpw,
+        _body_after_header as _t669_bah,
+        _body_commands as _t669_bc,
+    )
+    from shell_quotes import _PIPE_OPS as _t669_pipe_ops
+
+    def _t669_pieces(text):
+        toks = _t662_to(text)[0]
+        ps, cur = [], []
+        for t in toks:
+            if isinstance(t, _t662_op) and t not in _t669_pipe_ops:
+                ps.append((cur, t))
+                cur = []
+            else:
+                cur.append(t)
+        if cur:
+            ps.append((cur, _t662_op(";")))
+        return ps
+
+    for _t669_label, _t669_def in (
+        ("f() { ... }", "f() { V=status; };"),
+        ("function f() { ... }", "function f() { V=status; };"),
+        ("function f { ... }", "function f { V=status; };"),
+    ):
+        _t669_body = _t669_bah(_t662_lbt(_t669_pieces(f"for i in 1 2; do {_t669_def} git $V --hard; V=reset; done"), 0, 0))
+        _t669_cmds = _t669_bc(_t669_body)
+        _t669_reb = sorted(_t662_slr(
+            _t669_body, {"i"},
+            track_vars=_t662_tv, var_ref_re=_t662_vr,
+            builtin_runners=_t662_br, state_factory=State,
+        ))
+        check(
+            f"t669-p4: in-loop {_t669_label} marks body conditional, drops def header, and rebinds V",
+            (
+                _t669_reb,
+                any(argv == ["V=status"] and cond for argv, _h, cond, _c in _t669_cmds),
+                any(argv and argv[0] in ("f", "function") for argv, *_ in _t669_cmds),
+            ),
+            (["V"], True, False),
+        )
+    _t669_allow_body = _t669_bah(_t662_lbt(_t669_pieces("for i in 1 2; do f() { V=status; }; V=status; git $V --hard; V=reset; done"), 0, 0))
+    check(
+        "t669-p4: in-loop funcdef followed by unconditional V=status before use keeps rebinds empty (allow direction)",
+        sorted(_t662_slr(
+            _t669_allow_body, {"i"},
+            track_vars=_t662_tv, var_ref_re=_t662_vr,
+            builtin_runners=_t662_br, state_factory=State,
+        )),
+        [],
+    )
+    # Carried low #1069 #2: _CMD_POSITION_WORDS membership pin.
+    check(
+        "t1069-low2: _CMD_POSITION_WORDS contains all expected command-position frame words",
+        {"{", "then", "else", "elif", "do", "!", "time", "function"} <= _t669_cpw,
+        True,
+    )
+
+# Carried low #1085 #4: nested function defined in body called outside & redefinition accumulation.
+_t1085_nested, _ = _walk_env("f() { g() { export GH_REPO=other/x; }; }; f; g; gh pr create")
+check(
+    "t1085-low4: nested function defined in body and called outside voids GH_REPO",
+    [e.get("GH_REPO") for n, e, _ in _t1085_nested if n == "gh"],
+    ["$"],
+)
+_t1085_redef, _ = _walk_env("f() { export GH_REPO=x; }; f() { :; }; f; gh pr create")
+check(
+    "t1085-low4: redefined function accumulates earlier GH_REPO export (fail-closed)",
+    [e.get("GH_REPO") for n, e, _ in _t1085_redef if n == "gh"],
+    ["$"],
+)
 
 print("---")
 if failures:

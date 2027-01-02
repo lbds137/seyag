@@ -2343,13 +2343,9 @@ def _pipelines_context(tokens, force_child=False):
         if isinstance(token, _Op):
             if token == "(":
                 idx = len(pipelines)
-                opened_piped = piped or bool(
-                    compound_stack and compound_stack[-1][3]
-                )
+                opened_piped = piped or bool(compound_stack and compound_stack[-1][3])
                 compound_stack.append([")", idx, idx, opened_piped])
-            inside_piped_compound = bool(
-                compound_stack and compound_stack[-1][3]
-            )
+            inside_piped_compound = bool(compound_stack and compound_stack[-1][3])
             while current:
                 kw = current[0][0]
                 if kw in _LEADING_KEYWORDS:
@@ -2361,12 +2357,12 @@ def _pipelines_context(tokens, force_child=False):
                             current = current[1:]
                 elif kw == "function" and len(current) >= 2:
                     current = current[2:]
+                elif kw in ("for", "select") and len(current) >= 3 and current[2][0] == "do":
+                    current = current[3:]
                 else:
                     break
             if current:
-                in_child = (
-                    force_child or inside_piped_compound or current[0][1]
-                )
+                in_child = force_child or inside_piped_compound or current[0][1]
                 pipeline.append(([w for w, _ in current], in_child))
             current = []
             popped_paren = False

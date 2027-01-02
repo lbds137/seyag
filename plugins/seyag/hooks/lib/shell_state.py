@@ -54,31 +54,44 @@ from loop_rebinds import (
     _loop_body_tokens,
 )
 from shell_walk_helpers import (
+    GLOB_CHARS,
     TRACKED_ENV,
+    VAR_REF_RE,
     _ASSIGN_RE,
+    _BASH_SET_NAMES,
     _BUILTIN_RUNNERS,
     _CMD_POS_WORDS,
+    _IDENT_RE,
     _VOIDING_NAMES,
     _anchor_snapshot,
     _apply_loop_entry,
+    _assign_word,
     _collect_functions,
+    _disable_vars,
+    _ifs_bearing,
+    _is_posix_funcdef_head,
     _is_valid_func_name,
+    _is_voiding_cmd,
+    _loop_item_value,
     _next_after_redirs,
     _resolve_func_env,
     _scan_env_writes,
     _subseq_indices,
+    _track_vars,
     _unplaced_anchor,
     _void_tracked,
+    bind_loop_header,
+    expand_judged_word,
+    expand_or_none,
+    expand_vars,
+    unresolvable_cd_target,
 )
 from open_quote import heredoc_scan_text, neutralize_unbalanced_bodies
 from prose_skip import executed_spans, names_shell
 
-GLOB_CHARS = set("*?[")
 MAX_WORLDS = 64
 
 CD_OPTION_RE = re.compile(r"^-[LPe@]+$")
-VAR_REF_RE = re.compile(r"\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})")
-_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _PWD_CD = ("$(pwd)", "`pwd`")
 _TOPLEVEL_CD = (
     "$(git rev-parse --show-toplevel)",
@@ -87,13 +100,6 @@ _TOPLEVEL_CD = (
     '"`git rev-parse --show-toplevel`"',
 )
 _PWD_PREFIXES = ("$(pwd)/", "`pwd`/")
-# Names bash rewrites itself on every command or match. A tracked value or an
-# environment entry of the same name is not what bash expands, so they stay
-# unresolved.
-_BASH_SET_NAMES = frozenset({
-    "_", "BASH_REMATCH", "BASH_COMMAND", "BASH_ARGV", "BASH_ARGV0",
-    "BASH_SOURCE", "FUNCNAME", "DIRSTACK",
-})
 
 
 _TOPLEVELS = {}  # per process: up to MAX_WORLDS worlds may ask for the same cwd
@@ -130,73 +136,6 @@ def _read_toplevel(cwd):
         return None
     top = res.stdout.decode("utf-8", "replace").rstrip("\r\n")
     return top if top.startswith("/") else None
-
-
-def unresolvable_cd_target(word):
-    # `~`-words other than `~` and `~/…` are judged in chdir, which has the
-    # state the decision needs.
-    return "$" in word or "`" in word or any(c in GLOB_CHARS for c in word)
-
-
-def expand_vars(word, state):
-    """Replace `$NAME` and `${NAME}` in `word` from `state` (`PWD`, `OLDPWD`,
-    `state.vars`, else `os.environ`). A name with no value, a `vars` entry of
-    None, or any other `$` form leaves `$` in the word so it stays
-    unresolvable. A name in `_BASH_SET_NAMES` always stays unresolved, even
-    when `state.vars` or the environment holds a value for it. When
-    `state.vars_disabled` is True (after a `declare`/`typeset`/`local -n`
-    nameref), no variable is expanded and `word` is returned unchanged so
-    `$PWD`, `$OLDPWD`, `state.vars`, and `os.environ` all stay unresolvable."""
-    if word is None or "$" not in word:
-        return word
-    if state.vars_disabled:
-        return word
-
-    def _sub(m):
-        name = m.group(1) or m.group(2)
-        if name == "PWD":
-            val = state.cwd
-        elif name == "OLDPWD":
-            val = state.oldpwd
-        elif name in _BASH_SET_NAMES:
-            val = None
-        elif name in state.vars:
-            val = state.vars[name]
-        else:
-            val = os.environ.get(name)
-        return val if val else m.group(0)
-
-    return VAR_REF_RE.sub(_sub, word)
-
-
-def expand_or_none(word, state):
-    """`expand_vars(word, state)`, or None when a `$` or a backtick survives
-    in the result: the word is unresolvable, and a caller whose verdict
-    depends on it fails closed instead of judging the raw text."""
-    w = expand_vars(word, state)
-    return None if "$" in w or "`" in w else w
-
-
-def _ifs_bearing(raw, val):
-    """True when a RAW word holding `$` expands to a value with IFS
-    whitespace: bash may split it into several words, so the walk binds it
-    unknown — the rule expand_judged_word and _loop_item_value share."""
-    return "$" in raw and any(c in val for c in " \t\n")
-
-
-def expand_judged_word(word, state):
-    """`expand_or_none(word, state)`, or None when the RAW word contains `$`
-    and the resolution holds IFS whitespace (space, tab, newline): the rule
-    `_loop_item_value` binds loop items by. The walk has already removed
-    quotes, so `"$s"` and `$s` reach a guard as the same word, and a
-    whitespace-bearing value may be one quoted word or several split ones;
-    a guard cannot say which bash runs, so the conservative reading is
-    unresolvable (never split). A literal word without `$` that holds a tab
-    or space stays resolvable."""
-    w = expand_or_none(word, state)
-    if w is None or _ifs_bearing(word, w):
-        return None
-    return w
 
 
 def expand_home(word):
@@ -473,219 +412,6 @@ def _dedup(worlds):
     return out
 
 
-def _assign_word(m, state):
-    name, plus, val = m.group(1), m.group(2), m.group(3)
-    if plus or state.vars_disabled:
-        state.vars[name] = None
-        return
-    val = expand_vars(val, state)
-    if not val or unresolvable_cd_target(val):
-        state.vars[name] = None
-    else:
-        state.vars[name] = val
-
-
-def _loop_item_value(item, state):
-    """The value a one-item `for NAME in ITEM` list binds NAME to, or None
-    when the walk cannot say (the name stays unknown). Bash brace-expands
-    and word-splits list items, which it does not do to an assignment value,
-    so past the `_assign_word` rules (`expand_vars`, then no `$`, backtick
-    or glob — unresolvable_cd_target): a RAW item holding `{` is unknown
-    (`{1/1,2/8}` runs two iterations; `_tokens` has already dequoted, so a
-    quoted `"{a,b}"` lands here too — over-block, the safe side), and a raw
-    item holding `$` whose expansion holds IFS whitespace is unknown
-    (`D="2/8 1/1"; for s in $D` runs two iterations; IFS is not tracked, and
-    a quoted `"$D"` is indistinguishable after dequoting, so it over-blocks
-    too). A quoted literal item (no `$`) still binds."""
-    if "{" in item:
-        return None
-    val = expand_vars(item, state)
-    if not val or unresolvable_cd_target(val):
-        return None
-    if _ifs_bearing(item, val):
-        return None
-    return val
-
-
-def bind_loop_header(kw, vname, items, st):
-    """One for/select header's binding into one world state. A one-item `for`
-    list binds the name to its item when the walk can follow it
-    (`_loop_item_value`); every other list leaves it unknown. `select` never
-    binds — an invalid reply (or EOF) runs the body with the name empty,
-    which the walk would misjudge as the item — and it rewrites REPLY to
-    None. The name and items are the caller's:
-    the walk binds whatever non-operator word follows `for`; scanning callers
-    validate the name before calling."""
-    bound = None
-    if kw == "for" and len(items) == 1:
-        bound = _loop_item_value(items[0], st)
-    st.vars[vname] = bound
-    if kw == "select":  # select also rewrites REPLY
-        st.vars["REPLY"] = None
-
-
-def _disable_vars(state):
-    """Mark `state` as having an active nameref: disable variable expansion,
-    null tracked `vars`, seed `TRACKED_ENV` keys as None so callers scanning
-    `state.vars` for repo-env repointing see it even through an alias, and
-    mark already-tracked `state.env` entries unresolvable (`"$"`). A nameref
-    deliberately over-blocks across consumers (repointed/elsewhere for every
-    repo env; literal `SYG_ALLOW_*` exports become `"$"`)."""
-    state.vars_disabled = True
-    for k in state.vars:
-        state.vars[k] = None
-    for k in TRACKED_ENV:
-        state.vars[k] = None
-        if k in state.env:
-            state.env[k] = "$"
-
-
-def _track_vars(argv, state):
-    words = strip_redirections(argv)
-    if not words:
-        return
-    matches = [_ASSIGN_RE.match(w) for w in words]
-    if all(matches):
-        for m in matches:
-            _assign_word(m, state)
-        return
-    unwrapped, info = unwrap_runners(argv)
-    if not unwrapped or not (set(info["runners"]) <= _BUILTIN_RUNNERS):
-        return
-    name = unwrapped[0]
-    args = strip_redirections(unwrapped[1:])
-    # Integer-only writers (let, (( )), wait -p, coproc, checkwinsize's
-    # COLUMNS/LINES) are deliberately not modelled: they only write integers,
-    # and a numeric directory name is too contrived to model.
-    if name == "unset":
-        i = 0
-        while i < len(args) and args[i].startswith("-"):
-            opt = args[i]
-            i += 1
-            if opt == "--":
-                break
-            if "f" in opt[1:]:
-                return
-        for w in args[i:]:
-            state.vars.pop(w, None)
-            state.vars[w] = None
-    elif name in ("export", "declare", "typeset", "local", "readonly"):
-        is_decl = name in ("declare", "typeset", "local")
-        nameref = False
-        unresolvable_opt = False
-        i = 0
-        while i < len(args):
-            opt = args[i]
-            if opt == "--":
-                i += 1
-                break
-            if opt[:1] in ("-", "+") and len(opt) > 1:
-                i += 1
-                if is_decl and ("$" in opt or "`" in opt):
-                    unresolvable_opt = True
-                    break
-                if "f" in opt[1:] or (
-                    is_decl and ("F" in opt[1:] or "p" in opt[1:])
-                ):
-                    return
-                if is_decl and opt.startswith("-") and "n" in opt[1:]:
-                    nameref = True
-            elif (
-                is_decl
-                and ("$" in opt or "`" in opt)
-                and not _ASSIGN_RE.match(opt)
-            ):
-                unresolvable_opt = True
-                break
-            else:
-                break
-        if unresolvable_opt or (nameref and args[i:]):
-            _disable_vars(state)
-        for w in args[i:]:
-            m = _ASSIGN_RE.match(w)
-            if m:
-                _assign_word(m, state)
-    elif name == "read":
-        i = 0
-        while i < len(args) and args[i].startswith("-") and len(args[i]) > 1:
-            opt = args[i]
-            i += 1
-            if opt == "--":
-                break
-            for j, ch in enumerate(opt[1:], 1):
-                if ch in "dinNptu":
-                    if j == len(opt) - 1:
-                        i += 1
-                    break
-        for w in args[i:] or ["REPLY"]:
-            v = w.split("[", 1)[0]
-            if _IDENT_RE.match(v):
-                state.vars[v] = None
-    elif name in ("mapfile", "readarray"):
-        i = 0
-        while i < len(args) and args[i].startswith("-") and len(args[i]) > 1:
-            opt = args[i]
-            i += 1
-            if opt == "--":
-                break
-            for j, ch in enumerate(opt[1:], 1):
-                if ch in "dnOsuCc":
-                    if j == len(opt) - 1:
-                        i += 1
-                    break
-        v = (args[i] if i < len(args) else "MAPFILE").split("[", 1)[0]
-        if _IDENT_RE.match(v):
-            state.vars[v] = None
-    elif name == "printf":
-        i = 0
-        while i < len(args) and args[i].startswith("-") and len(args[i]) > 1:
-            opt = args[i]
-            i += 1
-            if opt == "--":
-                break
-            if opt == "-v":
-                if i < len(args):
-                    v = args[i].split("[", 1)[0]
-                    if _IDENT_RE.match(v):
-                        state.vars[v] = None
-                    i += 1
-            elif opt.startswith("-v"):
-                v = opt[2:].split("[", 1)[0]
-                if _IDENT_RE.match(v):
-                    state.vars[v] = None
-    elif name == "getopts":
-        if args[:1] == ["--"]:
-            args = args[1:]
-        if len(args) >= 2:
-            v = args[1].split("[", 1)[0]
-            if _IDENT_RE.match(v):
-                state.vars[v] = None
-            # getopts also rewrites OPTARG and OPTIND without naming them.
-            state.vars["OPTARG"] = None
-            state.vars["OPTIND"] = None
-    elif name in ("alias", "unalias"):
-        if name == "unalias" or any("=" in a for a in args):
-            state.vars["BASH_ALIASES"] = None
-    elif name == "hash":
-        if any(a.startswith("-") and set(a[1:]) & set("prd") for a in args):
-            state.vars["BASH_CMDS"] = None
-
-
-def _is_voiding_cmd(argv, state, void_names):
-    """True when `argv` invokes a voiding builtin/function (directly, via
-    `builtin`/`command`, or via a tracked variable), or runs an unresolvable
-    command word while a `TRACKED_ENV` key is already present."""
-    unwrapped, info = unwrap_runners(argv)
-    if not unwrapped or not (set(info["runners"]) <= _BUILTIN_RUNNERS):
-        return False
-    cmd = expand_vars(unwrapped[0], state)
-    if cmd in void_names:
-        return True
-    if ("$" in cmd or "`" in cmd) and any(k in state.env for k in TRACKED_ENV):
-        return True
-    return False
-
-
 def walk(
     text,
     depth,
@@ -856,24 +582,21 @@ def walk(
     funcdef_pending = None  # function name awaiting its compound body opener
     skip_next_rparen = False  # True right after `NAME (` or `function NAME (` whose next piece is `([], ')')`
 
-    def _is_posix_funcdef_head(piece, idx, op, pieces, piece_index):
-        return (
-            idx == len(piece) - 1
-            and op == "("
-            and piece_index + 1 < len(pieces)
-            and pieces[piece_index + 1] == ([], _Op(")"))
-            and _is_valid_func_name(piece[idx])
-        )
-
-    def _consume_funcdef():
-        nonlocal funcdef_pending, worlds, S, else_entries
-        func_name = funcdef_pending
-        funcdef_pending = None
-        if func_name is not None and else_entries:
+    def _flush_else_entries(refresh_s=False):
+        nonlocal worlds, S, else_entries
+        if else_entries:
             for entry in else_entries:
                 worlds = _dedup(worlds + [st.copy() for st in entry])
-            S = [st.copy() for st in worlds]
+            if refresh_s:
+                S = [st.copy() for st in worlds]
             else_entries = []
+
+    def _consume_funcdef():
+        nonlocal funcdef_pending
+        func_name = funcdef_pending
+        funcdef_pending = None
+        if func_name is not None:
+            _flush_else_entries(refresh_s=True)
         return func_name
 
     def _pop_frame(kinds):
@@ -887,6 +610,41 @@ def walk(
             if frames[idx][0] in kinds:
                 return frames[idx][1]
         return None
+
+    def _top_case_frame():
+        for idx in range(len(frames) - 1, -1, -1):
+            if frames[idx][0] == "case":
+                return frames[idx]
+        return None
+
+    def _classify_case_after_in(tokens, op):
+        if "in" not in tokens:
+            return ["header", False], False
+        in_pos = tokens.index("in")
+        after_in = tokens[in_pos + 1:]
+        if op == ")":
+            return ["arm", False], False
+        if op == "(" and not (tokens and isinstance(tokens[-1], str) and tokens[-1].endswith("$")) and not after_in:
+            return ["pat", True], True
+        if after_in == ["esac"] and op != ")":
+            return None, False
+        return ["pat", False], False
+
+    def _close_case_popped(popped, op):
+        nonlocal worlds, S, F, list_entry
+        entry, saved_list, arm, func_name, _cs = popped
+        if func_name is not None:
+            worlds = [st.copy() for st in entry]
+            S = [st.copy() for st in worlds]
+            F = []
+        else:
+            worlds = _dedup([st.copy() for st in entry] + worlds)
+            S = [st.copy() for st in worlds]
+        if arm is not None:
+            _exit_arm(arm, op)
+        elif func_name is None and op in ("&&", "||"):
+            F = [st.copy() for st in worlds]
+        list_entry = _dedup([st.copy() for st in saved_list] + [st.copy() for st in worlds])
 
     def _enter_arm():
         nonlocal worlds, S, F, list_entry, list_op
@@ -1026,6 +784,24 @@ def walk(
                         )
         return matched
 
+    def _walk_header_spans(words, in_worlds):
+        for span in _take_matched(words, in_worlds):
+            for w_in in in_worlds:
+                walk(
+                    span,
+                    depth + 1,
+                    w_in.copy(),
+                    ctx,
+                    run_command,
+                    skip_single_quoted_spans=skip_single_quoted_spans,
+                    approve=approve,
+                    _approved=_approved,
+                    _functions=functions,
+                    _func_env=func_env,
+                    _func_calls=func_calls,
+                    _keep_bodies=(span in exec_interiors),
+                )
+
     def _run_pipeline(stages, in_worlds, inside):
         pipe_approved = _approved or (approve is not None and bool(approve(stages)))
         if len(stages) == 1:
@@ -1144,6 +920,34 @@ def walk(
         idx = 0
         skip_piece = False
         function_subshell_head = False
+        case_pat_paren_op = False
+        if (
+            frames
+            and frames[-1][0] == "case"
+            and frames[-1][5] is not None
+            and frames[-1][5][0] in ("header", "pat")
+        ):
+            cs = frames[-1][5]
+            if cs[0] == "header":
+                _walk_header_spans([t for t in piece if not isinstance(t, _Op)], worlds)
+                if "in" in piece:
+                    new_cs, case_pat_paren_op = _classify_case_after_in(piece, op)
+                    if new_cs is None:
+                        popped = _pop_frame(("case",))
+                        if popped is not None:
+                            _close_case_popped(popped, op)
+                    else:
+                        cs[:] = new_cs
+                idx = len(piece)
+            elif not (not cs[1] and piece and piece[0] == "esac" and op != ")"):
+                _walk_header_spans([t for t in piece if not isinstance(t, _Op)], worlds)
+                if not piece and op == "(" and not cs[1]:
+                    cs[1] = True
+                    case_pat_paren_op = True
+                elif op == ")":
+                    cs[0] = "arm"
+                    cs[1] = False
+                idx = len(piece)
         while idx < len(piece) and not isinstance(piece[idx], _Op):
             w = piece[idx]
             if w in ("!", "then", "do"):
@@ -1199,6 +1003,7 @@ def walk(
                     saved_list,
                     arm,
                     func_name,
+                    None,
                 ))
                 idx += 1
                 continue
@@ -1206,25 +1011,40 @@ def walk(
                 saved_list = [st.copy() for st in list_entry]
                 arm = _enter_arm()
                 func_name = _consume_funcdef()
-                frames.append(("case", [st.copy() for st in worlds], saved_list, arm, func_name))
+                _walk_header_spans([t for t in piece[idx:] if not isinstance(t, _Op)], worlds)
+                cs, case_pat_paren_op = _classify_case_after_in(piece[idx + 1:], op)
+                if cs is None:
+                    if arm is not None:
+                        _exit_arm(arm, op)
+                    elif func_name is None and op in ("&&", "||"):
+                        F = [st.copy() for st in worlds]
+                    list_entry = _dedup([st.copy() for st in saved_list] + [st.copy() for st in worlds])
+                else:
+                    frames.append(("case", [st.copy() for st in worlds], saved_list, arm, func_name, cs))
+                idx = len(piece)
                 break
             if w in ("for", "select"):
                 saved_list = [st.copy() for st in list_entry]
                 arm = _enter_arm()
                 func_name = _consume_funcdef()
+                positional_do = (
+                    idx + 2 < len(piece)
+                    and not isinstance(piece[idx + 1], _Op)
+                    and piece[idx + 2] == "do"
+                )
                 pre_loop_entry = [st.copy() for st in worlds]
+                if not positional_do:
+                    _walk_header_spans([t for t in piece[idx:] if not isinstance(t, _Op)], pre_loop_entry)
                 if idx + 1 < len(piece) and not isinstance(piece[idx + 1], _Op):
                     vname = piece[idx + 1]
-                    # The list items: the piece's plain tokens after `in`, up to
-                    # a bare `do` (no `;` before it). Nothing for the positional
-                    # form (`for NAME; do`) or the arithmetic form. An item
-                    # spelled `do` ends the scan early and leaves the name
-                    # unknown (fails safe).
+                    # The list items: the piece's plain tokens after `in` (in
+                    # bash `for NAME in ...` always needs `;` or `\n` before
+                    # `do`, so a `do` in the same piece is a literal list item).
+                    # Nothing for positional (`for NAME; do`, `for NAME do`) or
+                    # arithmetic forms.
                     items = []
-                    if idx + 2 < len(piece) and piece[idx + 2] == "in":
+                    if not positional_do and idx + 2 < len(piece) and piece[idx + 2] == "in":
                         for t in piece[idx + 3:]:
-                            if t == "do":
-                                break
                             if not isinstance(t, _Op):
                                 items.append(t)
                     for st in worlds + S + F + list_entry:
@@ -1252,13 +1072,18 @@ def walk(
                     saved_list,
                     arm,
                     func_name,
+                    None,
                 ))
+                if positional_do:
+                    idx += 3
+                    continue
+                idx = len(piece)
                 break
             if w == "{":
                 saved_list = [st.copy() for st in list_entry]
                 arm = _enter_arm()
                 func_name = _consume_funcdef()
-                frames.append(("{", [st.copy() for st in worlds], saved_list, arm, func_name))
+                frames.append(("{", [st.copy() for st in worlds], saved_list, arm, func_name, None))
                 idx += 1
                 continue
             if w in ("else", "elif"):
@@ -1280,24 +1105,14 @@ def walk(
                 )
                 popped = _pop_frame(kinds)
                 if popped is not None:
-                    entry, saved_list, arm, func_name = popped
-                    if func_name is not None:
-                        worlds = [st.copy() for st in entry]
-                        S = [st.copy() for st in worlds]
-                        F = []
-                    else:
-                        worlds = _dedup([st.copy() for st in entry] + worlds)
-                        S = [st.copy() for st in worlds]
-                    if arm is not None:
-                        _exit_arm(arm, op)
-                    list_entry = _dedup([st.copy() for st in saved_list] + [st.copy() for st in worlds])
+                    _close_case_popped(popped, op)
                 idx += 1
                 continue
             if w == "}":
                 popped = _pop_frame(("{",))
                 nxt = _next_after_redirs(piece, idx, op)
                 if popped is not None:
-                    entry, saved_list, arm, func_name = popped
+                    entry, saved_list, arm, func_name, _cs = popped
                     if func_name is not None:
                         worlds = [st.copy() for st in entry]
                         S = [st.copy() for st in worlds]
@@ -1318,14 +1133,12 @@ def walk(
             break
 
         if skip_piece:
-            if else_entries:
-                for entry in else_entries:
-                    worlds = _dedup(worlds + [st.copy() for st in entry])
-                else_entries = []
+            # Leaves S intact while list_op may still be active before the function body's opener.
+            _flush_else_entries(refresh_s=False)
             piece_records.append((piece, op, [_anchor_snapshot(st) for st in (S or list_entry or worlds)]))
             continue
 
-        stages = [] if function_subshell_head else [argv for p in _pipelines(piece) for argv in p]
+        stages = [] if function_subshell_head else [argv for p in _pipelines(piece[idx:]) for argv in p]
         if stages:
             if list_op is None or list_op == "&&":
                 piece_worlds = [_anchor_snapshot(st) for st in S]
@@ -1355,6 +1168,7 @@ def walk(
             sub_func = None
             if (
                 op == "("
+                and not case_pat_paren_op
                 and not stages
                 and not (piece and piece[-1].endswith("$"))
             ):
@@ -1373,15 +1187,15 @@ def walk(
                 worlds = combined
             if op == "&":
                 worlds = _dedup([st.copy() for st in list_entry] + worlds)
-            if else_entries:
-                for entry in else_entries:
-                    worlds = _dedup(worlds + [st.copy() for st in entry])
-                else_entries = []
+            _flush_else_entries(refresh_s=False)
             if op in (";;", ";&", ";;&"):
-                entry = _top_frame(("case",))
-                if entry is not None:
-                    worlds = _dedup([st.copy() for st in entry] + worlds)
-            elif op == "(":
+                cf = _top_case_frame()
+                if cf is not None:
+                    worlds = _dedup([st.copy() for st in cf[1]] + worlds)
+                    if cf[5] is not None:
+                        cf[5][0] = "pat"
+                        cf[5][1] = False
+            elif op == "(" and not case_pat_paren_op:
                 # Only a `$(...)-opener piece marks "(subst": `<(...)` and
                 # `>(...)` process substitutions also run in child shells but
                 # keep the entry+after merge — conservative, can only
@@ -1392,10 +1206,11 @@ def walk(
                     sub_saved_list if sub_arm is not None else [st.copy() for st in list_entry],
                     sub_arm,
                     sub_func,
+                    None,
                 ))
             elif op == ")":
                 if frames and frames[-1][0] in ("(", "(subst"):
-                    kind, entry, saved_list, arm, func_name = frames.pop()
+                    kind, entry, saved_list, arm, func_name, _cs = frames.pop()
                     if kind == "(subst" or func_name is not None:
                         # An unquoted $(...) interior or function-definition subshell body
                         # does not leak its after-worlds past ')'. Interior states are

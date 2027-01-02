@@ -1,13 +1,18 @@
 """Stateless walk helpers extracted from shell_state.py to keep shell_state.py
 under its file-size ceiling.
 
-This module imports only stdlib (`re`, `shlex`), `shell_quotes`, and
+This module imports only stdlib (`os`, `re`, `shlex`), `shell_quotes`, and
 `loop_rebinds` — never `shell_state` — so there are zero circular imports
-(parallel to `loop_rebinds.py`). Callers pass `track_vars`, `var_ref_re`, and
-`state_factory` as keyword-only parameters where needed (`_apply_loop_entry`).
-`shell_state.py` re-exports every symbol defined here for compatibility.
+(parallel to `loop_rebinds.py`). It holds variable-expansion and variable-
+tracking helpers (`unresolvable_cd_target`, `expand_vars`, `expand_or_none`,
+`expand_judged_word`, `bind_loop_header`, `_track_vars`, `_is_voiding_cmd`,
+`_is_posix_funcdef_head`, etc.) alongside env-write and loop-entry helpers.
+Callers pass `track_vars`, `var_ref_re`, and `state_factory` as keyword-only
+parameters where needed (`_apply_loop_entry`). `shell_state.py` re-exports
+every symbol defined here for compatibility.
 """
 
+import os
 import re
 import shlex
 
@@ -29,6 +34,16 @@ from loop_rebinds import _CMD_POSITION_WORDS, scan_loop_rebinds
 TRACKED_ENV = ("GH_REPO", "GIT_DIR", "GIT_WORK_TREE")
 _ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)(\+?)=(.*)$", re.S)
 _BUILTIN_RUNNERS = {"builtin", "command"}
+GLOB_CHARS = set("*?[")
+VAR_REF_RE = re.compile(r"\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})")
+_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+# Names bash rewrites itself on every command or match. A tracked value or an
+# environment entry of the same name is not what bash expands, so they stay
+# unresolved.
+_BASH_SET_NAMES = frozenset({
+    "_", "BASH_REMATCH", "BASH_COMMAND", "BASH_ARGV", "BASH_ARGV0",
+    "BASH_SOURCE", "FUNCNAME", "DIRSTACK",
+})
 
 # Commands that run shell text the outer walk cannot merge back into state:
 # `eval` walks a copy, `source`/`.` scripts are never read, and same-text
@@ -48,6 +63,7 @@ _FUNC_SKIP_WORDS = _CMD_POS_WORDS | frozenset(
 def _is_valid_func_name(tok):
     """True when `tok` is a valid POSIX function-definition name (shared by
     `_collect_functions` and `shell_state.walk`'s `_is_posix_funcdef_head`)."""
+    # Rejecting any `=` is deliberate and stricter than `_ASSIGN_RE` in `_collect_functions` (fail-closed).
     return (
         bool(tok)
         and tok not in _FUNC_SKIP_WORDS
@@ -55,6 +71,296 @@ def _is_valid_func_name(tok):
         and not tok.endswith("$")
         and not (_REDIRECT_OPERATOR.match(tok) or _REDIRECT_WORD.match(tok))
     )
+
+
+def _is_posix_funcdef_head(piece, idx, op, pieces, piece_index):
+    return (
+        idx == len(piece) - 1
+        and op == "("
+        and piece_index + 1 < len(pieces)
+        and pieces[piece_index + 1] == ([], _Op(")"))
+        and _is_valid_func_name(piece[idx])
+    )
+
+
+def unresolvable_cd_target(word):
+    # `~`-words other than `~` and `~/…` are judged in chdir, which has the
+    # state the decision needs.
+    return "$" in word or "`" in word or any(c in GLOB_CHARS for c in word)
+
+
+def expand_vars(word, state):
+    """Replace `$NAME` and `${NAME}` in `word` from `state` (`PWD`, `OLDPWD`,
+    `state.vars`, else `os.environ`). A name with no value, a `vars` entry of
+    None, or any other `$` form leaves `$` in the word so it stays
+    unresolvable. A name in `_BASH_SET_NAMES` always stays unresolved, even
+    when `state.vars` or the environment holds a value for it. When
+    `state.vars_disabled` is True (after a `declare`/`typeset`/`local -n`
+    nameref), no variable is expanded and `word` is returned unchanged so
+    `$PWD`, `$OLDPWD`, `state.vars`, and `os.environ` all stay unresolvable."""
+    if word is None or "$" not in word:
+        return word
+    if state.vars_disabled:
+        return word
+
+    def _sub(m):
+        name = m.group(1) or m.group(2)
+        if name == "PWD":
+            val = state.cwd
+        elif name == "OLDPWD":
+            val = state.oldpwd
+        elif name in _BASH_SET_NAMES:
+            val = None
+        elif name in state.vars:
+            val = state.vars[name]
+        else:
+            val = os.environ.get(name)
+        return val if val else m.group(0)
+
+    return VAR_REF_RE.sub(_sub, word)
+
+
+def expand_or_none(word, state):
+    """`expand_vars(word, state)`, or None when a `$` or a backtick survives
+    in the result: the word is unresolvable, and a caller whose verdict
+    depends on it fails closed instead of judging the raw text."""
+    w = expand_vars(word, state)
+    return None if "$" in w or "`" in w else w
+
+
+def _ifs_bearing(raw, val):
+    """True when a RAW word holding `$` expands to a value with IFS
+    whitespace: bash may split it into several words, so the walk binds it
+    unknown — the rule expand_judged_word and _loop_item_value share."""
+    return "$" in raw and any(c in val for c in " \t\n")
+
+
+def expand_judged_word(word, state):
+    """`expand_or_none(word, state)`, or None when the RAW word contains `$`
+    and the resolution holds IFS whitespace (space, tab, newline): the rule
+    `_loop_item_value` binds loop items by. The walk has already removed
+    quotes, so `"$s"` and `$s` reach a guard as the same word, and a
+    whitespace-bearing value may be one quoted word or several split ones;
+    a guard cannot say which bash runs, so the conservative reading is
+    unresolvable (never split). A literal word without `$` that holds a tab
+    or space stays resolvable."""
+    w = expand_or_none(word, state)
+    if w is None or _ifs_bearing(word, w):
+        return None
+    return w
+
+
+def _assign_word(m, state):
+    name, plus, val = m.group(1), m.group(2), m.group(3)
+    if plus or state.vars_disabled:
+        state.vars[name] = None
+        return
+    val = expand_vars(val, state)
+    if not val or unresolvable_cd_target(val):
+        state.vars[name] = None
+    else:
+        state.vars[name] = val
+
+
+def _loop_item_value(item, state):
+    """The value a one-item `for NAME in ITEM` list binds NAME to, or None
+    when the walk cannot say (the name stays unknown). Bash brace-expands
+    and word-splits list items, which it does not do to an assignment value,
+    so past the `_assign_word` rules (`expand_vars`, then no `$`, backtick
+    or glob — unresolvable_cd_target): a RAW item holding `{` is unknown
+    (`{1/1,2/8}` runs two iterations; `_tokens` has already dequoted, so a
+    quoted `"{a,b}"` lands here too — over-block, the safe side), and a raw
+    item holding `$` whose expansion holds IFS whitespace is unknown
+    (`D="2/8 1/1"; for s in $D` runs two iterations; IFS is not tracked, and
+    a quoted `"$D"` is indistinguishable after dequoting, so it over-blocks
+    too). A quoted literal item (no `$`) still binds."""
+    if "{" in item:
+        return None
+    val = expand_vars(item, state)
+    if not val or unresolvable_cd_target(val):
+        return None
+    if _ifs_bearing(item, val):
+        return None
+    return val
+
+
+def bind_loop_header(kw, vname, items, st):
+    """One for/select header's binding into one world state. A one-item `for`
+    list binds the name to its item when the walk can follow it
+    (`_loop_item_value`); every other list leaves it unknown. `select` never
+    binds — an invalid reply (or EOF) runs the body with the name empty,
+    which the walk would misjudge as the item — and it rewrites REPLY to
+    None. The name and items are the caller's:
+    the walk binds whatever non-operator word follows `for`; scanning callers
+    validate the name before calling."""
+    bound = None
+    if kw == "for" and len(items) == 1:
+        bound = _loop_item_value(items[0], st)
+    st.vars[vname] = bound
+    if kw == "select":  # select also rewrites REPLY
+        st.vars["REPLY"] = None
+
+
+def _disable_vars(state):
+    """Mark `state` as having an active nameref: disable variable expansion,
+    null tracked `vars`, seed `TRACKED_ENV` keys as None so callers scanning
+    `state.vars` for repo-env repointing see it even through an alias, and
+    mark already-tracked `state.env` entries unresolvable (`"$"`). A nameref
+    deliberately over-blocks across consumers (repointed/elsewhere for every
+    repo env; literal `SYG_ALLOW_*` exports become `"$"`)."""
+    state.vars_disabled = True
+    for k in state.vars:
+        state.vars[k] = None
+    for k in TRACKED_ENV:
+        state.vars[k] = None
+        if k in state.env:
+            state.env[k] = "$"
+
+
+def _track_vars(argv, state):
+    words = strip_redirections(argv)
+    if not words:
+        return
+    matches = [_ASSIGN_RE.match(w) for w in words]
+    if all(matches):
+        for m in matches:
+            _assign_word(m, state)
+        return
+    unwrapped, info = unwrap_runners(argv)
+    if not unwrapped or not (set(info["runners"]) <= _BUILTIN_RUNNERS):
+        return
+    name = unwrapped[0]
+    args = strip_redirections(unwrapped[1:])
+    # Integer-only writers (let, (( )), wait -p, coproc, checkwinsize's
+    # COLUMNS/LINES) are deliberately not modelled: they only write integers,
+    # and a numeric directory name is too contrived to model.
+    if name == "unset":
+        i = 0
+        while i < len(args) and args[i].startswith("-"):
+            opt = args[i]
+            i += 1
+            if opt == "--":
+                break
+            if "f" in opt[1:]:
+                return
+        for w in args[i:]:
+            state.vars.pop(w, None)
+            state.vars[w] = None
+    elif name in ("export", "declare", "typeset", "local", "readonly"):
+        is_decl = name in ("declare", "typeset", "local")
+        nameref = False
+        unresolvable_opt = False
+        i = 0
+        while i < len(args):
+            opt = args[i]
+            if opt == "--":
+                i += 1
+                break
+            if opt[:1] in ("-", "+") and len(opt) > 1:
+                i += 1
+                if is_decl and ("$" in opt or "`" in opt):
+                    unresolvable_opt = True
+                    break
+                if "f" in opt[1:] or (
+                    is_decl and ("F" in opt[1:] or "p" in opt[1:])
+                ):
+                    return
+                if is_decl and opt.startswith("-") and "n" in opt[1:]:
+                    nameref = True
+            elif (
+                is_decl
+                and ("$" in opt or "`" in opt)
+                and not _ASSIGN_RE.match(opt)
+            ):
+                unresolvable_opt = True
+                break
+            else:
+                break
+        if unresolvable_opt or (nameref and args[i:]):
+            _disable_vars(state)
+        for w in args[i:]:
+            m = _ASSIGN_RE.match(w)
+            if m:
+                _assign_word(m, state)
+    elif name == "read":
+        i = 0
+        while i < len(args) and args[i].startswith("-") and len(args[i]) > 1:
+            opt = args[i]
+            i += 1
+            if opt == "--":
+                break
+            for j, ch in enumerate(opt[1:], 1):
+                if ch in "dinNptu":
+                    if j == len(opt) - 1:
+                        i += 1
+                    break
+        for w in args[i:] or ["REPLY"]:
+            v = w.split("[", 1)[0]
+            if _IDENT_RE.match(v):
+                state.vars[v] = None
+    elif name in ("mapfile", "readarray"):
+        i = 0
+        while i < len(args) and args[i].startswith("-") and len(args[i]) > 1:
+            opt = args[i]
+            i += 1
+            if opt == "--":
+                break
+            for j, ch in enumerate(opt[1:], 1):
+                if ch in "dnOsuCc":
+                    if j == len(opt) - 1:
+                        i += 1
+                    break
+        v = (args[i] if i < len(args) else "MAPFILE").split("[", 1)[0]
+        if _IDENT_RE.match(v):
+            state.vars[v] = None
+    elif name == "printf":
+        i = 0
+        while i < len(args) and args[i].startswith("-") and len(args[i]) > 1:
+            opt = args[i]
+            i += 1
+            if opt == "--":
+                break
+            if opt == "-v":
+                if i < len(args):
+                    v = args[i].split("[", 1)[0]
+                    if _IDENT_RE.match(v):
+                        state.vars[v] = None
+                    i += 1
+            elif opt.startswith("-v"):
+                v = opt[2:].split("[", 1)[0]
+                if _IDENT_RE.match(v):
+                    state.vars[v] = None
+    elif name == "getopts":
+        if args[:1] == ["--"]:
+            args = args[1:]
+        if len(args) >= 2:
+            v = args[1].split("[", 1)[0]
+            if _IDENT_RE.match(v):
+                state.vars[v] = None
+            # getopts also rewrites OPTARG and OPTIND without naming them.
+            state.vars["OPTARG"] = None
+            state.vars["OPTIND"] = None
+    elif name in ("alias", "unalias"):
+        if name == "unalias" or any("=" in a for a in args):
+            state.vars["BASH_ALIASES"] = None
+    elif name == "hash":
+        if any(a.startswith("-") and set(a[1:]) & set("prd") for a in args):
+            state.vars["BASH_CMDS"] = None
+
+
+def _is_voiding_cmd(argv, state, void_names):
+    """True when `argv` invokes a voiding builtin/function (directly, via
+    `builtin`/`command`, or via a tracked variable), or runs an unresolvable
+    command word while a `TRACKED_ENV` key is already present."""
+    unwrapped, info = unwrap_runners(argv)
+    if not unwrapped or not (set(info["runners"]) <= _BUILTIN_RUNNERS):
+        return False
+    cmd = expand_vars(unwrapped[0], state)
+    if cmd in void_names:
+        return True
+    if ("$" in cmd or "`" in cmd) and any(k in state.env for k in TRACKED_ENV):
+        return True
+    return False
 
 
 def _collect_functions(tokens):
@@ -199,6 +505,7 @@ def _scan_env_writes(argvs, void_names, _depth=0, func_env=None, func_calls=None
         elif "$" in name or "`" in name:
             has_dyn_cmd = True
             if func_env:
+                # Adding every `func_env` key on a dynamic command is a deliberate fail-closed choice.
                 for keys in func_env.values():
                     exported_keys.update(keys)
     return has_void, has_dyn_cmd, exported_keys, unset_keys
@@ -222,16 +529,18 @@ def _apply_loop_entry(
 ):
     """One loop entry's state work, shared by the while/until and for/select
     branches: the env-writes scan (void/dyn/export/unset) and the rebind scan
-    over the body's commands, applied to every loop-entry state. `body` is
-    parsed once and its argvs feed the env scan; `scan_body` is the tokens the
-    rebind scan sees (a for/select site slices its header words off — the
-    header runs before every iteration, so its expansions are not body uses);
-    `skip_names` are the header-bound names that never enter `rebinds` (the
-    header re-binds them every iteration, so a body assignment to them never
-    reaches the next iteration's use). The env-scan input drops the retained
-    compound keywords (for/select/done) at a command position: the retained
-    form glues a nested loop's header onto its first body command, which
-    would hide that command's env writes. The rebind scanner lives in
+    over the body's commands, applied to every loop-entry state. `eff_body` is
+    `body` when `scan_body` is None, or `scan_body` when provided (a for/select
+    site slices its header words off — the header runs before every iteration,
+    so its expansions are not body uses, and for positional-less `for NAME do`
+    slicing off `NAME do` ensures env writes in the first body command are not
+    glued behind `NAME`); both the env-writes scan and `scan_loop_rebinds` run
+    over `eff_body`. `skip_names` are the header-bound names that never enter
+    `rebinds` (the header re-binds them every iteration, so a body assignment
+    to them never reaches the next iteration's use). The env-scan input drops
+    the retained compound keywords (for/select/done) at a command position: the
+    retained form glues a nested loop's header onto its first body command,
+    which would hide that command's env writes. The rebind scanner lives in
     lib/loop_rebinds.py; only unconditional in-body assignments count — an
     `&&`/`||` arm, a subshell, an `if` branch or a function-definition body
     must not hide a later real rebind behind it."""
@@ -243,11 +552,12 @@ def _apply_loop_entry(
     # frame word — `_CMD_POSITION_WORDS` is the same set `_loop_body_tokens`'
     # `head` rule keeps command position across, so a `{`-adjacent `for`
     # still reads at command position and is dropped, while a mid-argv `do`
-    # is data like any word. The rebind scan keeps `scan_body` untouched.
+    # is data like any word. The rebind scan keeps `eff_body` untouched.
+    eff_body = body if scan_body is None else scan_body
     scan_tokens = []
     at_cmd_pos = True
     func_name_pending = False
-    for t in body:
+    for t in eff_body:
         if isinstance(t, _Op):
             at_cmd_pos = True  # an operator opens the next command position
             func_name_pending = False
@@ -284,7 +594,7 @@ def _apply_loop_entry(
                 if k in st.env:
                     st.env[k] = "$"
     rebinds = scan_loop_rebinds(
-        body if scan_body is None else scan_body,
+        eff_body,
         skip_names,
         track_vars=track_vars,
         var_ref_re=var_ref_re,

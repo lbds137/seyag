@@ -118,6 +118,9 @@ run 2 'cd /tmp; rm -rf x'
 run 2 'true && (cd /tmp && rm -rf x)'
 run 2 'if [ -d x ]; then rm -rf x; fi'
 run 2 'for d in a b; do rm -rf "$d"; done'
+run 2 'set -- a; for i do rm -rf x; done'
+run 2 'set -- a; select i do rm -rf x; done'
+run 0 'set -- a; for i do echo rm -rf x; done'
 run 2 "bash -c 'rm -rf x'"
 run 2 "sh -c 'cd /tmp && rm -rf x'"
 run 2 $'cat <<\'EOF\' | bash\nrm -rf x\nEOF'

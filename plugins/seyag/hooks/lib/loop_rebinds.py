@@ -65,6 +65,36 @@ _CMD_POSITION_WORDS = frozenset(
 )
 
 
+def _advance_case_op(cs, op_tok, prev_tok):
+    """Advance mutable `[mode, pat_paren, subst_depth]` across an operator."""
+    if cs[0] == "header":
+        if (
+            op_tok == "("
+            and prev_tok is not None
+            and not isinstance(prev_tok, _Op)
+            and prev_tok.endswith("$")
+        ):
+            cs[2] += 1
+        elif op_tok == ")" and cs[2] > 0:
+            cs[2] -= 1
+    elif cs[0] == "pat":
+        if op_tok == "(":
+            if prev_tok is not None and not isinstance(prev_tok, _Op) and prev_tok.endswith("$"):
+                cs[2] += 1
+            elif cs[2] == 0 and not cs[1]:
+                cs[1] = True
+        elif op_tok == ")":
+            if cs[2] > 0:
+                cs[2] -= 1
+            else:
+                cs[0] = "arm"
+                cs[1] = False
+    elif cs[0] == "arm" and op_tok in (";;", ";&", ";;&"):
+        cs[0] = "pat"
+        cs[1] = False
+        cs[2] = 0
+
+
 def _loop_body_tokens(pieces, p_idx, start):
     """Tokens and operators of the loop body opening at `pieces[p_idx][0][start]`
     from its `do` through the matching `done` (nesting-aware), or None if
@@ -96,24 +126,28 @@ def _loop_body_tokens(pieces, p_idx, start):
     body is widened conservatively (TASK-662 R6): it ends at the LAST `done`
     the remaining pieces hold (`_widest_done_tail`) instead of cutting at
     the ambiguous point, so the guard errs toward the wider body and never
-    toward a silent early cut. A body that never sees a `do` at all (the
-    positional-less `for i do …` outer form) still returns None — its
-    zero-iteration shape is walk-side TASK-669's, and no `done` of its can
-    end a body the scan never opened.
+    toward a silent early cut.
 
-    Known gap: a case arm whose PATTERN spells a loop keyword mis-tracks the
-    frame counting — `case $x in a) :;; done) :;; esac` truncates the body at
-    the pattern word `done`, and a `for)` pattern swallows the body so this
-    scan returns None. Both shapes are contrived, both stay silent (masked
-    walk-side by TASK-670), and no rows pin them: pinning a silent allow is
-    forbidden, and the ask the truncation hides does not fire either —
-    captured in the TASK-669 card instead."""
+    TASK-669: handles positional-less `for NAME do` / `select NAME do` by
+    keeping `head` True across the outer `NAME` so `do` sets `seen_do`, and
+    tracks `case` header/pattern/arm state (`case_stack`) so keyword patterns
+    like `done)`, `for)`, `(done)`, `(esac)`, and `a|done)` never end or
+    push an enclosing loop."""
     depth = 1
     seen_do = False
     in_header = False
     body = []
     ambiguous = False
     func_name_pending = False
+    case_stack = []  # [mode, pat_paren, subst_depth]
+    outer_piece = pieces[p_idx][0]
+    outer_pos_do = (
+        start < len(outer_piece)
+        and outer_piece[start] in ("for", "select")
+        and start + 2 < len(outer_piece)
+        and not isinstance(outer_piece[start + 1], _Op)
+        and outer_piece[start + 2] == "do"
+    )
     for i in range(p_idx, len(pieces)):
         piece, op = pieces[i]
         toks = piece[start + 1 :] if i == p_idx else piece
@@ -128,10 +162,45 @@ def _loop_body_tokens(pieces, p_idx, start):
                     seen_do = True
                     body.append(tok)
                 continue
+            if case_stack and case_stack[-1][0] == "header":
+                cs = case_stack[-1]
+                if isinstance(tok, _Op):
+                    _advance_case_op(cs, tok, body[-1] if body else None)
+                    head = True
+                elif cs[2] == 0 and tok == "in":
+                    cs[0] = "pat"
+                    cs[1] = False
+                    head = True
+                body.append(tok)
+                continue
+            if case_stack and case_stack[-1][0] == "pat":
+                cs = case_stack[-1]
+                if isinstance(tok, _Op):
+                    _advance_case_op(cs, tok, body[-1] if body else None)
+                    body.append(tok)
+                    if cs[0] == "arm":
+                        head = True
+                    continue
+                if cs[2] == 0 and not cs[1] and tok == "esac":
+                    case_stack.pop()
+                    body.append(tok)
+                    head = False
+                    continue
+                body.append(tok)
+                continue
+            if i == p_idx and j == 0 and outer_pos_do:
+                body.append(tok)
+                continue  # keeps head=True so j==1 (`do`) sets seen_do=True
             if isinstance(tok, _Op):
+                if case_stack and case_stack[-1][0] == "arm" and tok in (";;", ";&", ";;&"):
+                    _advance_case_op(case_stack[-1], tok, body[-1] if body else None)
                 head = True  # any operator (pieces keep `|`/`|&` inline) opens the next command position
                 in_time = False
                 func_name_pending = False
+                body.append(tok)
+                continue
+            if func_name_pending:
+                func_name_pending = False  # `function NAME`: NAME is never an opener/closer, and the next token stays at command position
                 body.append(tok)
                 continue
             if head:
@@ -167,6 +236,16 @@ def _loop_body_tokens(pieces, p_idx, start):
                     body.append(tok)
                     in_header = tok in ("for", "select")
                     continue
+                if tok == "case":
+                    case_stack.append(["header", False, 0])
+                    body.append(tok)
+                    head = False
+                    continue
+                if tok == "esac" and case_stack and case_stack[-1][0] == "arm":
+                    case_stack.pop()
+                    body.append(tok)
+                    head = False
+                    continue
                 if tok in ("!", "then"):
                     continue
                 if tok == "function":
@@ -180,10 +259,7 @@ def _loop_body_tokens(pieces, p_idx, start):
                     body.append(tok)
                     continue
             body.append(tok)
-            if func_name_pending:
-                func_name_pending = False  # `function NAME`: the NAME sits at command position too
-            else:
-                head = False
+            head = False
         if ended:
             if ambiguous:
                 tail = _widest_done_tail(pieces, i, end_toks, p_idx, start)
@@ -191,6 +267,8 @@ def _loop_body_tokens(pieces, p_idx, start):
                     body.extend(tail)
             return body
         if not in_header:
+            if case_stack:
+                _advance_case_op(case_stack[-1], op, body[-1] if body else None)
             body.append(op)
     return None
 
@@ -218,15 +296,11 @@ def _widest_done_tail(pieces, from_piece, from_tok, p_idx, start):
 def _body_after_header(body):
     """A for/select body with its header words (NAME, in, the list) sliced
     off: everything from the body's first operator on — or from its first
-    `do` word, whichever comes first. The do-cut engages only for a body
-    whose first `do` precedes every operator; no reachable body has that
-    form today (in-list headers carry the header `;`, and the positional-
-    less outer form returns None from `_loop_body_tokens`), so the cut is
-    dormant; it is kept for the walk-side positional-less fix (TASK-669:
-    flips when fixed). The header runs before
-    every iteration, so its expansions are not body uses; a body with no
-    operator and no `do` word at all is all header (returns empty), and an
-    arithmetic header's parens mark
+    `do` word, whichever comes first. The do-cut handles positional-less
+    `for NAME do ...` / `select NAME do ...` bodies whose `do` precedes any
+    operator (TASK-669). The header runs before every iteration, so its
+    expansions are not body uses; a body with no operator and no `do` word at
+    all is all header (returns empty), and an arithmetic header's parens mark
     their interior child, so nothing in them counts — both fail safe."""
     for i, tok in enumerate(body):
         if isinstance(tok, _Op) or tok == "do":
@@ -258,7 +332,7 @@ def _body_commands(body):
     module sits against its size ceiling; if it ever makes room, re-deriving
     this pass there is the reuse to seek."""
     records = []  # [argv, chain_head, unconditional, child]
-    frames = []  # [closer word, conditional, flushed record ids, saved enclosing and-or list]
+    frames = []  # [closer word, conditional, flushed record ids, saved enclosing and-or list, case_state]
     pending_ids = []  # ids a `}` group flushed; the next `|`/`|&`/`&` marks them child
     funcdef_pending = False  # a def header was seen; its next frame is the body
     prev_op = None
@@ -286,6 +360,43 @@ def _body_commands(body):
     at_cmd_start = True
     while i < n:
         tok = body[i]
+        if frames and frames[-1][4] is not None and frames[-1][4][0] in ("header", "pat"):
+            cs = frames[-1][4]
+            if cs[0] == "header":
+                if isinstance(tok, _Op):
+                    flush()
+                    _advance_case_op(cs, tok, body[i - 1] if i > 0 else None)
+                    prev_op = tok
+                    i += 1
+                    continue
+                cur.append(tok)
+                if cs[2] == 0 and tok == "in":
+                    flush()
+                    cs[0] = "pat"
+                    cs[1] = False
+                    at_cmd_start = True
+                i += 1
+                continue
+            if isinstance(tok, _Op):
+                flush()
+                _advance_case_op(cs, tok, body[i - 1] if i > 0 else None)
+                if cs[0] == "arm":
+                    prev_op = None
+                    at_cmd_start = True
+                i += 1
+                continue
+            if cs[2] == 0 and not cs[1] and tok == "esac":
+                flush()
+                popped = frames.pop()
+                list_ids = popped[3]
+                list_ids.extend(popped[2])
+                prev_op = None
+                at_cmd_start = True
+                i += 1
+                continue
+            cur.append(tok)
+            i += 1
+            continue
         if isinstance(tok, _Op):
             flush()
             if pending_ids:
@@ -302,7 +413,7 @@ def _body_commands(body):
                 piped = False
                 pipe_ids = []
                 if tok == "(":
-                    frames.append([")", funcdef_pending, [], list(list_ids)])
+                    frames.append([")", funcdef_pending, [], list(list_ids), None])
                     funcdef_pending = False
                     list_ids = []
                 elif tok == ")":
@@ -318,6 +429,11 @@ def _body_commands(body):
                     pass  # prev_op below marks the next command an arm
                 else:
                     list_ids = []  # ;, ;;, ;;&: a new and-or list
+                    if tok in (";;", ";&", ";;&"):
+                        for f in reversed(frames):
+                            if f[0] == "esac" and f[4] is not None:
+                                f[4][:] = ["pat", False, 0]
+                                break
             prev_op = tok if isinstance(tok, _Op) else None
             at_cmd_start = True
             i += 1
@@ -361,11 +477,25 @@ def _body_commands(body):
                 # group): a def body's assignments never run at the
                 # definition and an arm's may never run in this shell, so
                 # neither may count
-                frames.append([_OPENERS[w], w != "{" or funcdef_pending or prev_op in ("&&", "||"), [], list(list_ids)])
+                frames.append([
+                    _OPENERS[w],
+                    w != "{" or funcdef_pending or prev_op in ("&&", "||"),
+                    [],
+                    list(list_ids),
+                    ["header", False, 0] if w == "case" else None,
+                ])
                 funcdef_pending = False
                 list_ids = []
                 i += 1
                 continue  # stays at command start
+            if w in _LEADING_KEYWORDS:
+                i += 1
+                if w == "time":
+                    if i < n and not isinstance(body[i], _Op) and body[i] == "-p":
+                        i += 1
+                    if i < n and not isinstance(body[i], _Op) and body[i] == "--":
+                        i += 1
+                continue  # keeps at_cmd_start=True and preserves prev_op
             if w == "function" and i + 1 < n and not isinstance(body[i + 1], _Op):
                 funcdef_pending = True
                 i += 2  # `function NAME`
@@ -389,38 +519,14 @@ def _body_commands(body):
                 and body[i + 1] == "("
                 and isinstance(body[i + 2], _Op)
                 and body[i + 2] == ")"
+                and not w.endswith("$")
+                and "=" not in w
             ):
                 funcdef_pending = True
                 i += 3  # `NAME ( )`
                 continue
             cur_head = not (prev_op in ("&&", "||"))
-            while i < n and not isinstance(body[i], _Op) and body[i] in _LEADING_KEYWORDS:
-                kw = body[i]
-                i += 1
-                if kw in _OPENERS:
-                    # an opener eaten among the leading keywords (`do`, `!`,
-                    # `time`, `then` before it) still opens its frame —
-                    # `_loop_body_tokens` retains these words so the frame
-                    # can be seen; the same arm/def-body rule applies
-                    frames.append([_OPENERS[kw], kw != "{" or funcdef_pending or prev_op in ("&&", "||"), [], list(list_ids)])
-                    funcdef_pending = False
-                    list_ids = []
-                    continue
-                if kw == "time":
-                    if i < n and not isinstance(body[i], _Op) and body[i] == "-p":
-                        i += 1
-                    if i < n and not isinstance(body[i], _Op) and body[i] == "--":
-                        i += 1
-            if i < n and not isinstance(body[i], _Op) and body[i] in _OPENERS:
-                # an opener revealed by the strip loop (`do`, `!`, `then`,
-                # `time` eaten before it — the loop-openers among them were
-                # handled above) still opens its frame; `_loop_body_tokens`
-                # retains these words so the frame can be seen
-                frames.append([_OPENERS[body[i]], body[i] != "{" or funcdef_pending or prev_op in ("&&", "||"), [], list(list_ids)])
-                funcdef_pending = False
-                list_ids = []
-                i += 1
-                continue  # stays at command start
+            funcdef_pending = False
         while i < n and not isinstance(body[i], _Op):
             cur.append(body[i])
             i += 1
