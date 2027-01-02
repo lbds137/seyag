@@ -277,44 +277,35 @@ def _tokenize_with_spans(blanked):
     return out
 
 
-def select_heredoc_bodies(raw, opener_triples):
-    """Attribute each consumed heredoc body in `opener_triples` to the command
-    that opened it, keeping only bodies fed to a stdin-reading shell.
+def _group_pipelines(blanked):
+    """Tokenize `blanked` and group commands into pipelines, preserving `<(...)`
+    and `$(...)` outer stages intact.
 
-    Returns `(tok_text, neutralized_raw, data_regions, kept)`:
-    - when no body is shell-fed: `(None, raw, [(s, e), ...], False)`;
-    - when >=1 body is shell-fed: `neutralized_raw` has unbalanced quotes
-      neutralized in kept bodies only, `data_regions` holds ONLY the dropped
-      bodies' ranges, and `tok_text` is `neutralized_raw` with dropped body
-      lines omitted while keeping their terminator lines so consumers that
-      re-strip heredocs cannot pair an earlier opener with a later shared
-      delimiter."""
-    if not opener_triples:
-        return None, raw, [], False
-    all_regions = [(s, e) for _, s, e in opener_triples]
-    blanked = _blank_ranges(raw, all_regions)
+    Returns `(pipelines, pipe_edges, ps_children, subst_children)` where:
+    - `pipelines[pidx]` is a list of `{argv, start, end}` stage dicts;
+    - `pipe_edges[src_pidx]` is a set of downstream `dst_pidx` from piped compounds;
+    - `ps_children[owner_pidx]` lists child pipeline indices inside `<(...)`;
+    - `subst_children[owner_pidx]` lists `(owner_sidx, child_pidx)` inside `$(...)`."""
     items = _tokenize_with_spans(blanked)
-
-    # Build pipelines and track compound-pipe edges and proc-subst owners.
-    # Each pipeline is a list of dicts: {argv, start, end}.
     pipelines = []
     cur_pipe = []
     cur_ps_kids = []
+    cur_subst_kids = []
     cur_words = []
     cur_start = None
     cur_end = None
     at_cmd_start = True
-    # Frames: [closer, pipe_start_idx, is_proc_subst, saved_outer_state]
+    after_subst_end = None
+    # Frames: [closer, pipe_start_idx, kind, saved_outer_state]
     frames = []
-    # Map src_pipe_idx -> set of downstream dst_pipe_idx via piped compound/proc_subst.
     pipe_edges = {}
-    # Map pipe_idx -> list of pipeline indices whose openers feed it via <(...).
     ps_children = {}
+    subst_children = {}
     closed_pipe_start = None
     piped = False
 
     def flush_cmd():
-        nonlocal cur_words, cur_start, cur_end, at_cmd_start
+        nonlocal cur_words, cur_start, cur_end, at_cmd_start, after_subst_end
         while cur_words:
             kw = cur_words[0]
             if kw in _LEADING_KEYWORDS:
@@ -334,15 +325,19 @@ def select_heredoc_bodies(raw, opener_triples):
         cur_start = None
         cur_end = None
         at_cmd_start = True
+        after_subst_end = None
 
     def finish_pipe():
-        nonlocal cur_pipe, cur_ps_kids
+        nonlocal cur_pipe, cur_ps_kids, cur_subst_kids
         flush_cmd()
         if cur_pipe:
             pidx = len(pipelines)
             if cur_ps_kids:
                 ps_children.setdefault(pidx, []).extend(cur_ps_kids)
                 cur_ps_kids = []
+            if cur_subst_kids:
+                subst_children.setdefault(pidx, []).extend(cur_subst_kids)
+                cur_subst_kids = []
             if closed_pipe_start is not None:
                 for tgt in range(closed_pipe_start, pidx):
                     pipe_edges.setdefault(pidx, set()).add(tgt)
@@ -351,27 +346,65 @@ def select_heredoc_bodies(raw, opener_triples):
             return pidx
         return None
 
-    for kind, val, p_s, p_e in items + [("op", ";", len(raw), len(raw))]:
+    for kind, val, p_s, p_e in items + [("op", ";", len(blanked), len(blanked))]:
         if kind == "op":
             if val == "<(":
                 # Save outer command intact so words after `)` stay in the same stage.
-                saved = (cur_pipe, cur_words, cur_start, cur_end, at_cmd_start, cur_ps_kids)
-                frames.append([")", len(pipelines), True, saved])
-                cur_pipe, cur_words, cur_start, cur_end, at_cmd_start, cur_ps_kids = (
-                    [], [], None, None, True, []
+                saved = (cur_pipe, cur_words, cur_start, cur_end, at_cmd_start, cur_ps_kids, cur_subst_kids)
+                frames.append([")", len(pipelines), "<(", saved])
+                cur_pipe, cur_words, cur_start, cur_end, at_cmd_start, cur_ps_kids, cur_subst_kids = (
+                    [], [], None, None, True, [], []
                 )
+                after_subst_end = None
                 closed_pipe_start = None
                 continue
-            if val == ")" and frames and frames[-1][0] == ")" and frames[-1][2]:
+            if val == "$(":
+                # Save outer command intact so `sudo -u "$(whoami)" bash` stays one stage.
+                glued = (
+                    bool(cur_words)
+                    and cur_end is not None
+                    and not any(c in " \t\n" for c in blanked[cur_end:p_s])
+                )
+                saved = (
+                    cur_pipe, cur_words, cur_start, cur_end,
+                    at_cmd_start, cur_ps_kids, cur_subst_kids, glued, p_s,
+                )
+                frames.append([")", len(pipelines), "$(", saved])
+                cur_pipe, cur_words, cur_start, cur_end, at_cmd_start, cur_ps_kids, cur_subst_kids = (
+                    [], [], None, None, True, [], []
+                )
+                after_subst_end = None
+                closed_pipe_start = None
+                continue
+            if val == ")" and frames and frames[-1][0] == ")" and frames[-1][2] in ("<(", "$("):
                 finish_pipe()
-                _cl, p_start, _is_ps, saved = frames.pop()
-                cur_pipe, cur_words, cur_start, cur_end, at_cmd_start, cur_ps_kids = saved
-                cur_ps_kids.extend(range(p_start, len(pipelines)))
+                _cl, p_start, fkind, saved = frames.pop()
+                if fkind == "<(":
+                    cur_pipe, cur_words, cur_start, cur_end, at_cmd_start, cur_ps_kids, cur_subst_kids = saved
+                    cur_ps_kids.extend(range(p_start, len(pipelines)))
+                    after_subst_end = None
+                else:
+                    (
+                        cur_pipe, cur_words, cur_start, cur_end,
+                        at_cmd_start, cur_ps_kids, cur_subst_kids, glued, op_s,
+                    ) = saved
+                    owner_sidx = len(cur_pipe)
+                    for src in range(p_start, len(pipelines)):
+                        cur_subst_kids.append((owner_sidx, src))
+                    if glued:
+                        cur_words[-1] += "$(…)"
+                    else:
+                        if cur_start is None:
+                            cur_start = op_s
+                        cur_words.append("$(…)")
+                        at_cmd_start = False
+                    cur_end = p_e
+                    after_subst_end = p_e
                 closed_pipe_start = None
                 continue
             flush_cmd()
-            if val in ("(", "$("):
-                frames.append([")", len(pipelines), False, None])
+            if val == "(":
+                frames.append([")", len(pipelines), None, None])
                 closed_pipe_start = None
             elif val == ")":
                 pidx = finish_pipe()
@@ -392,6 +425,7 @@ def select_heredoc_bodies(raw, opener_triples):
                     # Standard pipe: next stage joins the same pipeline.
                     cur_pipe = pipelines.pop()
                     cur_ps_kids = ps_children.pop(pidx, [])
+                    cur_subst_kids = subst_children.pop(pidx, [])
                 closed_pipe_start = None
                 piped = True
             else:
@@ -401,9 +435,18 @@ def select_heredoc_bodies(raw, opener_triples):
                 piped = False
             at_cmd_start = True
         else:
+            if after_subst_end is not None:
+                glued = p_s <= after_subst_end or not any(
+                    c in " \t\n" for c in blanked[after_subst_end:p_s]
+                )
+                after_subst_end = None
+                if glued and cur_words:
+                    cur_words[-1] += val
+                    cur_end = max(cur_end, p_e)
+                    continue
             if at_cmd_start:
                 if val in _COMPOUND_OPENERS:
-                    frames.append([_COMPOUND_OPENERS[val], len(pipelines), False, None])
+                    frames.append([_COMPOUND_OPENERS[val], len(pipelines), None, None])
                 elif val in _COMPOUND_CLOSERS and frames and frames[-1][0] == val:
                     _cl, p_start, _is_ps, _saved = frames.pop()
                     closed_pipe_start = p_start
@@ -413,11 +456,29 @@ def select_heredoc_bodies(raw, opener_triples):
             cur_end = p_e
             cur_words.append(val)
 
-    # Flush any unclosed frames.
     finish_pipe()
+    return pipelines, pipe_edges, ps_children, subst_children
 
-    # Map each opener to the owning (pipeline_idx, stage_idx).
-    # First build a flat list of (start, end, pidx, sidx).
+
+def select_heredoc_bodies(raw, opener_triples):
+    """Attribute each consumed heredoc body in `opener_triples` to the command
+    that opened it, keeping only bodies fed to a stdin-reading shell.
+
+    Returns `(tok_text, neutralized_raw, data_regions, kept)`:
+    - when no body is shell-fed: `(None, raw, [(s, e), ...], False)`;
+    - when >=1 body is shell-fed: `neutralized_raw` has unbalanced quotes
+      neutralized in kept bodies only, `data_regions` holds ONLY the dropped
+      bodies' ranges, and `tok_text` is `neutralized_raw` with dropped body
+      lines omitted while keeping their terminator lines so consumers that
+      re-strip heredocs cannot pair an earlier opener with a later shared
+      delimiter."""
+    if not opener_triples:
+        return None, raw, [], False
+    all_regions = [(s, e) for _, s, e in opener_triples]
+    blanked = _blank_ranges(raw, all_regions)
+    pipelines, pipe_edges, ps_children, subst_children = _group_pipelines(blanked)
+
+    # Map each opener to the innermost owning (pipeline_idx, stage_idx).
     cmd_ranges = []
     for pidx, pipe in enumerate(pipelines):
         for sidx, stage in enumerate(pipe):
@@ -431,8 +492,16 @@ def select_heredoc_bodies(raw, opener_triples):
         idx = bisect.bisect_right(cmd_starts, op_start) - 1
         found = None
         if idx >= 0:
-            _c_s, _c_e, pidx, sidx = cmd_ranges[idx]
-            found = (pidx, sidx)
+            j = idx
+            while j >= 0:
+                c_s, c_e, pidx, sidx = cmd_ranges[j]
+                if c_s <= op_start <= c_e:
+                    found = (pidx, sidx)
+                    break
+                j -= 1
+            if found is None:
+                _c_s, _c_e, pidx, sidx = cmd_ranges[idx]
+                found = (pidx, sidx)
         opener_owner.append(found)
         if found is not None:
             opener_pipe_set.add(found[0])
@@ -448,25 +517,41 @@ def select_heredoc_bodies(raw, opener_triples):
             if _is_source_cmd(argv):
                 source_pipes.add(pidx)
 
-    # Expand compound-pipe edges transitively to find pipelines feeding a stdin shell.
+    # Propagate feeds_shell transitively across pipe_edges, <(...), and $(...).
     feeds_shell = set()
-    for src, dsts in pipe_edges.items():
-        stack = list(dsts)
-        seen = set()
-        while stack:
-            d = stack.pop()
-            if d in seen:
+    changed = True
+    while changed:
+        changed = False
+        for src, dsts in pipe_edges.items():
+            if src in feeds_shell:
                 continue
-            seen.add(d)
-            if d in shell_stages:
-                feeds_shell.add(src)
-                break
-            stack.extend(pipe_edges.get(d, ()))
-
-    # Process substitution children feeding a stdin shell or source.
-    for owner_pidx, children in ps_children.items():
-        if owner_pidx in shell_stages or owner_pidx in source_pipes:
-            feeds_shell.update(children)
+            stack = list(dsts)
+            seen = set()
+            while stack:
+                d = stack.pop()
+                if d in seen:
+                    continue
+                seen.add(d)
+                if d in shell_stages or d in feeds_shell:
+                    feeds_shell.add(src)
+                    changed = True
+                    break
+                stack.extend(pipe_edges.get(d, ()))
+        for owner_pidx, children in ps_children.items():
+            if owner_pidx in shell_stages or owner_pidx in source_pipes or owner_pidx in feeds_shell:
+                for ch in children:
+                    if ch not in feeds_shell:
+                        feeds_shell.add(ch)
+                        changed = True
+        for owner_pidx, pairs in subst_children.items():
+            stages = shell_stages.get(owner_pidx, ())
+            owner_feeds = owner_pidx in feeds_shell
+            for owner_sidx, child_pidx in pairs:
+                if child_pidx not in feeds_shell and (
+                    owner_feeds or any(sh_idx >= owner_sidx for sh_idx in stages)
+                ):
+                    feeds_shell.add(child_pidx)
+                    changed = True
 
     # Rule 4: collect file reads from stage-0 stdin shells and every stage
     # upstream of a stdin shell (including `cat FILE | bash` and compound pipes).

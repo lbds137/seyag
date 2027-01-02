@@ -838,6 +838,8 @@ else
   # shapes, which never write literal `--body`; `pr create` and `pr edit`
   # admit short-flag (`-b`/`-F`) PR writes, and those commands are rare so
   # nothing is added for an ordinary Bash call.
+  # Keep both raw pre-filter glob lists below in step with `_PR_WRITE_RAW_RE`
+  # in lib/checks/pr-body-ref-gate.py.
   case "$INPUT" in
     *"--body"* | *"body="* | *"pr create"* | *"pr edit"* | *'pr\tcreate'* | *'pr\tedit'* | *"pr"$'\t'"create"* | *"pr"$'\t'"edit"* | *'pr  '*'create'* | *'pr  '*'edit'* | *'pr \\\n'*'create'* | *'pr\\\n'*'create'* | *'pr \\\n'*'edit'* | *'pr\\\n'*'edit'*) ;;
     *) exit 0 ;;
@@ -848,6 +850,7 @@ else
   # always carry the literal `gh api`, so the cheap glob narrows on that;
   # the later `gh api` checks below do the real narrowing.
   EXTRA_COMMANDS="${SYG_PR_BODY_EXTRA_COMMANDS:-}"
+  # Mirror of `_PR_WRITE_RAW_RE` (see comment on pre-filter #1 above).
   if [ -z "$EXTRA_COMMANDS" ]; then
     case "$INPUT" in
       *"pr create"* | *"pr edit"* | *"gh api"* | *'pr\tcreate'* | *'pr\tedit'* | *'gh\tapi'* | *"pr"$'\t'"create"* | *"pr"$'\t'"edit"* | *"gh"$'\t'"api"* | *'pr  '*'create'* | *'pr  '*'edit'* | *'gh  '*'api'* | *'pr \\\n'*'create'* | *'pr\\\n'*'create'* | *'pr \\\n'*'edit'* | *'pr\\\n'*'edit'* | *'gh \\\n'*'api'* | *'gh\\\n'*'api'*) ;;

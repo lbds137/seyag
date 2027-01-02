@@ -6,7 +6,7 @@ title: >-
 status: Done
 assignee: []
 created_date: '2026-12-22T23:16:00Z'
-updated_date: '2027-01-02T07:00:33Z'
+updated_date: '2027-01-02T07:30:38Z'
 labels:
   - hooks
   - guards
@@ -71,4 +71,11 @@ Round 2 (addressing Round-1 BLOCK findings M1–M3 and L1–L11; review rounds: 
 - M3 + L7: `_tokenize_with_spans` pops trailing `$`/`<`/`>` before `$(`/`<(` ops and documents why it stays in `open_quote.py`; `<(...)` saves/restores outer command state so `diff <(...) bash` stays one stage; `_extract_redirects` strips redirections before `tee` operand scanning and handles mid-word `>`/`>>`; `ps_pending` replaced by `cur_ps_kids`.
 - L1: moved `su`/`runuser`/`sg`/`script`/`find` dispatch into `wrapper_shapes.extra_wrapper_strings` and expanded packed single-line statements in `shell_quotes.py` (still 3350/3350).
 - L2–L5, L8–L10: moved and fixed `_PR_WRITE_RAW_RE` for JSON-escaped continuations (`\\\\\\n`) and widened bash pre-filters/family checks; documented degraded bash-only fallback and `sg` without `-c`; extracted `_gh_pr_write_tail`; fixed `tilde_ok` and single-quoted `'$X/f'` on `_argv_gh_body` fallback; unwrapped runners in `source`/`.` fast-path gates; added targeted regression tests and moved `runuser` into `UNWRAP_CASES`.
+
+Round 3 (addressing Round-2 BLOCK findings M1 and L1–L4; review rounds: 2):
+- M1 + L1: extracted `_group_pipelines(blanked)` in `plugins/seyag/hooks/lib/open_quote.py` and handled `$(` like `<(` (saving/restoring outer command state so `cat <<'EOF' | sudo -u "$(whoami)" bash`, `env X="$(pwd)" sh`, `timeout "$(cfg)" bash`, and `X=$(pwd) cat <<'EOF' | grep x` keep their outer command in one stage and never leak `closed_pipe_start`); added nested-range walkback in `opener_owner` bisect and fixed-point `feeds_shell` propagation across `pipe_edges`, `<(...)`, and `$(...)`.
+- L2: simplified the shared-`EOF` `heredoc_scan_text` assertion in `tests/shell_quotes_cases.py` to drop the dead `strip_heredoc_bodies` arm.
+- L3: commented the substring quoting/tilde heuristic limit in `pr-body-ref-gate.py`'s `_argv_gh_body` fallback.
+- L4: commented both bash raw pre-filter glob lists in `pr-body-ref-gate.sh` to stay in step with `_PR_WRITE_RAW_RE`.
+- Tests: added Round-3 M1/L1 rows in `tests/shell_quotes_cases.py` and `plugins/seyag/hooks/recursive-rm-guard.probe.sh`, plus a pipeline-grouping parity test against `shell_quotes._pipelines_context`.
 <!-- SECTION:NOTES:END -->

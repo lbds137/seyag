@@ -647,6 +647,9 @@ def _extract_pr_body(cmd, cmd_joined, gh_write, cwd, notes):
     if found is None and gh_write:
         argv_file, argv_inline = _argv_gh_body(cmd)
         if argv_file:
+            # Substring quoting/tilde heuristic: if the command mentions the same
+            # path twice with different quoting (e.g. `cat '~/b.md'; gh pr create '-F' ~/b.md`),
+            # this can misclassify tilde/quote handling and fail open.
             sq = f"'{argv_file}'"
             dq = f'"{argv_file}"'
             if sq in cmd and dq not in cmd:

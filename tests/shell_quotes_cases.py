@@ -1214,9 +1214,7 @@ _shared_eof = (
 _st, _dropped = heredoc_scan_text(_shared_eof)
 report("heredoc_scan_text: shared EOF keeps first terminator so second body survives",
        _dropped is False and "rm -rf /tmp/real" in _st and "rm -rf /tmp/notes" not in _st
-       and "rm -rf /tmp/real" in strip_heredoc_bodies(_st)
-       or (not _dropped and "rm -rf /tmp/real" in _st and "rm -rf /tmp/notes" not in _st
-           and "EOF\nbash <<'EOF'" in _st),
+       and "EOF\nbash <<'EOF'" in _st,
        _st, "notes dropped, EOF terminator kept, bash <<'EOF' body intact")
 _flat = [a for p in command_pipelines(_shared_eof) for a in p]
 report("command_pipelines: shared EOF drops notes and keeps shell-fed body",
@@ -1276,6 +1274,64 @@ for _p_inp in (
             _got.append(_v)
     _want_t = _sq_tokens(_p_inp)
     check_equal("tokenize_with_spans parity: " + _p_inp, _got, _want_t)
+
+# Round-3 attribution checks (TASK-544 M1, L1): $(...) inside a downstream stage
+# and pipeline-grouping parity against shell_quotes._pipelines_context.
+for _label, _inp, _want, _keep in (
+    ("R3 M1 cat | sudo -u $(whoami) bash keeps body",
+     "cat <<'EOF' | sudo -u \"$(whoami)\" bash\nrm -rf /tmp/foo\nEOF\n",
+     ['rm', '-rf', '/tmp/foo'], True),
+    ("R3 M1 cat | env X=$(pwd) quoted sh keeps body",
+     "cat <<'EOF' | env X=\"$(pwd)\" sh\nrm -rf /tmp/foo\nEOF\n",
+     ['rm', '-rf', '/tmp/foo'], True),
+    ("R3 M1 cat | env X=$(pwd) unquoted sh keeps body",
+     "cat <<'EOF' | env X=$(pwd) sh\nrm -rf /tmp/foo\nEOF\n",
+     ['rm', '-rf', '/tmp/foo'], True),
+    ("R3 M1 cat | timeout $(cfg) bash keeps body",
+     "cat <<'EOF' | timeout \"$(cfg)\" bash\nrm -rf /tmp/foo\nEOF\n",
+     ['rm', '-rf', '/tmp/foo'], True),
+    ("R3 M1 sudo -u $(whoami) bash <<'EOF' keeps body",
+     "sudo -u \"$(whoami)\" bash <<'EOF'\nrm -rf /tmp/foo\nEOF\n",
+     ['rm', '-rf', '/tmp/foo'], True),
+    ("R3 M1 echo $(cat <<'EOF') | bash keeps body",
+     "echo \"$(cat <<'EOF'\nrm -rf /tmp/foo\nEOF\n)\" | bash\n",
+     ['rm', '-rf', '/tmp/foo'], True),
+    ("R3 M1 git commit -m $(cat <<'EOF'); echo hi | bash drops body",
+     "git commit -m \"$(cat <<'EOF'\nrm -rf /tmp/foo\nEOF\n)\"; echo hi | bash\n",
+     ['rm', '-rf', '/tmp/foo'], False),
+    ("R3 L1 X=$(pwd) cat <<'EOF' | grep x; echo hi | bash drops body",
+     "X=$(pwd) cat <<'EOF' | grep x; echo hi | bash\nrm -rf /tmp/foo\nEOF\n",
+     ['rm', '-rf', '/tmp/foo'], False),
+):
+    _flat = [a for p in command_pipelines(_inp) for a in p]
+    report("command_pipelines: " + _label, (_want in _flat) is _keep, _flat, f"keep={_keep} {_want}")
+
+import re as _re
+from open_quote import _group_pipelines as _oq_group_pipelines
+from shell_quotes import _pipelines_context as _sq_pipes_ctx
+def _norm_subst(arg):
+    return _re.sub(r"\$\([^)]*\)", "$(…)", arg)
+for _gp_inp in (
+    "a | b && c",
+    "{ x; } | y",
+    "echo hi 2>/dev/null",
+    "cat <<'EOF' | sudo -u \"$(whoami)\" bash",
+    "cat <<'EOF' | env X=\"$(pwd)\" sh",
+    "cat <<'EOF' | timeout \"$(cfg)\" bash",
+):
+    _pipes, _pe, _psc, _sc = _oq_group_pipelines(_gp_inp)
+    _child_ids = {c for cs in _psc.values() for c in cs} | {c for ps in _sc.values() for _, c in ps}
+    _got_gp = [[[ _norm_subst(w) for w in st["argv"] ] for st in p] for i, p in enumerate(_pipes) if i not in _child_ids]
+    _want_gp = [[[ _norm_subst(w) for w in argv ] for argv, _ in p] for p in _sq_pipes_ctx(_sq_tokens(_gp_inp, with_context=True))]
+    check_equal("group_pipelines parity: " + _gp_inp, _got_gp, _want_gp)
+for _single_inp, _expect in (
+    ("cat <<'EOF' | env X=$(pwd) sh", [[['cat', '<<EOF'], ['env', 'X=$(…)', 'sh']]]),
+    ("X=$(pwd) cat <<'EOF' | grep x", [[['X=$(…)', 'cat', '<<EOF'], ['grep', 'x']]]),
+):
+    _pipes, _pe, _psc, _sc = _oq_group_pipelines(_single_inp)
+    _child_ids = {c for cs in _psc.values() for c in cs} | {c for ps in _sc.values() for _, c in ps}
+    _got_gp = [[st["argv"] for st in p] for i, p in enumerate(_pipes) if i not in _child_ids]
+    check_equal("group_pipelines single-stage: " + _single_inp, _got_gp, _expect)
 
 # TASK-544 wrappers: su, sg, runuser, script, find -exec <shell> -c.
 for _label, _inp, _want in (

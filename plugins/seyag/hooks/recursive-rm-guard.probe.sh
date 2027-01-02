@@ -241,6 +241,11 @@ run 2 $'cat <<\'EOF\' > /tmp/s.sh\nrm -rf /home/example/x\nEOF\ncat /tmp/s.sh | 
 run 2 $'cat <<\'EOF\' > /tmp/s.sh\nrm -rf /home/example/x\nEOF\n< /tmp/s.sh bash'
 run 0 $'cat <<\'EOF\' > /tmp/notes.md\nrm -rf /home/example/x\nEOF\ncat /tmp/other.sh | bash'
 run 0 $'diff <(cat <<\'EOF\'\nrm -rf /home/example/x\nEOF\n) bash'
+run 2 $'cat <<\'EOF\' | sudo -u "$(whoami)" bash\nrm -rf /home/example/x\nEOF'
+run 2 $'cat <<\'EOF\' | env X="$(pwd)" sh\nrm -rf /home/example/x\nEOF'
+run 2 $'cat <<\'EOF\' | timeout "$(cfg)" bash\nrm -rf /home/example/x\nEOF'
+run 2 $'sudo -u "$(whoami)" bash <<\'EOF\'\nrm -rf /home/example/x\nEOF'
+run 0 $'X=$(pwd) cat <<\'EOF\' | grep x; echo hi | bash\nrm -rf /home/example/x\nEOF'
 run 0 "sg scan -p 'rm -rf'"  # ast-grep, not a shell wrapper
 run 0 'find . -name -exec -print'
 run 0 'SYG_ALLOW_RM=1 find . -exec bash -c '\''rm -rf /home/example/x'\'' _ {} \;'
