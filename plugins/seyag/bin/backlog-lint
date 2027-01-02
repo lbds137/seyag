@@ -60,9 +60,13 @@ reported, naming the card, the lost line count, and --append-notes; set
 SYG_BACKLOG_NOTES_CHECK=0 for a deliberate rewrite. Non-git stores, unborn HEAD, and new
 cards pass silently.
 When a task carries a frontmatter blocked_on: key (any status; body prose is never scanned
-and owner: never gates status moves), each entry is checked against the accepted forms
-<repo>:TASK-N | owner:"TEXT" | event:"TEXT" (empty forms [], null, ~, none, or a bare key
-pass). Each malformed entry is reported as
+and owner: never gates status moves), every blocked_on: key in frontmatter is checked using
+exact lowercase blocked_on:, owner:, and event:. Block list, inline flow list, and
+single-entry scalar forms are accepted (empty forms [], bare key, null, ~, none, and
+header-only comments blocked_on: # ... pass). Each entry is checked against
+<repo>:TASK-N | owner:"TEXT" | event:"TEXT"; unquoted trailing # comments on entries are
+rejected (# inside quotes stays legal, e.g. owner:"pick #1"), and unclosed leading quotes
+in owner:/event: text are rejected. Each malformed entry is reported as
 "backlog-lint: backlog/tasks/<name>: malformed blocked_on entry <raw>: <reason>", followed
 by a summary line counting distinct task files with malformed entries.
 Files without YAML frontmatter are skipped; unreadable task files are reported
@@ -142,7 +146,7 @@ def config_value(store, key):
 
 def _strip_comment(val):
     """Drop a trailing ` # comment` (or a value that is only a comment); a ` #` inside
-    quotes is cut too."""
+    quotes is cut too. See _cut_yaml_comment for quote-aware comment handling."""
     return re.sub(r"(^|\s)#.*$", "", val).strip()
 
 
@@ -646,55 +650,71 @@ def parse_blocked_on(lines):
         if line.strip() == "---":
             break
         fm.append(line)
-    for idx, line in enumerate(fm):
-        m = re.match(r"(?i)^blocked_on:[^\S\r\n]*(.*)$", line)
+    items = []
+    idx = 0
+    while idx < len(fm):
+        m = re.match(r"^blocked_on:[^\S\r\n]*(.*)$", fm[idx])
         if not m:
+            idx += 1
             continue
-        rest = _cut_yaml_comment(m.group(1)).strip()
-        if rest.startswith("[") and rest.endswith("]"):
-            inner = rest[1:-1]
-            if not inner.strip():
-                return []
-            return [part.strip() for part in _split_flow_list(inner)]
-        if rest:
-            if _unquote(rest).strip().lower() in ("", "[]", "null", "~", "none"):
-                return []
-            return [rest]
-        items = []
-        for follow in fm[idx + 1:]:
-            if not follow.strip() or follow.lstrip().startswith("#"):
-                continue
-            if not (follow.startswith((" ", "\t", "- ")) or follow.rstrip() == "-"):
-                break
-            s = follow.strip()
-            if s.startswith("- "):
-                items.append(_cut_yaml_comment(s[2:]).strip())
-            elif s == "-":
-                items.append("")
-            else:
-                break
-        return items
-    return []
+        raw_rest = m.group(1).strip()
+        if not raw_rest or raw_rest.startswith("#"):
+            j = idx + 1
+            while j < len(fm):
+                follow = fm[j]
+                if not follow.strip() or follow.lstrip().startswith("#"):
+                    j += 1
+                    continue
+                if not (follow.startswith((" ", "\t", "- ")) or follow.rstrip() == "-"):
+                    break
+                s = follow.strip()
+                if s.startswith("- "):
+                    items.append(s[2:].strip())
+                elif s == "-":
+                    items.append("")
+                else:
+                    break
+                j += 1
+            idx = j
+            continue
+        if _cut_yaml_comment(raw_rest) != raw_rest:
+            items.append(raw_rest)
+            idx += 1
+            continue
+        if raw_rest.startswith("[") and raw_rest.endswith("]"):
+            if raw_rest[1:-1].strip():
+                items.extend(part.strip() for part in _split_flow_list(raw_rest[1:-1]))
+        elif _unquote(raw_rest).strip().lower() not in ("", "[]", "null", "~", "none"):
+            items.append(raw_rest)
+        idx += 1
+    return items
 
 
 def classify_blocked_entry(raw):
     """Classify one raw blocked_on entry. Returns (form, value, error)."""
-    s = _cut_yaml_comment((raw or "").strip())
+    s = (raw or "").strip()
+    if _cut_yaml_comment(s) != s:
+        return (
+            None,
+            None,
+            "trailing comment: entries carry no trailing comments (a line-based reader may keep them)",
+        )
     quoted = len(s) >= 2 and s[0] == s[-1] and s[0] in ("'", '"')
     val = s[1:-1].strip() if quoted else s
     if quoted and s[0] == "'":
         val = val.replace("''", "'")
     if not val:
         return (None, None, "empty entry")
-    low = val.lower()
     for prefix in ("owner:", "event:"):
-        if low.startswith(prefix):
+        if val.startswith(prefix):
             text = val[len(prefix):]
             text_quoted = (
                 len(text) >= 2 and text[0] == text[-1] and text[0] in ("'", '"')
             )
             if text_quoted:
                 text = text[1:-1]
+            elif text and text[0] in ("'", '"'):
+                return (None, None, f'unclosed quote in {prefix} text (write {prefix}"TEXT")')
             elif not quoted and re.search(r"\s", text):
                 return (
                     None,

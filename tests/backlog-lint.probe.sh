@@ -2265,6 +2265,24 @@ priority: low
 Waiting on owner: pick a name and blocked_on:
 - plain text here
 EOF
+cat >"$s22a/backlog/tasks/task-14 - scalar-valid.md" <<'EOF'
+---
+id: TASK-14
+title: Single-entry scalar blocked_on
+status: To Do
+priority: low
+blocked_on: other-repo:TASK-42
+---
+EOF
+cat >"$s22a/backlog/tasks/task-15 - scalar-quoted-hash.md" <<'EOF'
+---
+id: TASK-15
+title: Single-entry scalar blocked_on with quoted hash
+status: To Do
+priority: low
+blocked_on: owner:"pick #1"
+---
+EOF
 out22a=$("$LINT" --store "$s22a" 2>&1); rc22a=$?
 [ "$rc22a" = 0 ] && [ -z "$out22a" ] \
   && ok "case 22a: valid blocked_on forms, empty forms, owner on open/done, and prose blockers exit 0 with empty stdout" \
@@ -2382,6 +2400,94 @@ blocked_on:
   - plain text here
 ---
 EOF
+cat >"$s22b/backlog/tasks/task-12 - trailing-comment-block.md" <<'EOF'
+---
+id: TASK-12
+title: Trailing comments in block list
+status: To Do
+priority: low
+blocked_on:
+  - other-repo:TASK-1 # note
+  - owner:"pick #1" # note
+---
+EOF
+cat >"$s22b/backlog/tasks/task-13 - trailing-comment-flow.md" <<'EOF'
+---
+id: TASK-13
+title: Trailing comment on flow list
+status: To Do
+priority: low
+blocked_on: [other-repo:TASK-1] # note
+---
+EOF
+cat >"$s22b/backlog/tasks/task-14 - trailing-comment-scalar.md" <<'EOF'
+---
+id: TASK-14
+title: Trailing comment on scalar entry
+status: To Do
+priority: low
+blocked_on: other-repo:TASK-1 # note
+---
+EOF
+cat >"$s22b/backlog/tasks/task-15 - scalar-bad.md" <<'EOF'
+---
+id: TASK-15
+title: Malformed scalar entry
+status: To Do
+priority: low
+blocked_on: TASK-42
+---
+EOF
+cat >"$s22b/backlog/tasks/task-16 - mixed-case-owner.md" <<'EOF'
+---
+id: TASK-16
+title: Mixed-case owner prefix
+status: To Do
+priority: low
+blocked_on:
+  - Owner:"x"
+---
+EOF
+cat >"$s22b/backlog/tasks/task-17 - mixed-case-event.md" <<'EOF'
+---
+id: TASK-17
+title: Uppercase event prefix
+status: To Do
+priority: low
+blocked_on:
+  - EVENT:"x"
+---
+EOF
+cat >"$s22b/backlog/tasks/task-18 - unclosed-quote-owner.md" <<'EOF'
+---
+id: TASK-18
+title: Unclosed quote in owner text
+status: To Do
+priority: low
+blocked_on:
+  - owner:"word
+---
+EOF
+cat >"$s22b/backlog/tasks/task-19 - unclosed-quote-event.md" <<'EOF'
+---
+id: TASK-19
+title: Unclosed quote in event text
+status: To Do
+priority: low
+blocked_on:
+  - event:'word
+---
+EOF
+cat >"$s22b/backlog/tasks/task-20 - duplicate-key.md" <<'EOF'
+---
+id: TASK-20
+title: Duplicate blocked_on keys
+status: To Do
+priority: low
+blocked_on: [other-repo:TASK-1]
+blocked_on: [TASK-99]
+---
+EOF
 out22b=$("$LINT" --store "$s22b" 2>&1); rc22b=$?
 b22_bad=0
 if [ "$rc22b" != 1 ]; then
@@ -2389,7 +2495,7 @@ if [ "$rc22b" != 1 ]; then
 fi
 for spec in \
   "task-1 - empty-block.md|empty entry" \
-  "task-2 - comment-block.md|empty entry" \
+  "task-2 - comment-block.md|trailing comment" \
   "task-3 - empty-flow-item.md|empty entry" \
   "task-4 - bare-task.md|task id with no repo prefix" \
   "task-5 - space-colon.md|space after the colon" \
@@ -2398,7 +2504,16 @@ for spec in \
   "task-8 - empty-owner.md|with no text" \
   "task-9 - empty-event.md|with no text" \
   "task-10 - unknown-prefix.md|unknown form" \
-  "task-11 - plain-spaces.md|unquoted entry with spaces"; do
+  "task-11 - plain-spaces.md|unquoted entry with spaces" \
+  "task-12 - trailing-comment-block.md|trailing comment" \
+  "task-13 - trailing-comment-flow.md|trailing comment" \
+  "task-14 - trailing-comment-scalar.md|trailing comment" \
+  "task-15 - scalar-bad.md|task id with no repo prefix" \
+  "task-16 - mixed-case-owner.md|unknown form" \
+  "task-17 - mixed-case-event.md|unknown form" \
+  "task-18 - unclosed-quote-owner.md|unclosed quote" \
+  "task-19 - unclosed-quote-event.md|unclosed quote" \
+  "task-20 - duplicate-key.md|task id with no repo prefix"; do
   file="${spec%%|*}"
   reason="${spec#*|}"
   if ! grep -qF "backlog-lint: backlog/tasks/$file: malformed blocked_on entry" <<<"$out22b" \
@@ -2407,6 +2522,11 @@ for spec in \
     bad "case 22b: missing '$reason' finding for $file"
   fi
 done
+n22b_t12=$(grep -c '^backlog-lint: backlog/tasks/task-12 - trailing-comment-block.md: malformed blocked_on entry.*trailing comment' <<<"$out22b")
+if [ "$n22b_t12" != 2 ]; then
+  b22_bad=1
+  bad "case 22b: expected 2 trailing comment findings for task-12, got $n22b_t12"
+fi
 [ "$b22_bad" = 0 ] \
   && ok "case 22b: malformed blocked_on entries are rejected with expected reasons" \
   || bad "case 22b: malformed blocked_on output (rc=$rc22b out=$out22b)"
@@ -2454,5 +2574,25 @@ n22c=$(grep -c '^backlog-lint: backlog/tasks/task-3 - invalid-two.md: malformed 
   && grep -qxF 'backlog-lint: 1 task file(s) have malformed blocked_on entries: expected <repo>:TASK-N | owner:"TEXT" | event:"TEXT"' <<<"$out22c" \
   && ok "case 22c: mixed valid and invalid store reports only invalid cards and counts distinct files" \
   || bad "case 22c: mixed store (rc=$rc22c n=$n22c out=$out22c)"
+
+# 22d. Card missing priority with malformed blocked_on reports both findings and summaries.
+s22d="$t/store-blocked-and-priority"
+make_store "$s22d"
+cat >"$s22d/backlog/tasks/task-1 - both.md" <<'EOF'
+---
+id: TASK-1
+title: Missing priority and malformed blocked_on
+status: To Do
+blocked_on: [TASK-99]
+---
+EOF
+out22d=$("$LINT" --store "$s22d" 2>&1); rc22d=$?
+[ "$rc22d" = 1 ] \
+  && grep -qF 'backlog-lint: backlog/tasks/task-1 - both.md: status "To Do" has no priority' <<<"$out22d" \
+  && grep -qF 'backlog-lint: backlog/tasks/task-1 - both.md: malformed blocked_on entry' <<<"$out22d" \
+  && grep -qF 'task file(s) need a priority' <<<"$out22d" \
+  && grep -qF 'task file(s) have malformed blocked_on entries' <<<"$out22d" \
+  && ok "case 22d: card missing priority with malformed blocked_on reports both findings and summaries" \
+  || bad "case 22d: missing priority with malformed blocked_on (rc=$rc22d out=$out22d)"
 
 exit "$fail"
