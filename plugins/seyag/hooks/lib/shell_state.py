@@ -17,12 +17,15 @@ scripts, same-text function calls, and `mapfile`/`readarray -C` callbacks (and
 newly exported `TRACKED_ENV` inside `-C` callbacks, which are not walked as
 inner commands like `source`/`.`) are not tracked in the outer state.
 After `eval`, `source`, `.`, a same-text function call, or `mapfile`/`readarray -C`
-(including via `builtin`/`command` or a tracked variable, or an unresolvable
-command word when `TRACKED_ENV` is already set), tracked `state.vars` are
-nulled and already-tracked `TRACKED_ENV` entries in `state.env` are marked `"$"`
+(including via `builtin`/`command` or a tracked variable, an unresolvable `$`/`` ` ``
+or IFS-splitting option, value-slot, or pre-`--` operand word on
+`mapfile`/`readarray` — fail-closed, matching `declare`'s `unresolvable_opt` — or an
+unresolvable command word when `TRACKED_ENV` is already set), tracked `state.vars`
+are nulled and already-tracked `TRACKED_ENV` entries in `state.env` are marked `"$"`
 (unverifiable); `TRACKED_ENV` exports observed inside an `eval`/`source`/`.`
 inner walk propagate back as `"$"`; loop bodies containing a voiding command
-(including `mapfile`/`readarray -C`) or `TRACKED_ENV` export/unset void
+(including `mapfile`/`readarray -C` or unresolvable/IFS-splitting option, value-slot,
+or pre-`--` operand words) or `TRACKED_ENV` export/unset void
 `TRACKED_ENV` and loop-entry rebinds at loop entry. Pinned
 directly by tests/shell-state.probe.sh and end-to-end by the guards' probes.
 """
@@ -72,11 +75,13 @@ from shell_walk_helpers import (
     _collect_functions,
     _disable_vars,
     _ifs_bearing,
+    _is_mapfile_callback_argv,
     _is_posix_funcdef_head,
     _is_valid_func_name,
     _is_voiding_cmd,
     _loop_item_value,
     _next_after_redirs,
+    _parse_mapfile_opts,
     _resolve_func_env,
     _scan_env_writes,
     _subseq_indices,

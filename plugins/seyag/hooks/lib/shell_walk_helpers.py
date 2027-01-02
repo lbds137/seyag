@@ -219,18 +219,19 @@ def _disable_vars(state):
 
 def _parse_mapfile_opts(args, state=None):
     """Parse `mapfile`/`readarray` option words, returning `(arg_idx, has_callback)`.
-    When `state` is provided, option words are expanded via `expand_vars` first.
+    When `state` is provided, words are expanded via `expand_vars` first.
     `has_callback` is True when `-C` appears as an option (separate, attached, or
-    clustered with other short options before `--` or the first non-option word),
-    when an option-position word carries an unresolvable `$`/`` ` `` before any
-    value-taking option consumes the rest of that word, or when a `$`-expanded
-    option-position word contains IFS whitespace and begins with `-`."""
+    clustered with other short options before `--` or the first literal non-option
+    word), or when an option-position word or a value-taking option's argument
+    (attached or separate) contains an unresolvable `$`/`` ` `` or IFS-splitting
+    expansion (which bash may split to expose `-C`, or — in stateless scans where
+    `state is None` — may expand to `-C` at runtime)."""
     i = 0
     has_callback = False
     while i < len(args):
         raw = args[i]
         opt = expand_vars(raw, state) if state is not None else raw
-        if _ifs_bearing(raw, opt) and opt.lstrip(" \t\n").startswith("-"):
+        if "$" in opt or "`" in opt or _ifs_bearing(raw, opt):
             has_callback = True
             i += 1
             break
@@ -247,10 +248,12 @@ def _parse_mapfile_opts(args, state=None):
                 break
             if ch in "dnOsuc":
                 if j == len(opt) - 1:
-                    i += 1
-                break
-            if ch in ("$", "`"):
-                has_callback = True
+                    if i < len(args):
+                        raw_val = args[i]
+                        val = expand_vars(raw_val, state) if state is not None else raw_val
+                        if "$" in val or "`" in val or _ifs_bearing(raw_val, val):
+                            has_callback = True
+                        i += 1
                 break
     return i, has_callback
 
@@ -348,10 +351,17 @@ def _track_vars(argv, state):
             if _IDENT_RE.match(v):
                 state.vars[v] = None
     elif name in ("mapfile", "readarray"):
-        i, _ = _parse_mapfile_opts(args, state)
-        v = (args[i] if i < len(args) else "MAPFILE").split("[", 1)[0]
-        if _IDENT_RE.match(v):
-            state.vars[v] = None
+        i, has_cb = _parse_mapfile_opts(args, state)
+        if has_cb:
+            for tok in args[i:]:
+                v = tok.split("[", 1)[0]
+                if _IDENT_RE.match(v):
+                    state.vars[v] = None
+        else:
+            raw_v = args[i] if i < len(args) else "MAPFILE"
+            v = expand_vars(raw_v, state).split("[", 1)[0]
+            if _IDENT_RE.match(v):
+                state.vars[v] = None
     elif name == "printf":
         i = 0
         while i < len(args) and args[i].startswith("-") and len(args[i]) > 1:

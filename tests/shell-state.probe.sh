@@ -1947,6 +1947,7 @@ try:
         _BUILTIN_RUNNERS as _t662_br,
         _Op as _t662_op,
         VAR_REF_RE as _t662_vr,
+        _is_mapfile_callback_argv as _t662_iel,
         _tokens_of as _t662_to,
         _track_vars as _t662_tv,
     )
@@ -1959,6 +1960,7 @@ if _t662_slr is not None:
             _t662_to("f() { V=status; }; git $V --hard; V=reset")[0], (),
             track_vars=_t662_tv, var_ref_re=_t662_vr,
             builtin_runners=_t662_br, state_factory=State,
+            is_eval_like=_t662_iel,
         )),
         ["V"],
     )
@@ -1977,6 +1979,7 @@ if _t662_slr is not None:
             _t662_to("function f ( ) { V=status; }; git $V --hard; V=reset")[0], (),
             track_vars=_t662_tv, var_ref_re=_t662_vr,
             builtin_runners=_t662_br, state_factory=State,
+            is_eval_like=_t662_iel,
         )),
         ["V"],
     )
@@ -2521,6 +2524,7 @@ if _t662_slr is not None:
             _t669_body, {"i"},
             track_vars=_t662_tv, var_ref_re=_t662_vr,
             builtin_runners=_t662_br, state_factory=State,
+            is_eval_like=_t662_iel,
         ))
         check(
             f"t669-p4: in-loop {_t669_label} marks body conditional, drops def header, and rebinds V",
@@ -2538,6 +2542,7 @@ if _t662_slr is not None:
             _t669_allow_body, {"i"},
             track_vars=_t662_tv, var_ref_re=_t662_vr,
             builtin_runners=_t662_br, state_factory=State,
+            is_eval_like=_t662_iel,
         )),
         [],
     )
@@ -2651,12 +2656,12 @@ _t530_non_cb = (
     "mapfile -dC arr",
     "mapfile -d C arr",
     "mapfile -d -C arr",
+    "mapfile -d '' arr",
+    "mapfile -d ' ' arr",
     "mapfile arr -C export",
     "mapfile -- -C arr",
     "mapfile -c1 -t arr",
     "readarray -n 5 arr",
-    'mapfile -c"$N" arr',
-    'mapfile -t "$ARR"',
     "env mapfile -c1 -C export arr",
 )
 check(
@@ -2671,10 +2676,134 @@ check(
     ],
     [("own/x", "a", (START + "/a", False))] * len(_t530_non_cb),
 )
+_t530_r2_resolved = (
+    'N=5; mapfile -c"$N" arr',
+    'N=5; mapfile -n "$N" arr',
+    'ARR=myarr; mapfile -t "$ARR"',
+)
+check(
+    "t530-r2: resolved mapfile value-slot and operand vars preserve D and GH_REPO",
+    [
+        (
+            _walk_env(f"D=a; export GH_REPO=own/x; {c}")[1].env.get("GH_REPO"),
+            _walk_env(f"D=a; export GH_REPO=own/x; {c}")[1].vars.get("D"),
+            end_state(f'D=a; {c}; cd "$D"'),
+        )
+        for c in _t530_r2_resolved
+    ],
+    [("own/x", "a", (START + "/a", False))] * len(_t530_r2_resolved),
+)
+_t530_r2_val_cases = (
+    'N="1 -C eval"; D=a; mapfile -n $N arr; cd "$D"',
+    'N="1 -C eval"; D=a; mapfile -n$N arr; cd "$D"',
+    'D=a; mapfile -n "$N" arr; cd "$D"',
+    'D=a; mapfile -c"$N" arr; cd "$D"',
+)
+check(
+    "t530-r2: value-slot IFS split and unresolved $ void tracked D",
+    [end_state(c) for c in _t530_r2_val_cases],
+    [(BASE, True)] * len(_t530_r2_val_cases),
+)
+_t530_r2_operand_cases = (
+    'D=a; mapfile "$F" export arr; cd "$D"',
+    'D=a; mapfile -t "$ARR"; cd "$D"',
+)
+check(
+    "t530-r2: unresolvable pre--- operand voids tracked D",
+    [end_state(c) for c in _t530_r2_operand_cases],
+    [(BASE, True)] * len(_t530_r2_operand_cases),
+)
+_t530_r2_loop_gh = (
+    'export GH_REPO=own/x; OPT=-C; for i in 1 2; do probe; mapfile "$OPT" export arr; done',
+    'export GH_REPO=own/x; OPT="-c1 -C"; for i in 1 2; do probe; mapfile $OPT export arr; done',
+)
+check(
+    "t530-r2: variable-held mapfile option inside for loop voids GH_REPO",
+    [
+        [e.get("GH_REPO") for n, e, _ in _walk_env(c)[0] if n == "probe"]
+        for c in _t530_r2_loop_gh
+    ],
+    [["$"]] * len(_t530_r2_loop_gh),
+)
+check(
+    "t530-r2: variable-held mapfile option inside for loop voids tracked V",
+    git_recs('V=status; OPT=-C; for i in 1 2; do git $V --hard; mapfile "$OPT" export arr; done'),
+    [{"V": None, "OPT": None, "i": None}],
+)
+_t530_r2_saved_v = os.environ.get("V")
+os.environ["V"] = "status"
+try:
+    _t530_r2_env_v = []
+    walk(
+        'for i in 1 2; do git $V --hard; mapfile "$OPT" export arr; done',
+        0,
+        State(BASE, payload_cwd=BASE),
+        Ctx(),
+        lambda a, s, _c: _t530_r2_env_v.append((dict(s.vars), _t530_expand_vars("$V", s)))
+        if tuple(a) == ("git", "$V", "--hard")
+        else None,
+    )
+    check(
+        "t530-r2: variable-held mapfile option inside for loop masks env-only V",
+        _t530_r2_env_v,
+        [({"i": None, "OPT": None, "V": None}, "$V")],
+    )
+finally:
+    if _t530_r2_saved_v is None:
+        del os.environ["V"]
+    else:
+        os.environ["V"] = _t530_r2_saved_v
+_t530_r2_saved_d = os.environ.get("D")
+os.environ["D"] = "a"
+try:
+    _t530_r2_env_d = (
+        end_state('mapfile "$OPT" D; cd "$D"'),
+        end_state('mapfile "$OPT" export D; cd "$D"'),
+        end_state('ARR=D; D=a; mapfile -t "$ARR"; cd "$D"'),
+    )
+    check(
+        "t530-r2: unresolvable mapfile option masks env-only array D and resolved array name",
+        _t530_r2_env_d,
+        ((BASE, True), (BASE, True), (BASE, True)),
+    )
+finally:
+    if _t530_r2_saved_d is None:
+        del os.environ["D"]
+    else:
+        os.environ["D"] = _t530_r2_saved_d
+if _t662_slr is not None:
+    _t530_r2_saved_opt = os.environ.get("OPT")
+    os.environ["OPT"] = "-d"
+    try:
+        check(
+            "t530-r2: scan_loop_rebinds probe ignores os.environ when parsing mapfile options",
+            sorted(_t662_slr(
+                _t662_to('mapfile "$OPT" V; echo "$V"')[0], {"OPT"},
+                track_vars=_t662_tv, var_ref_re=_t662_vr,
+                builtin_runners=_t662_br, state_factory=State,
+                is_eval_like=_t662_iel,
+            )),
+            [],
+        )
+    finally:
+        if _t530_r2_saved_opt is None:
+            del os.environ["OPT"]
+        else:
+            os.environ["OPT"] = _t530_r2_saved_opt
 check(
     "t530: re-assignment after mapfile -C is still tracked",
     end_state('D=a; mapfile -c1 -C export arr; D=b; cd "$D"'),
     (START + "/b", False),
+)
+
+# Carried low #1087 #1: immediate-close case preserves S/F on funcdef and ||.
+check(
+    "t1087-low1: immediate-close case preserves S/F on funcdef and ||",
+    (
+        end_state('D=a; f() case x in esac; cd "$D"'),
+        set(cwds_of("x", "cd a && case x in esac || cd b; x")) >= {BASE + "/a", BASE + "/a/b"},
+    ),
+    ((START + "/a", False), True),
 )
 
 # Carried low #1087 #3: multi-line case inside loop.
