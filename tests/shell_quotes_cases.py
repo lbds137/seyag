@@ -1962,6 +1962,28 @@ for _label, _inp, _want in [
 ]:
     check_equal("simple_commands: " + _label, simple_commands(_inp), _want)
 
+_t669_pos_for = simple_commands("set -- a; for i do rm -rf x; done")
+report(
+    "simple_commands: positional-less for i do un-glues rm -rf x",
+    ["rm", "-rf", "x"] in _t669_pos_for and ["for", "i", "do", "rm", "-rf", "x"] not in _t669_pos_for,
+    _t669_pos_for,
+    "contains ['rm', '-rf', 'x'] without glued for header",
+)
+_t669_pos_sel = simple_commands("set -- a; select i do rm -rf x; done")
+report(
+    "simple_commands: positional-less select i do un-glues rm -rf x",
+    ["rm", "-rf", "x"] in _t669_pos_sel,
+    _t669_pos_sel,
+    "contains ['rm', '-rf', 'x']",
+)
+_t669_for_in_do = simple_commands("for i in do; do echo $i; done")
+report(
+    "simple_commands: for i in do; do stays untouched",
+    ["for", "i", "in", "do"] in _t669_for_in_do and ["echo", "$i"] in _t669_for_in_do,
+    _t669_for_in_do,
+    "contains ['for', 'i', 'in', 'do'] and ['echo', '$i']",
+)
+
 for _label, _inp, _want in [
     ('backtick inside double quotes unescapes \\"', 'echo "`echo \\"y\\"`"', ['echo', 'y']),
     ('backtick unescapes \\$', 'x=`echo \\$HOME`', ['echo', '$HOME']),

@@ -1361,6 +1361,16 @@ pass "t670-uncalled-reset-passes: V=status; f() { V=reset; }; git \$V --hard sta
 pass "t670-uncalled-empty-passes: V=status; f() { :; }; git \$V --hard stays status" "$REPO" 'V=status; f() { :; }; git $V --hard; : reset'
 pass "t670-uncalled-nameref-passes: V=status; f() { declare -n ref=V; }; git \$V --hard stays status" "$REPO" 'V=status; f() { declare -n ref=V; }; git $V --hard; : reset'
 
+# TASK-669: positional-less for/select do un-glued and case keyword patterns preserved.
+ask  "t669-pos-for-asks: positional-less for do git reset --hard asks" "$REPO" 'set -- a; for i do git reset --hard; done'
+ask  "t669-pos-select-asks: positional-less select do git reset --hard asks" "$REPO" 'set -- a; select i do git reset --hard; done'
+ask  "t669-pos-for-rebind-asks: positional-less for do rebind asks" "$REPO" 'V=log; for i do git $V --hard; V=reset; done'
+ask  "t669-case-done-asks: case done) pattern keeps outer loop rebind" "$REPO" 'V=log; for i in 1 2; do case $x in a) :;; done) :;; esac; git $V --hard; V=reset; done'
+ask  "t669-case-for-asks: case for) pattern keeps outer loop rebind" "$REPO" 'V=log; for i in 1 2; do case $x in a) :;; for) :;; esac; git $V --hard; V=reset; done'
+pass "t669-pos-for-status-passes: positional-less for do git status passes" "$REPO" 'set -- a; for i do git status; done; : reset'
+pass "t669-pos-for-norebind-passes: positional-less for do without rebind passes" "$REPO" 'V=log; for i do git $V --hard; done; : reset'
+pass "t669-case-done-norebind-passes: case done) pattern without rebind passes" "$REPO" 'V=log; for i in 1 2; do case $x in a) :;; done) :;; esac; git $V --hard; done; : reset'
+
 # T8: a second reset whose subcommand expands from the shell's V, while the
 # stage's own prefix assignment rebinds V only for git's environment. Bash
 # runs `git reset --hard`; the count must see it (a prefix bind would
