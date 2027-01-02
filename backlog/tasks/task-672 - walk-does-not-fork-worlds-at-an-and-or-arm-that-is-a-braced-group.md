@@ -2,10 +2,11 @@
 id: TASK-672
 title: >-
   walk does not fork worlds at an and-or arm that is a braced group
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - seyag-b
 created_date: '2027-01-01T15:05:00Z'
-updated_date: '2027-01-01T15:05:00Z'
+updated_date: '2027-01-02T05:43:32Z'
 labels:
   - hooks
 dependencies: []
