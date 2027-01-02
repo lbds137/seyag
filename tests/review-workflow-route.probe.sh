@@ -335,6 +335,7 @@ Drop links that leave the checkout
 Collect the files the reviewer reads
 $MOVED
 Check the repository's Claude settings
+Filter the review diff
 Install the review guard
 Install the posting command"
 between=$(step_names claude-review | awk '/^Checkout repository$/ { on = 1 } on { print } /^Install the posting command$/ { exit }')
@@ -466,6 +467,7 @@ MODE: ${{ vars.CLAUDE_REVIEW_MAIN_COPY }}
 SINCE: ${{ needs.review-route.outputs.since || steps.review-start.outputs.ts }}
 SHA: ${{ steps.pr.outputs.head_sha }}
 MARKS: ${{ runner.temp }}/review-guard
+DIFF_OUTCOME: ${{ steps.diff-filter.outputs.outcome }}
 COMMENTS: repos/${{ github.repository }}/issues/${{ steps.pr.outputs.number }}/comments?per_page=100
 EOF
 env_is RT12J2 claude-review "$DISPATCHED_VERIFY" <<'EOF'
@@ -473,6 +475,7 @@ GH_TOKEN: ${{ github.token }}
 MARKS: ${{ runner.temp }}/review-guard
 SINCE: ${{ steps.review-start.outputs.ts }}
 SHA: ${{ steps.pr.outputs.head_sha }}
+DIFF_OUTCOME: ${{ steps.diff-filter.outputs.outcome }}
 COMMENTS: repos/${{ github.repository }}/issues/${{ steps.pr.outputs.number }}/comments?per_page=100
 EOF
 is "RT12K: the dispatch step's since is exactly 2 minutes back" "since=\$(date -u -d '-2 minutes' +%Y-%m-%dT%H:%M:%SZ)" \
