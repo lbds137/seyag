@@ -2,10 +2,11 @@
 id: TASK-670
 title: >-
   walk applies a function-definition body's assignments to the shell state
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - seyag-b
 created_date: '2027-01-01T13:45:00Z'
-updated_date: '2027-01-01T13:45:00Z'
+updated_date: '2027-01-02T06:57:22Z'
 labels:
   - hooks
 dependencies: []
