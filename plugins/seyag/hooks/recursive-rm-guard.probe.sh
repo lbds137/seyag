@@ -121,6 +121,9 @@ run 2 'for d in a b; do rm -rf "$d"; done'
 run 2 'set -- a; for i do rm -rf x; done'
 run 2 'set -- a; select i do rm -rf x; done'
 run 0 'set -- a; for i do echo rm -rf x; done'
+run 2 'case in in esac; rm -rf x'
+run 2 'case "in" in esac; rm -rf x'
+run 0 'case in in in) :;; esac; echo rm -rf x'
 run 2 "bash -c 'rm -rf x'"
 run 2 "sh -c 'cd /tmp && rm -rf x'"
 run 2 $'cat <<\'EOF\' | bash\nrm -rf x\nEOF'

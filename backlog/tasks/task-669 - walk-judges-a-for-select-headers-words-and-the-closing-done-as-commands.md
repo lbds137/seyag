@@ -6,7 +6,7 @@ status: Done
 assignee:
   - seyag-b
 created_date: '2027-01-01T13:45:00Z'
-updated_date: '2027-01-02T10:34:15Z'
+updated_date: '2027-01-02T10:45:04Z'
 labels:
   - hooks
 dependencies: []
@@ -38,4 +38,5 @@ Driver model: `gemini-pro-orchestrator-neon` (plan: Gemini Neon High, exec: Gemi
 PR #1087 (`worktree-agent-b669`, code commit `6a76d33f`).
 Review rounds: 1 (PASS on `6a76d33f`; 6 lows filed in `docs/local/next-pr-lows.md`).
 Cloud test: `b669-6a76d33f98-20270102T101357Z` (green, tree `337d6d9f5b`).
+Review round 2 (BLOCK on `4dc7defe`: case subject spelled `in` fail-open) fixed in round 3 alongside review lows #2, #3, #4, #6, #8; remaining lows (#5, #7) filed in `docs/local/next-pr-lows.md`.
 <!-- SECTION:NOTES:END -->

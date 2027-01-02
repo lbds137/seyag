@@ -617,10 +617,22 @@ def walk(
                 return frames[idx]
         return None
 
-    def _classify_case_after_in(tokens, op):
-        if "in" not in tokens:
+    # Sibling case state machines (keep rules aligned):
+    # - `shell_state.walk` (`_classify_case_after_in` + `frames` 6-tuple below)
+    # - `loop_rebinds._loop_body_tokens` (`case_stack` + `_advance_case_op`)
+    # - `loop_rebinds._body_commands` (`frames` 5-tuple + `_advance_case_op`)
+    _CASE_ABORT_OPS = frozenset((";", "&&", "||", "&", ";;", ";&", ";;&"))
+
+    def _classify_case_after_in(tokens, op, *, skip_subject=False):
+        if skip_subject:
+            start = 1
+        elif tokens and tokens[0] == "$(…)":
+            start = 2
+        else:
+            start = 0
+        if start >= len(tokens) or "in" not in tokens[start:]:
             return ["header", False], False
-        in_pos = tokens.index("in")
+        in_pos = tokens.index("in", start)
         after_in = tokens[in_pos + 1:]
         if op == ")":
             return ["arm", False], False
@@ -630,7 +642,7 @@ def walk(
             return None, False
         return ["pat", False], False
 
-    def _close_case_popped(popped, op):
+    def _close_compound_popped(popped, op):
         nonlocal worlds, S, F, list_entry
         entry, saved_list, arm, func_name, _cs = popped
         if func_name is not None:
@@ -689,6 +701,22 @@ def walk(
             S = [st.copy() for st in merged]
             worlds = merged
 
+    def _walk_span(span, w_in, span_approved):
+        walk(
+            span,
+            depth + 1,
+            w_in.copy(),
+            ctx,
+            run_command,
+            skip_single_quoted_spans=skip_single_quoted_spans,
+            approve=approve,
+            _approved=span_approved,
+            _functions=functions,
+            _func_env=func_env,
+            _func_calls=func_calls,
+            _keep_bodies=(span in exec_interiors),
+        )
+
     def _run_one(argv, w, matched_spans, pipe_approved=False, inner_strings=()):
         for span in matched_spans:
             span_approved = _approved or (
@@ -696,20 +724,7 @@ def walk(
                 and span in sq_spans
                 and any(f"$({span})" in ins or f"`{span}`" in ins for ins in inner_strings)
             )
-            walk(
-                span,
-                depth + 1,
-                w.copy(),
-                ctx,
-                run_command,
-                skip_single_quoted_spans=skip_single_quoted_spans,
-                approve=approve,
-                _approved=span_approved,
-                _functions=functions,
-                _func_env=func_env,
-                _func_calls=func_calls,
-                _keep_bodies=(span in exec_interiors),
-            )
+            _walk_span(span, w, span_approved)
         before = w.copy()
         w.uncertain = False
         ctx.visited.add(w.snapshot())
@@ -787,20 +802,7 @@ def walk(
     def _walk_header_spans(words, in_worlds):
         for span in _take_matched(words, in_worlds):
             for w_in in in_worlds:
-                walk(
-                    span,
-                    depth + 1,
-                    w_in.copy(),
-                    ctx,
-                    run_command,
-                    skip_single_quoted_spans=skip_single_quoted_spans,
-                    approve=approve,
-                    _approved=_approved,
-                    _functions=functions,
-                    _func_env=func_env,
-                    _func_calls=func_calls,
-                    _keep_bodies=(span in exec_interiors),
-                )
+                _walk_span(span, w_in, _approved)
 
     def _run_pipeline(stages, in_worlds, inside):
         pipe_approved = _approved or (approve is not None and bool(approve(stages)))
@@ -935,19 +937,36 @@ def walk(
                     if new_cs is None:
                         popped = _pop_frame(("case",))
                         if popped is not None:
-                            _close_case_popped(popped, op)
+                            _close_compound_popped(popped, op)
                     else:
                         cs[:] = new_cs
+                        if cs[0] in ("header", "pat") and op in _CASE_ABORT_OPS:
+                            case_pat_paren_op = False
+                            popped = _pop_frame(("case",))
+                            if popped is not None:
+                                _close_compound_popped(popped, op)
+                elif op in _CASE_ABORT_OPS:
+                    popped = _pop_frame(("case",))
+                    if popped is not None:
+                        _close_compound_popped(popped, op)
                 idx = len(piece)
             elif not (not cs[1] and piece and piece[0] == "esac" and op != ")"):
-                _walk_header_spans([t for t in piece if not isinstance(t, _Op)], worlds)
-                if not piece and op == "(" and not cs[1]:
-                    cs[1] = True
-                    case_pat_paren_op = True
-                elif op == ")":
-                    cs[0] = "arm"
-                    cs[1] = False
-                idx = len(piece)
+                if op in _CASE_ABORT_OPS:
+                    # Fail closed: an unclosed/stuck case pattern ending at a list
+                    # terminator pops the frame and falls through to normal stage
+                    # emission so trailing commands are never silently dropped.
+                    popped = _pop_frame(("case",))
+                    if popped is not None:
+                        _close_compound_popped(popped, op)
+                else:
+                    _walk_header_spans([t for t in piece if not isinstance(t, _Op)], worlds)
+                    if not piece and op == "(" and not cs[1]:
+                        cs[1] = True
+                        case_pat_paren_op = True
+                    elif op == ")":
+                        cs[0] = "arm"
+                        cs[1] = False
+                    idx = len(piece)
         while idx < len(piece) and not isinstance(piece[idx], _Op):
             w = piece[idx]
             if w in ("!", "then", "do"):
@@ -1012,7 +1031,10 @@ def walk(
                 arm = _enter_arm()
                 func_name = _consume_funcdef()
                 _walk_header_spans([t for t in piece[idx:] if not isinstance(t, _Op)], worlds)
-                cs, case_pat_paren_op = _classify_case_after_in(piece[idx + 1:], op)
+                cs, case_pat_paren_op = _classify_case_after_in(piece[idx + 1:], op, skip_subject=True)
+                if cs is not None and cs[0] in ("header", "pat") and op in _CASE_ABORT_OPS:
+                    cs = None
+                    case_pat_paren_op = False
                 if cs is None:
                     if arm is not None:
                         _exit_arm(arm, op)
@@ -1038,7 +1060,7 @@ def walk(
                 if idx + 1 < len(piece) and not isinstance(piece[idx + 1], _Op):
                     vname = piece[idx + 1]
                     # The list items: the piece's plain tokens after `in` (in
-                    # bash `for NAME in ...` always needs `;` or `\n` before
+                    # bash grammar expects `;` or `\n` before
                     # `do`, so a `do` in the same piece is a literal list item).
                     # Nothing for positional (`for NAME; do`, `for NAME do`) or
                     # arithmetic forms.
@@ -1105,7 +1127,7 @@ def walk(
                 )
                 popped = _pop_frame(kinds)
                 if popped is not None:
-                    _close_case_popped(popped, op)
+                    _close_compound_popped(popped, op)
                 idx += 1
                 continue
             if w == "}":
