@@ -1288,10 +1288,19 @@ ask  "t662-bypass-subshell-asks: a subshell assignment before the use does not h
 # redirection word after the group must not clear its pending records, and
 # a `}` pop must not drop the group from the open and-or list a trailing
 # `&` backgrounds.
-# Withheld ask shapes (pinning one now would pin a guard miss as ok — the
-# N4 convention; it waits on the walk's world forking and carries a
-# `: flips when fixed` marker on its walk-probe pin):
-# - the braced and-or arm (TASK-672: flips when fixed).
+# TASK-672: walk forks and preserves bypassed and-or arm worlds across braced
+# groups, subshells, and other compound commands.
+ask  "t672-and-brace-asks: a braced &&-arm assignment before the use does not hide the rebind" "$REPO" 'V=log; for i in 1 2; do false && { V=status; V=other; }; git $V --hard; V=reset; done'
+ask  "t672-or-brace-asks: a braced ||-arm assignment before the use does not hide the rebind" "$REPO" 'V=log; for i in 1 2; do true || { V=status; V=other; }; git $V --hard; V=reset; done'
+ask  "t672-and-brace-and-asks: a chained && after a braced &&-arm does not hide the rebind" "$REPO" 'V=log; for i in 1 2; do false && { V=status; V=other; } && V=third; git $V --hard; V=reset; done'
+ask  "t672-and-sub-and-asks: a chained && after a subshell &&-arm does not hide the rebind" "$REPO" 'V=log; for i in 1 2; do false && ( V=status ) && V=third; git $V --hard; V=reset; done'
+ask  "t672-and-brace-fail-or-asks: a failing && braced arm propagates V=reset into ||" "$REPO" 'V=log; true && { V=reset; false; } || git $V --hard'
+ask  "t672-init-and-brace-fail-and-asks: a failing && braced arm propagates V=reset past && V=status" "$REPO" 'V=log; V=init && { V=reset; false; } && V=status; git $V --hard'
+ask  "t672-and-brace-neg-asks: a negated braced &&-arm assignment before the use does not hide the rebind" "$REPO" 'V=log; for i in 1 2; do false && ! { V=status; V=other; }; git $V --hard; V=reset; done'
+ask  "t672-and-brace-time-asks: a time-prefixed braced &&-arm assignment before the use does not hide the rebind" "$REPO" 'V=log; for i in 1 2; do false && time { V=status; V=other; }; git $V --hard; V=reset; done'
+ask  "t672-and-brace-redir-asks: a redirected braced &&-arm assignment before the use does not hide the rebind" "$REPO" 'V=log; for i in 1 2; do false && { V=status; V=other; } >/dev/null; git $V --hard; V=reset; done'
+pass "t672-neg-plain-brace: a plain braced group in a loop does not falsely fork" "$REPO" 'V=reset; for i in 1 2; do { V=status; V=other; }; git $V --hard; V=reset; done'
+pass "t672-neg-init-and-brace: an assignment && braced group (F=[]) in a loop does not falsely fork" "$REPO" 'V=reset; for i in 1 2; do V=init && { V=status; V=other; }; git $V --hard; V=reset; done'
 ask  "t662-nested-loop-asks: an assignment in a nested loop body does not hide the rebind" "$REPO" 'V=main; for i in 1 2; do while false; do V=status; done; git $V --hard; V=reset; done'
 ask  "t662-piped-group-asks: a piped group's assignment does not hide the rebind" "$REPO" 'V=main; for i in 1 2; do { V=status; } | cat; git $V --hard; V=reset; done'
 ask  "t662-bg-group-asks: a backgrounded group's assignment does not hide the rebind" "$REPO" 'V=main; for i in 1 2; do { V=status; } & git $V --hard; V=reset; done'
