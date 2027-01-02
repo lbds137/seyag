@@ -72,6 +72,10 @@
 #     inside or after the open quote can be flagged although bash would stop at
 #     the syntax error; the lines before the open quote do run, which is why
 #     the guard judges at all.
+#   - A repo/config env assignment on a non-`-c` shell wrapper (such as
+#     `GIT_DIR=... bash <<'EOF'` or `GIT_DIR=... bash script.sh`) taints
+#     `GIT_DIR` in the outer walk state for the rest of the command (fail
+#     closed).
 #
 # FAIL-OPEN:
 #   Malformed JSON or missing jq/python3/git -> exit 0 with nothing on stdout or

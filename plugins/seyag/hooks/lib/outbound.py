@@ -164,6 +164,7 @@ import subprocess
 from collections import namedtuple
 
 from approval_token import carries_bypass, own_prefix, prefix_approves
+from runner_wrap import is_env_word as _is_env_word, unwrap_past_env
 from shell_quotes import (command_pipelines, strip_redirections,
                           unwrap_runners)
 from shell_state import State, apply_dir_builtin, expand_vars, walk
@@ -921,12 +922,6 @@ def _global_config_paths():
 PUSH_ENV_KEYS = ("HOME", "XDG_CONFIG_HOME")
 
 
-def _is_env_word(w):
-    """True when `w` names `env` (bare or path-qualified, not a
-    `VAR=.../env` assignment)."""
-    return not _ASSIGN_WORD.match(w) and w.rsplit("/", 1)[-1] == "env"
-
-
 def _push_env_tokens(prefix):
     """Tokens in a git push's own prefix that swap the global config out:
     a `HOME=`/`XDG_CONFIG_HOME=` assignment, `env -i` (bare or path-qualified;
@@ -956,49 +951,10 @@ def _push_env_tokens(prefix):
 
 
 def _past_env_operands(raw, argv):
-    """`argv` (unwrap_runners' result for `raw`) stepped past what it leaves
-    of env's own arguments: a lone `-` (GNU env's `-i`), and the value of an
-    abbreviated `--unset` (`--uns HOME`), which unwrap_runners reads as the
-    program. Each step re-unwraps the rest. A `git` word is never stepped
-    past as such a value (`env --un git push --no-verify` stays a git
-    command: strictness over fidelity, the base reading)."""
-    while argv:
-        prefix = raw[: len(raw) - len(argv)]
-        if not any(_is_env_word(p) for p in prefix):
-            break
-        last = prefix[-1] if prefix else ""
-        if argv[0] == "-" or (len(last) >= len("--u") and last != "--unset"
-                              and "--unset".startswith(last)
-                              and argv[0].rsplit("/", 1)[-1] != "git"):
-            argv, _ = unwrap_runners(argv[1:])
-        else:
-            break
-    return argv
-
-
-def unwrap_past_env(raw):
-    """`(argv, info)` from `unwrap_runners(raw)` stepped past env operands
-    that `unwrap_runners` leaves behind (a lone `-`, or the value of an
-    abbreviated `--unset`), merging runner metadata across steps."""
-    argv, info = unwrap_runners(raw)
-    while argv:
-        prefix = raw[: len(raw) - len(argv)]
-        if not any(_is_env_word(p) for p in prefix):
-            break
-        last = prefix[-1] if prefix else ""
-        if argv[0] == "-" or (len(last) >= len("--u") and last != "--unset"
-                              and "--unset".startswith(last)
-                              and argv[0].rsplit("/", 1)[-1] != "git"):
-            argv, info2 = unwrap_runners(argv[1:])
-            info["runners"].extend(info2["runners"])
-            for k in ("fanout", "stdin", "arg_file"):
-                info[k] = info[k] or info2[k]
-            if info2["chdir"]:
-                info["chdir"] = True
-                info["chdir_dir"] = info2["chdir_dir"]
-        else:
-            break
-    return argv, info
+    """`argv` stepped past what `unwrap_runners` leaves of env's own
+    arguments (delegates to `runner_wrap.unwrap_past_env`)."""
+    del argv
+    return unwrap_past_env(raw)[0]
 
 
 def _is_no_verify(w):

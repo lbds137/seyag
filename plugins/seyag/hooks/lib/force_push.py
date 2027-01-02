@@ -38,18 +38,15 @@ import json
 import os
 import posixpath
 import re
-import shlex
 import subprocess
 import sys
 import tempfile
 
 import commit_diff
 import scratch_roots
-from outbound import PUSH_ENV_KEYS, _push_env_tokens, unwrap_past_env
-from shell_quotes import (
-    strip_redirections,
-    wrapped_command_strings,
-)
+from outbound import PUSH_ENV_KEYS, _push_env_tokens
+from runner_wrap import cmd_prefix, unwrap_past_env, walk_wrapped
+from shell_quotes import strip_redirections
 from shell_state import (
     State,
     apply_dir_builtin,
@@ -64,7 +61,6 @@ REFLESS_FLAGS = frozenset(("--all", "--branches", "--mirror", "--tags", "--delet
 VALUE_OPTS = frozenset(("-o", "--push-option", "--repo", "--receive-pack", "--exec"))
 # Config keys that decide where a push goes, or pull in a file that can.
 REMOTE_KEYS = ("remote.", "url.", "branch.", "include.", "includeif.")
-_SHELL_PROGS = frozenset(("bash", "sh", "dash", "zsh", "ksh", "ash"))
 REMOTE_VALUE_OPTS = frozenset(("-t", "-m", "--track", "--master"))  # `remote add` options that take a word
 DRY_RUN = frozenset(("-n", "--dry-run"))
 HEAD_ONLY = frozenset(("HEAD", "@"))
@@ -482,7 +478,7 @@ def note_repo_env(state):
 
 def _prefix_elsewhere(argv, unwrapped):
     """True when `argv`'s prefix before `unwrapped` carries a repo/config override."""
-    prefix = commit_diff.cmd_prefix(argv, unwrapped)
+    prefix = cmd_prefix(argv, unwrapped)
     return (
         any(w.startswith("GIT_CONFIG") for w in prefix)
         or any("=" in w and w.partition("=")[0].rstrip("+") in commit_diff.REPO_ENV for w in prefix)
@@ -494,12 +490,7 @@ def env_elsewhere(argv, unwrapped, state):
     """True when a variable on the push or set earlier in the command can point
     git at another repo or config than the directory shows, `env -i` and
     `env -u HOME` included."""
-    return (
-        _prefix_elsewhere(argv, unwrapped)
-        or any(w.startswith("GIT_CONFIG") for w in argv)
-        or any("=" in w and w.partition("=")[0].rstrip("+") in commit_diff.REPO_ENV for w in argv)
-        or any(_repo_env_name(k) for k in state.env)
-    )
+    return _prefix_elsewhere(argv, unwrapped) or any(_repo_env_name(k) for k in state.env)
 
 
 def judge_git(unwrapped, state, payload_cwd, sid, ctx=None, elsewhere=False):
@@ -581,26 +572,7 @@ def _main():
         ctx.subst_states.add(eff_state.snapshot())
         prog = unwrapped[0].rsplit("/", 1)[-1].lower()
         if prog != "git":
-            pref = _prefix_elsewhere(argv, unwrapped)
-            if pref or info.get("chdir"):
-                inners = wrapped_command_strings(shlex.join(unwrapped))
-                if inners:
-                    child = eff_state.copy()
-                    if pref:
-                        child.env.setdefault("GIT_DIR", "")
-                    if ctx.wrap_depth < 8:
-                        ctx.wrap_depth += 1
-                        try:
-                            for inner in inners:
-                                walk(inner, 1, child.copy(), ctx, run_command)
-                        finally:
-                            ctx.wrap_depth -= 1
-                    else:
-                        ctx.subst_states.add(child.snapshot())
-                        for inner in inners:
-                            ctx.leftovers.append((inner, 8))
-                elif pref and prog in _SHELL_PROGS:
-                    state.env.setdefault("GIT_DIR", "")
+            walk_wrapped(unwrapped, eff_state, state, ctx, run_command, _prefix_elsewhere(argv, unwrapped), info.get("chdir"))
             return
         wkey = (tuple(argv), eff_state.cwd, eff_state.unknown, tuple(sorted(eff_state.env.items())))
         if ctx.leftover_mode:

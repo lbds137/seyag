@@ -4,6 +4,8 @@ here-strings. Imports nothing from shell_quotes; the caller passes the wrapper s
 import fnmatch
 import re
 
+WRAPPER_SHELLS = ("bash", "sh", "zsh", "dash", "ksh")
+
 _SHELL_VARIABLE = re.compile(r"^(?:\$(?:SHELL|BASH)|\$\{(?:SHELL|BASH)(?::-.*)?\})$")
 _STDIN_PATHS = ("/dev/stdin", "/dev/fd/0", "/proc/self/fd/0")
 _FLOCK_VALUE_LONG = ("--timeout", "--conflict-exit-code")

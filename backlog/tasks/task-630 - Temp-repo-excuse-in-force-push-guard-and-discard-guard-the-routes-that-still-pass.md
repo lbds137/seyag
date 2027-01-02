@@ -34,4 +34,5 @@ ordinal: 630000
   - `plugins/seyag/hooks/lib/checks/command-rules-guard.py` (`line 108`): out of scope; uses `parse_git(words[1:], "/")` only to strip global options for pattern matching (ignores `_dir`).
   - `plugins/seyag/hooks/lib/upstream_guard_lib.py`: does NOT call `commit_diff.parse_git` (only defines `parse_github_remote_url`).
   - `plugins/seyag/hooks/lib/worktree_rewrite.py` (`line 656`): out of scope; resolves `eff_dir` for rewriting `git worktree add` (no temp-repo excuse).
+- PR #1086 Round 1 review fixes (Review rounds: 1): added `plugins/seyag/hooks/lib/wrapper_shapes.py` `WRAPPER_SHELLS` (reused by `shell_quotes._WRAPPER_SHELLS`/`_STDIN_SHELLS` and `runner_wrap`), `plugins/seyag/hooks/lib/runner_wrap.py` (`MAX_WRAP_DEPTH`, `is_env_word`, `cmd_prefix` across `env -S` splits, `unwrap_past_env` shared by `outbound._past_env_operands`, `walk_wrapped`), and `plugins/seyag/hooks/lib/discard_git.py` (git-inspection and blind-change hashing split out of `discard.py`, leaving `discard.py` at 1339/1500 lines with restored formatting and TASK-603 `wkey` comment).
 <!-- SECTION:NOTES:END -->

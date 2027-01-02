@@ -44,10 +44,11 @@
 #     named path nor a single-positional absence check applies when git is
 #     re-pointed via `--git-dir`, `--work-tree`, `GIT_DIR`, `GIT_WORK_TREE`,
 #     `GIT_COMMON_DIR`, `GIT_CONFIG*`, `-c`/`--config-env`/same-command
-#     `git config` for `core.worktree`/`include.`/`includeIf.`, `env -C`/
-#     `sudo -D`, or `env -` (bare or path-qualified, including on shell wrappers
-#     such as `bash -c` or a shell heredoc); a re-pointed destructive command
-#     still asks even from a non-repo cwd. Test seam: env SYG_DISCARD_TEMP_ROOTS_OVERRIDE
+#     `git config` for `core.worktree`/`include.`/`includeIf.`, or `env -C`/
+#     `sudo -D` (including on shell wrappers such as `bash -c` or a shell
+#     heredoc); `env -` (bare or path-qualified) no longer hides the git command
+#     behind `-`, but does not itself drop the temp-repo excuse. A re-pointed
+#     destructive command still asks even from a non-repo cwd. Test seam: env SYG_DISCARD_TEMP_ROOTS_OVERRIDE
 #     (newline-separated roots replacing the list; empty means none);
 #   - the delegation step-0 heal: `reset --hard` (only that form, to ANY
 #     ref/commit — the heal's conditions do not pin the reset's target) in a
@@ -145,6 +146,10 @@
 #     clean-path excuses (and still ask from a non-repo cwd); the hook does not
 #     resolve the re-pointed tree itself, so a dirty path in the target tree
 #     asks rather than denying.
+#   - A repo/config env assignment on a non-`-c` shell wrapper (such as
+#     `GIT_DIR=... bash <<'EOF'` or `GIT_DIR=... bash script.sh`) taints
+#     `GIT_DIR` in the outer walk state for the rest of the command (fail
+#     closed).
 #   - a re-pointer hidden inside a quoted wrapper (an inner `cd`, `-C`, or
 #     `GIT_DIR=` assignment the walk judges at the wrapper's base) is not
 #     followed by the join check; the allowance validates the WT and
