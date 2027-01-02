@@ -495,7 +495,7 @@ ask  "re-pointed: temp repo with GIT_DIR exported earlier asks" "$NOGIT" "export
 ask  "re-pointed: declare -n alias export GIT_DIR in temp repo asks" "$NOGIT" "declare -n r=GIT_DIR; r=\"\$HOME/proj/.git\"; export r; git -C $REPO reset --hard"
 ask  "re-pointed: GIT_DIR= on bash -c around temp repo reset --hard asks" "$NOGIT" "GIT_DIR=\"\$HOME/proj/.git\" bash -c \"git -C $REPO reset --hard\""
 ask  "re-pointed: GIT_WORK_TREE= on bash -c around temp repo checkout . asks" "$NOGIT" "GIT_WORK_TREE=\"\$HOME/proj\" bash -c \"git -C $REPO checkout .\""
-ask  "re-pointed: GIT_DIR= on bash heredoc around temp repo reset --hard asks" "$NOGIT" $'GIT_DIR="$HOME/proj/.git" bash <<'\''EOF'\''\ngit -C '"$REPO"$' reset --hard\nEOF'
+ask  "re-pointed: GIT_DIR= on bash heredoc around temp repo reset --hard asks" "$NOGIT" $'GIT_DIR="$HOME/proj/.git" bash <<\'EOF\'\ngit -C '"$REPO"$' reset --hard\nEOF'
 pass "re-pointed control: GIT_DIR=/x bash -c true then temp reset --hard passes" "$NOGIT" "GIT_DIR=/x bash -c 'true'; git -C $REPO reset --hard"
 pass "re-pointed control: FOO=1 bash -c around temp reset --hard passes" "$NOGIT" "FOO=1 bash -c \"git -C $REPO reset --hard\""
 ask  "re-pointed: non-repo cwd with --git-dir and --work-tree reset --hard asks" "$NOGIT" "git --git-dir=\"$REPO/.git\" --work-tree=\"$REPO\" reset --hard"

@@ -372,7 +372,7 @@ pass "5bh env without -i or -u HOME still passes" "$TMP" "env -u FOO BAR=2 git -
 ask "5bj GIT_DIR= on bash -c around temp-repo push asks" "$TMP" "GIT_DIR=\"\$HOME/proj/.git\" bash -c \"git -C $UPREPO $P\"" "${T[@]}"
 ask "5bj env -i bash -c around temp-repo push asks" "$TMP" "env -i bash -c \"git -C $UPREPO $P\"" "${T[@]}"
 ask "5bj HOME= bash -c around temp-repo push asks" "$TMP" "HOME=/elsewhere bash -c \"git -C $UPREPO $P\"" "${T[@]}"
-ask "5bj GIT_DIR= on bash heredoc around temp-repo push asks" "$TMP" $'GIT_DIR="$HOME/proj/.git" bash <<'\''EOF'\''\ngit -C '"$UPREPO $P"$'\nEOF' "${T[@]}"
+ask "5bj GIT_DIR= on bash heredoc around temp-repo push asks" "$TMP" $'GIT_DIR="$HOME/proj/.git" bash <<\'EOF\'\ngit -C '"$UPREPO $P"$'\nEOF' "${T[@]}"
 UPT=(SYG_FP_TEMP_ROOTS_OVERRIDE="$UPREPO"$'\n'"$TMP/uprepo.git")
 ask "5bj env -C non-temp dir on bash -c after cd temp asks" "$TMP" "cd $UPREPO && env -C \"$REPO\" bash -c \"git $P\"" "${UPT[@]}"
 pass "5bj control: GIT_DIR=/x bash -c true then temp push passes" "$TMP" "GIT_DIR=/x bash -c 'true'; git -C $UPREPO $P" "${T[@]}"
