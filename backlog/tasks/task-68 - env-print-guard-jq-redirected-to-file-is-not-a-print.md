@@ -1,9 +1,12 @@
 ---
 id: TASK-68
-title: 'env-print-guard: a jq filter whose output is redirected to a file is not an env print'
-status: To Do
+title: >-
+  env-print-guard: a jq filter whose output is redirected to a file is not an
+  env print
+status: In Progress
 assignee: []
 created_date: '2026-11-21T15:23:00Z'
+updated_date: '2027-01-02T01:36:00Z'
 labels:
   - guards
 dependencies: []
