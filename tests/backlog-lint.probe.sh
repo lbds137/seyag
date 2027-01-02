@@ -35,6 +35,7 @@ unset SYG_BACKLOG_DEFERRED_STATUSES
 unset SYG_BACKLOG_DONE_OPEN_STATUSES
 unset SYG_BACKLOG_NOTES_CHECK
 unset SYG_BACKLOG_URGENT_MAX
+unset SYG_BACKLOG_EXTRA_KEYS
 
 make_store() {
   local dir=$1
@@ -1137,14 +1138,15 @@ card "$s" tasks 3 Merged " TASK-3"
 lint_m "$s"
 only 3 && ok "case 18o: the summary line counts the Merged findings" || bad "case 18o: summary count (rc=$rc out=$out)"
 
-# 18q. A Merged card with no id: field is a finding (counted in the summary); without Merged in the
-#      statuses list it is silent. Two live files sharing one id, one of them Merged, give the duplicate line.
+# 18q. A card with no id: field is a finding (counted in the summary), even when status is Merged;
+#      without Merged in the statuses list it still fails. Two live files sharing one id, one of
+#      them Merged, give the duplicate line.
 s="$t/m-q"; merged_store "$s" block
 card "$s" tasks 1 "To Do"
 printf -- '---\ntitle: No id\nstatus: Merged\nmerged_into: TASK-1\n---\n' >"$s/backlog/tasks/task-9 - noid.md"
 lint_m "$s"
-[ "$rc" = 1 ] && [ "$(grep -c "^$P/" <<<"$out")" = 1 ] && has "$P/task-9 - noid.md: Merged with no id: field" \
-  && has "backlog-lint: 1 Merged task file(s) with no id: field: add its id: line (the id in the file name)" \
+[ "$rc" = 1 ] && [ "$(grep -c "^$P/" <<<"$out")" = 1 ] && has "$P/task-9 - noid.md: frontmatter has no id: field" \
+  && has "backlog-lint: 1 task file(s) have no id: field: add its id: line (the id in the file name)" \
   && ! grep -q 'without a usable parent' <<<"$out" \
   && ok "case 18q: a Merged card with no id: field is a finding, with its own summary" \
   || bad "case 18q: Merged with no id (rc=$rc out=$out)"
@@ -1156,9 +1158,9 @@ card "$s" tasks 1 "To Do"
 printf -- '---\ntitle: No id\nstatus: Merged\nmerged_into: TASK-1\n---\n' >"$s/backlog/tasks/task-9 - noid.md"
 card "$s" tasks 2 Merged " TASK-99"
 lint_m "$s"
-[ "$rc" = 1 ] && has "$P/task-9 - noid.md: Merged with no id: field" \
+[ "$rc" = 1 ] && has "$P/task-9 - noid.md: frontmatter has no id: field" \
   && has "$P/task-2 - c.md: TASK-2 is merged into TASK-99, which is not in this backlog" \
-  && has "backlog-lint: 1 Merged task file(s) with no id: field: add its id: line (the id in the file name)" \
+  && has "backlog-lint: 1 task file(s) have no id: field: add its id: line (the id in the file name)" \
   && has "$(count_line 1)" \
   && ok "case 18r: a no-id card and a broken parent each have their own summary, counting 1" \
   || bad "case 18r: no-id and broken parent (rc=$rc out=$out)"
@@ -1166,7 +1168,9 @@ lint_m "$s"
 s="$t/m-q2"; merged_store "$s" without
 printf -- '---\ntitle: No id\nstatus: Merged\n---\n' >"$s/backlog/tasks/task-9 - noid.md"
 lint_m "$s"
-silent && ok "case 18q2: without Merged in the statuses list, a Merged card with no id is silent" \
+[ "$rc" = 1 ] && has "$P/task-9 - noid.md: frontmatter has no id: field" \
+  && ! grep -q 'without a usable parent' <<<"$out" \
+  && ok "case 18q2: without Merged in the statuses list, a Merged card with no id still fails" \
   || bad "case 18q2: undeclared Merged without id (rc=$rc out=$out)"
 
 s="$t/m-q3"; merged_store "$s" block
@@ -1854,9 +1858,245 @@ First note line.
 EOF
 m_git_dir=$(git -C "$r20m" rev-parse --absolute-git-dir)
 out_m1=$(GIT_DIR="$m_git_dir" "$LINT" --store "$s20m" 2>&1); rc_m1=$?
-out_m2=$(GIT_DIR="$m_git_dir" GIT_WORK_TREE="$r20m" GIT_COMMON_DIR="$m_git_dir" GIT_INDEX_FILE="$m_git_dir/index" GIT_PREFIX="sub/" "$LINT" --store "$s20m" 2>&1); rc_m2=$?
+out_m2=$(GIT_DIR="$m_git_dir" GIT_WORK_TREE="$r20m" GIT_COMMON_DIR="$m_git_dir" GIT_INDEX_FILE="$m_git_dir/index" GIT_PREFIX="sub/" GIT_OBJECT_DIRECTORY="$m_git_dir/objects" GIT_CEILING_DIRECTORIES="$t" "$LINT" --store "$s20m" 2>&1); rc_m2=$?
 [ "$rc_m1" = 0 ] && [ -z "$out_m1" ] && [ "$rc_m2" = 0 ] && [ -z "$out_m2" ] \
   && ok "case 20m: inherited absolute GIT_DIR/GIT_WORK_TREE does not leak into non-git store" \
   || bad "case 20m: inherited git env leak (m1=$rc_m1/$out_m1 m2=$rc_m2/$out_m2)"
+
+# 21. Missing/empty id: field (any status) and foreign frontmatter keys (TASK-678, SYG_BACKLOG_EXTRA_KEYS).
+
+# 21a. Missing id: on To Do, Done, Deferred cards + empty id:, id: "", id: '', id:   # comment ->
+#      exit 1, all 7 flagged, summary counts 7; frontmatter-less notes.md is not flagged.
+s21a="$t/fk-a"; make_store "$s21a"
+cat >"$s21a/backlog/tasks/task-1 - todo-noid.md" <<'EOF'
+---
+title: To Do no id
+status: To Do
+priority: medium
+---
+EOF
+cat >"$s21a/backlog/tasks/task-2 - done-noid.md" <<'EOF'
+---
+title: Done no id
+status: Done
+---
+EOF
+cat >"$s21a/backlog/tasks/task-3 - deferred-noid.md" <<'EOF'
+---
+title: Deferred no id
+status: Deferred
+priority: medium
+---
+EOF
+cat >"$s21a/backlog/tasks/task-4 - empty-id.md" <<'EOF'
+---
+id:
+title: Empty id
+status: Done
+---
+EOF
+cat >"$s21a/backlog/tasks/task-5 - dquote-empty-id.md" <<'EOF'
+---
+id: ""
+title: Double-quoted empty id
+status: Done
+---
+EOF
+cat >"$s21a/backlog/tasks/task-6 - squote-empty-id.md" <<'EOF'
+---
+id: ''
+title: Single-quoted empty id
+status: Done
+---
+EOF
+cat >"$s21a/backlog/tasks/task-7 - comment-id.md" <<'EOF'
+---
+id:   # comment only
+title: Comment-only id
+status: Done
+---
+EOF
+cat >"$s21a/backlog/tasks/notes.md" <<'EOF'
+# Plain notes without frontmatter
+title: Not a task
+EOF
+out=$("$LINT" --store "$s21a" 2>&1); rc=$?
+ok21a=1
+[ "$rc" = 1 ] || ok21a=0
+for f21 in \
+  "task-1 - todo-noid.md" \
+  "task-2 - done-noid.md" \
+  "task-3 - deferred-noid.md" \
+  "task-4 - empty-id.md" \
+  "task-5 - dquote-empty-id.md" \
+  "task-6 - squote-empty-id.md" \
+  "task-7 - comment-id.md"; do
+  has "$P/$f21: frontmatter has no id: field" || ok21a=0
+done
+has "backlog-lint: 7 task file(s) have no id: field: add its id: line (the id in the file name)" || ok21a=0
+! grep -qF "notes.md" <<<"$out" || ok21a=0
+[ "$ok21a" = 1 ] \
+  && ok "case 21a: missing and empty id lines (any status) are refused; frontmatter-less file passes" \
+  || bad "case 21a: missing/empty id (rc=$rc out=$out)"
+
+# 21b. Broken foreign-schema card without id reports both missing id and foreign keys, directly and at pre-push.
+s21b="$t/fk-b"; make_store "$s21b"
+cat >"$s21b/backlog/tasks/task-1 - broken.md" <<'EOF'
+---
+title: Broken foreign schema card
+state: "To Do"
+priority: "low"
+assigned: ""
+tags: ["a", "b"]
+created_date: "2026-01-01"
+updated_date: "2026-01-02"
+---
+EOF
+out21b=$("$LINT" --store "$s21b" 2>&1); rc21b=$?
+R21b="$t/repo21b"; mkdir -p "$R21b/backlog"; cp -R "$s21b/backlog/." "$R21b/backlog/"
+git -C "$R21b" init -q && git -C "$R21b" add backlog \
+  && git -C "$R21b" -c user.name=probe -c user.email=probe@example.invalid commit -q -m store
+sha21b=$(git -C "$R21b" rev-parse HEAD)
+out21bp=$(printf 'refs/heads/main %s\n' "$sha21b" \
+  | (cd "$R21b" && python3 -I -B "$REPO/plugins/seyag/hooks/lib/prepush_backlog.py" --lint "$LINT" "$t/noproj" 2>&1)); rc21bp=$?
+out="$out21b"; rc="$rc21b"
+ok21b=1
+[ "$rc21b" = 1 ] \
+  && has "$P/task-1 - broken.md: frontmatter has no id: field" \
+  && has "$P/task-1 - broken.md: foreign frontmatter key(s): state, assigned, tags" \
+  && grep -qF "backlog-lint: 1 task file(s) have no id: field:" <<<"$out21b" \
+  && grep -qF "backlog-lint: 1 task file(s) carry foreign frontmatter keys:" <<<"$out21b" \
+  || ok21b=0
+out="$out21bp"
+[ "$rc21bp" = 1 ] \
+  && has "$P/task-1 - broken.md: frontmatter has no id: field" \
+  && has "$P/task-1 - broken.md: foreign frontmatter key(s): state, assigned, tags" \
+  && grep -qF "backlog-lint: 1 task file(s) have no id: field:" <<<"$out21bp" \
+  && grep -qF "backlog-lint: 1 task file(s) carry foreign frontmatter keys:" <<<"$out21bp" \
+  || ok21b=0
+[ "$ok21b" = 1 ] \
+  && ok "case 21b: broken foreign-schema card without id reports both missing id and foreign keys, directly and at pre-push" \
+  || bad "case 21b: broken foreign-schema card (direct rc=$rc21b out=$out21b; pre-push rc=$rc21bp out=$out21bp)"
+
+# 21c. Foreign keys are case-sensitive, deduplicated, and unquoted; nested indented keys and body lines pass.
+s21c="$t/fk-c"; make_store "$s21c"
+cat >"$s21c/backlog/tasks/task-1 - foreign.md" <<'EOF'
+---
+id: TASK-1
+title: Foreign keys card
+status: To Do
+priority: medium
+Status: Done
+state: open
+state: closed
+"owner": alice
+blocked_on:
+  nested_key: value
+---
+
+foo: bar
+EOF
+out=$("$LINT" --store "$s21c" 2>&1); rc=$?
+[ "$rc" = 1 ] \
+  && has "$P/task-1 - foreign.md: foreign frontmatter key(s): Status, state, owner" \
+  && ! grep -qF "has no id: field" <<<"$out" \
+  && ! grep -qF "nested_key" <<<"$out" \
+  && ! grep -qF "foo" <<<"$out" \
+  && ok "case 21c: foreign keys (case-sensitive, deduplicated, quoted) are refused; nested and body lines pass" \
+  || bad "case 21c: foreign keys (rc=$rc out=$out)"
+
+# 21d. Card carrying all 23 built-in KNOWN_FRONTMATTER_KEYS passes exit 0 with empty stdout.
+s21d="$t/fk-d"; make_store "$s21d"
+cat >"$s21d/backlog/tasks/task-1 - all-known.md" <<'EOF'
+---
+id: TASK-1
+title: All known keys
+status: To Do
+assignee: [alice]
+reporter: bob
+created_date: '2026-01-01'
+updated_date: '2026-01-02'
+due_date: '2026-02-01'
+labels: [x]
+milestone: m1
+dependencies: []
+references: []
+documentation: []
+modified_files: []
+parent_task_id: TASK-0
+priority: medium
+type: feature
+project: fixture-app
+ordinal: 10
+merged_into: TASK-0
+trigger: 'owner:test'
+trigger_note: 'note'
+blocked_on: []
+---
+EOF
+out=$("$LINT" --store "$s21d" 2>&1); rc=$?
+silent && ok "case 21d: card carrying all 23 built-in KNOWN_FRONTMATTER_KEYS passes exit 0" \
+  || bad "case 21d: all known keys (rc=$rc out=$out)"
+
+# 21e. SYG_BACKLOG_EXTRA_KEYS (env and .claude/seyag.toml) allows listed keys and nested sub-keys while refusing others; env overrides config.
+s21e="$t/fk-e"; make_store "$s21e"
+cat >"$s21e/backlog/tasks/task-1 - extra-ok.md" <<'EOF'
+---
+id: TASK-1
+title: Extra allowed keys
+status: To Do
+priority: medium
+component: core
+field_updated_at:
+  priority: "2026-01-01"
+---
+EOF
+out_ok=$(SYG_BACKLOG_EXTRA_KEYS="component,field_updated_at" "$LINT" --store "$s21e" 2>&1); rc_ok=$?
+cat >"$s21e/backlog/tasks/task-2 - extra-bad.md" <<'EOF'
+---
+id: TASK-2
+title: Extra plus unlisted foreign key
+status: To Do
+priority: medium
+component: core
+state: open
+---
+EOF
+out_env=$(SYG_BACKLOG_EXTRA_KEYS="component,field_updated_at" "$LINT" --store "$s21e" 2>&1); rc_env=$?
+mkdir -p "$t/proj21e/.claude"
+printf 'syg_backlog_extra_keys = "component,field_updated_at"\n' >"$t/proj21e/.claude/seyag.toml"
+out_cfg=$(CLAUDE_PROJECT_DIR="$t/proj21e" "$LINT" --store "$s21e" 2>&1); rc_cfg=$?
+s21e2="$t/fk-e2"; make_store "$s21e2"
+cat >"$s21e2/backlog/tasks/task-1 - override.md" <<'EOF'
+---
+id: TASK-1
+title: Env override test
+status: To Do
+priority: medium
+component: core
+other: yes
+---
+EOF
+out_ovr=$(CLAUDE_PROJECT_DIR="$t/proj21e" SYG_BACKLOG_EXTRA_KEYS="other" "$LINT" --store "$s21e2" 2>&1); rc_ovr=$?
+ok21e=1
+[ "$rc_ok" = 0 ] && [ -z "$out_ok" ] || ok21e=0
+out="$out_env"
+[ "$rc_env" = 1 ] \
+  && has "$P/task-2 - extra-bad.md: foreign frontmatter key(s): state" \
+  && ! grep -qF "task-1 - extra-ok.md" <<<"$out_env" \
+  || ok21e=0
+out="$out_cfg"
+[ "$rc_cfg" = 1 ] \
+  && has "$P/task-2 - extra-bad.md: foreign frontmatter key(s): state" \
+  && ! grep -qF "task-1 - extra-ok.md" <<<"$out_cfg" \
+  || ok21e=0
+out="$out_ovr"
+[ "$rc_ovr" = 1 ] \
+  && has "$P/task-1 - override.md: foreign frontmatter key(s): component" \
+  && ! grep -qF "other" <<<"$out_ovr" \
+  || ok21e=0
+[ "$ok21e" = 1 ] \
+  && ok "case 21e: SYG_BACKLOG_EXTRA_KEYS (env and config) allows listed keys and nested sub-keys while refusing others" \
+  || bad "case 21e: SYG_BACKLOG_EXTRA_KEYS (ok=$rc_ok/$out_ok env=$rc_env/$out_env cfg=$rc_cfg/$out_cfg ovr=$rc_ovr/$out_ovr)"
 
 exit "$fail"

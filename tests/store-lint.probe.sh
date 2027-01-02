@@ -22,7 +22,7 @@ mkdir -p "$t/xdg" "$t/home" "$t/noproj"
 export XDG_CONFIG_HOME="$t/xdg" HOME="$t/home" CLAUDE_PROJECT_DIR="$t/noproj"
 unset SYG_CONFIG
 unset SYG_BACKLOG_PRIORITY_STATUSES
-unset SYG_BACKLOG_DEFERRED_STATUSES SYG_BACKLOG_DONE_OPEN_STATUSES SYG_BACKLOG_NOTES_CHECK
+unset SYG_BACKLOG_DEFERRED_STATUSES SYG_BACKLOG_DONE_OPEN_STATUSES SYG_BACKLOG_NOTES_CHECK SYG_BACKLOG_EXTRA_KEYS
 
 fx="$t/repo"
 mkdir -p "$fx/tests" "$fx/plugins/seyag/bin" "$fx/plugins/seyag/lib" "$fx/backlog/tasks"
