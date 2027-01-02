@@ -1,0 +1,530 @@
+run-probes: probe timeout: 600s per probe (default)
+PASS  api-credit-ledger
+PASS  ask-command-echo-check
+PASS  ask-pretext-guard
+PASS  ask-pretext-reminder
+PASS  ask-quiet-hours
+PASS  backlog-priority-guard
+PASS  bare-token-binding-reminder
+PASS  blocking-question-channel-check
+PASS  broad-walk-guard
+PASS  cache-rm-redirect
+PASS  claim-shape-guard
+PASS  classifier-ledger
+PASS  clock-stamp-bash-guard
+PASS  clock-stamp-guard
+PASS  command-rules-guard
+PASS  compact-trigger
+PASS  context-block-gate
+PASS  context-size-reminder
+PASS  cwd-drift-guard
+PASS  discard-guard
+PASS  dispatch-posture-gate
+PASS  dispatch-spec-ledger-gate
+PASS  env-print-guard
+PASS  force-push-guard
+PASS  grep-escaped-dollar-guard
+PASS  handback-live-task-gate
+PASS  handoff-pick-check
+PASS  launch-record
+PASS  lesson-claim-check
+PASS  limitation-disposition-check
+PASS  live-checkout-guard
+PASS  local-suite-guard
+PASS  long-job-chain-guard
+PASS  lossy-pipe-guard
+PASS  memory-route-gate
+PASS  owner-command-shape-check
+PASS  pipe-status-guard
+PASS  pr-body-ref-gate-written
+FAIL  pr-body-ref-gate (exit 1)
+      ok: resolving TASK-100 passes
+      ok: unresolved TASK-99999 blocks
+      ok: reference banner names the preflight by name and prints no hook path
+      ok: non-PR command passes
+      ok: non-PR payload never reaches the module's _grep
+      ok: --body-file unresolved ref blocks
+      ok: --body-file resolving ref passes
+      ok: double-quoted $VAR --body-file path is read (blocks)
+      ok: double-quoted ${VAR} --body-file path is read (blocks)
+      ok: bare $VAR --body-file path is read (blocks)
+      ok: single-quoted literal --body-file path is read (blocks)
+      ok: single-quoted $VAR --body-file path is literal (unresolved, blocks)
+      ok: unset ${VAR} prefix blocks fail-closed, does not read the empty-expansion path
+      ok: empty-but-set ${VAR} prefix blocks fail-closed, does not read the empty-expansion path
+      ok: $(...) path blocks fail-closed, does not evaluate the substitution
+      ok: same-command VAR=val; gh pr create --body-file "$VAR" reads the file it names (blocks on its dirty id)
+      ok: declare -n invalidates env var --body-file path (blocks fail-closed)
+      ok: unset $VAR on -F blocks fail-closed naming the raw word
+      ok: unresolvable --body-file with inline --body blocks fail-closed naming the raw word
+      ok: bare ${VAR} --body-file path is read (blocks)
+      ok: --body-file="$VAR/x" path is read (blocks)
+      ok: gh pr create -F "$VAR/x" path is read (blocks)
+      ok: --body-file ~/x (spaced) expands ~ to HOME and blocks
+      ok: --body-file=~/x (after =) is literal and degrades (passes)
+      ok: wrapper bash -c "..." ; echo: body-file word stops at the closing quote (blocks)
+      ok: (gh pr create --body-file "x.md") : the closing paren is not in the path (blocks)
+      ok: --body-file "$F"|cat : the pipe is not in the path (blocks)
+      ok: --body-file "x.md";echo : the semicolon is not in the path (blocks)
+      ok: --body-file <directory> degrades; the inline --body still scans (blocks)
+      ok: bare . --body-file degrades; the inline --body still scans (blocks)
+      ok: two --body-file flags: the last one is read (blocks)
+      ok: -F then --body-file: the --body-file is read over an earlier -F (blocks)
+      ok: git commit -F <dirty> && gh pr create -F <clean> passes (earlier -F is not a body flag)
+      ok: heredoc --body-file - with a -F line in the body: the dirty heredoc line blocks
+      ok: -F <dirty> --title "fix -F handling": the quoted -F is not a flag (blocks)
+      ok: two -F flags: the last (dirty) is read (blocks)
+      ok: two -F flags, dirty first: the last (clean) is read (passes)
+      ok: --body-file then -F: the last (dirty) is read (blocks)
+      ok: --body-file then -F: the last (clean) is read (passes)
+      ok: gh pr edit 5 -F clean -F dirty: the last (dirty) is read (blocks)
+      ok: --body-file <dirty>\ + newline + --title t: the joined word is read (blocks)
+      ok: --body-file\ + newline + <dirty>: the joined flag and word are read (blocks)
+      ok: --body-file <dirty> --title "see --body-file x": the quoted --body-file is not a flag (blocks)
+      ok: an escaped \" does not end the quoted --title: its -F is not a flag (blocks)
+      ok: bash -c "... --title \"x\" -F <dirty>": the wrapped -F is read (blocks)
+      ok: bash -c "gh pr create -F clean -F dirty": the wrapped last -F is read (blocks)
+      ok: a multi-line quoted --body does not yield its prose --body-file (blocks)
+      ok: a gh inside a quoted --title does not un-mask its -F (blocks)
+      ok: a backtick substitution inside a quoted --title is data: its -F is not a flag (blocks)
+      ok: cat <<A <<B: the second body's --body-file is not a flag (blocks)
+      ok: cat <<\EOF: the body's --body-file is not a flag (blocks)
+      ok: cat <<'END-X': the body's --body-file is not a flag (blocks)
+      ok: a heredoc body line ending in \ does not join its terminator: the body's --body-file is not a flag (blocks)
+      ok: --title "a;b" before -F <dirty>: the quoted ; does not end the pre-check span (blocks)
+      ok: --title "a;b" before -b "<dirty>": the quoted ; does not end the pre-check span (blocks)
+      ok: gh pr create --title "-Fix: closes TASK-99999" --fill: -F prefix in --title value is not a short body flag (passes)
+      ok: gh pr edit 5 -t "-b closes TASK-99999": -b prefix in -t value is not a short body flag (passes)
+      ok: gh pr create --fill -t: value-taking flag as the last word, no body flag (passes)
+      ok: gh pr create --title="-Fix: closes TASK-99999" --fill: attached long form is not a short body flag (passes)
+      ok: gh pr create --title t -b "Closes TASK-99999": real -b after --title value still blocks
+      ok: gh pr create -t x -F <dirty>: real -F after -t value still blocks
+      ok: no-python3 fallback: plain --body-file <dirty> is read (blocks)
+      ok: no-python3 fallback: quoted decoy is out of domain, fails open without reading decoy (passes)
+      ok: no-python3 fallback: --body-file <dirty> then -F <clean> reads the last (passes)
+      ok: no-python3 fallback: -F <clean> then --body-file <dirty> reads the last (blocks)
+      ok: no-python3 fallback: --body-file <clean> then -F <dirty> reads the last (blocks)
+      ok: no-python3 fallback: $(...) in command is out of domain, fails open without reading body file (passes)
+      ok: no-python3 fallback: backslash in command is out of domain, fails open without reading body file (passes)
+      ok: no-python3 fallback: backtick in command is out of domain, fails open without reading body file (passes)
+      ok: no-python3 fallback: git commit -F <dirty> && gh pr create -F <clean> ignores earlier non-gh -F (passes)
+      ok: --body-file "dir/\ + newline + x.md": double-quoted line continuation is removed (blocks)
+      ok: --body-file "dir/a\\ + newline + b": escaped backslash before newline is not a line continuation (passes)
+      ok: --body-file "dir/a\\b": double-quoted \\ de-escapes to \ and reads dir/a\b (blocks)
+      ok: --body-file "dir/\lit": non-special double-quoted \l stays literal (passes)
+      ok: --body-file dir/\lit: bare \l de-escapes to l and reads dir/lit (blocks)
+      ok: --body-file "$E8_VAR": the variable expands to the dirty file (blocks)
+      ok: --body-file "\$E8_VAR": escaped $ stays literal, unresolved (blocks)
+      ok: --body-file \$E8_VAR: bare escaped $ stays literal, unresolved (blocks)
+      ok: --body-file "\\$E8_VAR": \\ de-escapes to \ then the variable expands to \<path>, which does not exist (passes)
+      ok: same-command T487_F=<clean>; --body-file "$T487_F" reads the file and passes
+      ok: same-command T487_F=<clean> && --body-file "$T487_F" passes
+      ok: same-command T487_F=<clean>; --body-file "${T487_F}" passes
+      ok: same-command T487_F=<clean>; bare --body-file $T487_F passes
+      ok: same-command T487_F=<clean>; -F "$T487_F" passes
+      ok: same-command T487_F=<clean>; --body-file="$T487_F" passes
+      ok: same-command D=<dir>; --body-file "$D/clean.txt" passes
+      ok: same-command D=<dir>; T487_F=$D/clean.txt; --body-file "$T487_F" passes
+      ok: same-command T487_F=<dirty>; --body-file "$T487_F" blocks naming task-99999
+      ok: env T487_F=<dirty>, command T487_F=<clean>: the command's value is read (passes)
+      ok: env T487_F=<clean>, command T487_F=<dirty>: the command's value is read (blocks task-99999)
+      ok: T487_F=$(...) (substitution value) blocks naming the raw word
+      ok: prefix assignment T487_F=<clean> gh ... "$T487_F" (not in the command state) blocks naming the raw word
+      ok: T487_F set on two if-branches (states disagree) blocks naming the raw word
+      ok: read T487_F (value unknown) blocks naming the raw word
+      ok: for-loop variable reads its one-item list like the literal assignment (passes)
+      ok: unresolvable for-loop item blocks naming the raw word
+      ok: single-quoted '$T487_F' stays literal (unresolved, blocks naming the raw word)
+      ok: T487_F=<missing file> blocks naming the raw word
+      ok: T487_F=<missing> written by a heredoc the hook can read in the same command passes
+      ok: T487_F=<missing> written with a text the hook cannot read blocks naming the raw word
+      ok: resolving doc-11 passes
+      ok: unresolved doc-99999 blocks
+      ok: broken git fails open
+      ok: no refs passes
+      ok: archived TASK-112 resolves
+      ok: myops pr-edit unresolved ref blocks
+      ok: gh pr edit unresolved ref blocks
+      ok: TASK-10 prefix collision blocks (fixture has only task-100)
+      ok: --body-file missing path fails open
+      ok: bare mention with no claim verb passes
+      ok: empty tracker/ listing fails open
+      ok: mixed refs block on the unresolved one
+      ok: lowercase claim+id blocks
+      ok: empty tasks listing skips task id but doc id still blocks
+      ok: prose --body-file mention still scans inline body
+      ok: discloses does not match the closes verb
+      ok: SUBTASK-99999 does not match the TASK id
+      ok: backticked id still matches through the lookbehind
+      ok: fifth chained id is still checked
+      ok: colon-suffixed claim verb still matches
+      ok: no-space task-123.md filename resolves closes TASK-123
+      ok: TASK-12 prefix against task-123.md still blocks at digit boundary
+      ok: uncited count line blocks (rule 2)
+      ok: uncited count line blocks (rule 2) message contains 'A retry proceeds'
+      ok: claim banner names the backticked-cite rule ('A cite without')
+      ok: claim banner names the preflight by name (Preflight: pr-body-check)
+      ok: claim banner does not print the hook's own path
+      ok: identical retry with the same ack file passes
+      ok: count line cited with a backticked grep passes on first try
+      ok: hedged claim line passes
+      ok: closing reference with no Acceptance heading blocks (rule 2)
+      ok: closing reference exempted by an Acceptance heading
+      ok: gh api PATCH form with an uncited claim blocks
+      ok: claim inside a fenced code block is skipped
+      ok: unwritable claim-ack file fails open
+      ok: fail-open message present on stderr
+      ok: colon-suffixed closing reference with no Acceptance heading blocks (rule 2)
+      ok: colon-suffixed closing reference exempted by an Acceptance heading
+      ok: gh api PATCH form's lowercase -f body=@path is a literal string, not a file ref
+      ok: gh api PATCH form's -f body=<text> reaches rule 2
+      ok: nested blockquote line is skipped
+      ok: fenced Acceptance heading does not exempt the closing reference
+      ok: gh pr edit --body-file uncited claim blocks (rule 2)
+      ok: myops pr-edit --body-file uncited claim blocks (rule 2)
+      ok: indented Acceptance heading still exempts the closing reference
+      ok: title-only claim word (never) does not reach rule 2
+      ok: verified-only heading line is not a claim (rule 2)
+      ok: inline --body claim reaches rule 2
+      ok: identical inline-body retry with the same ack file passes
+      ok: -F body= literal on the PATCH form reaches rule 2
+      ok: lowercase acceptance heading exempts the closing reference
+      ok: backticked yarn command counts as a cite
+      ok: -XPATCH concatenated form reaches rule 2
+      ok: --field body= on the PATCH form reaches rule 2
+      ok: claim inside an indented fenced block is skipped
+      ok: claim scan fails open when sha256sum yields an empty hash
+      ok: inline -f body= on the PATCH form blocks (control for the two gap cases below)
+      ok: whole-token-quoted -f "body=…" is a documented fail-open miss
+      ok: shell-variable PR number is a documented fail-open miss
+      ok: early-sorting TASK-100 resolves on a past-the-pipe-buffer listing (10 runs)
+      ok: unresolved id on a past-the-pipe-buffer listing still blocks
+      ok: early-sorting doc-11 resolves on a past-the-pipe-buffer doc listing (10 runs)
+      ok: Acceptance heading exempts the closing reference on a past-the-pipe-buffer body (5 runs)
+      ok: unresolved id still detected on a past-the-pipe-buffer command (5 runs)
+      ok: heredoc --body claim reaches rule 2
+      ok: multi-line quoted --body claim reaches rule 2
+      ok: claim block with pre-populated stale ack file blocks (rule 2)
+      ok: today's ack key written and stale date line trimmed
+      ok: symlinked ack file fails closed with symlink warning
+      ok: symlink target was not written through
+      ok: heredoc --body with inner double quote still reaches rule 2 on later line
+      ok: heredoc --body with inner double quote and no claim passes
+      ok: SYG_PR_BODY_CLAIM_SCAN=0 skips rule 2 on a count-claim body
+      ok: SYG_PR_BODY_CLAIM_SCAN=0 still blocks an unresolved tracker ref (rule 1)
+      ok: uncited duration numeric claim (135 s to 54 s) blocks (rule 2)
+      ok: uncited decimal duration numeric claim (135.5 s) blocks (rule 2)
+      ok: uncited percentage numeric claim (40%) blocks (rule 2)
+      ok: uncited ratio numeric claim (3x) blocks (rule 2)
+      ok: uncited unicode ratio numeric claim (3×) blocks (rule 2)
+      ok: uncited counted-noun numeric claim (380 transcripts) blocks (rule 2)
+      ok: uncited byte-size/probe/ms numeric claim blocks (rule 2)
+      ok: model size in an attribution footer (35B-A3B) is not a counted-bytes claim
+      ok: model size in prose (Gemma 4 12B) is not a counted-bytes claim
+      ok: uncited bare-b byte count (512 b) blocks (rule 2)
+      ok: uncited spelled-out byte count (3 bytes) blocks (rule 2)
+      ok: uncited probe-count numeric claim (8 probes) blocks (rule 2)
+      ok: uncited ms duration numeric claim (250 ms) blocks (rule 2)
+      ok: prose-source pointer on a numeric claim is not a checkable cite (blocks)
+      ok: nested word underestimated does not exempt a numeric claim (40%)
+      ok: numeric claim with a backticked command cite passes
+      ok: numeric claim with a file:line cite passes
+      ok: numeric claim with a not verified hedge passes
+      ok: numeric claim with a not re-measured hedge passes
+      ok: numeric claim with an estimated hedge passes
+      ok: version string (0.3.205) is not flagged as a numeric claim
+      ok: issue/PR ref (#371) is not flagged as a numeric claim
+      ok: date (2026-11-24) and clock time (13:50Z) are not flagged as numeric claims
+      ok: task id (TASK-56), 5bit, 3x2, and bare number (42) stay unmatched by the trailing guard
+      ok: underscore after a ratio token (3x_grid) is not flagged as a numeric claim
+      ok: --check on a clean file exits 0
+      ok: --check on an unresolved-ref file exits 2
+      ok: --check on an uncited-claim file exits 2
+      ok: --check output is correct
+      ok: --check did not create the ack file
+      ok: --check on a missing file exits 1
+      ok: --check with no file argument exits 1
+      ok: --check with resolving ref and Acceptance heading exits 0
+      ok: Closes TASK-99 blocks with unresolved tracker reference
+      ok: Closed TASK-99 blocks with unresolved tracker reference
+      ok: Close TASK-99 blocks with unresolved tracker reference
+      ok: Fixes TASK-99 blocks with unresolved tracker reference
+      ok: Fixed TASK-99 blocks with unresolved tracker reference
+      ok: Fix TASK-99 blocks with unresolved tracker reference
+      ok: Resolves TASK-99 blocks with unresolved tracker reference
+      ok: Resolved TASK-99 blocks with unresolved tracker reference
+      ok: Resolve TASK-99 blocks with unresolved tracker reference
+      ok: Fixes TASK-100 (resolves) passes rule 1
+      ok: Prefixes TASK-99 does not match rule 1
+      ok: unfixed TASK-99 does not match rule 1
+      ok: fix the flaky near TASK-5 passes rule 1
+      ok: resolve conflicts, see TASK-5 passes rule 1
+      ok: we fix a bug in TASK-5 code passes rule 1
+      ok: closes the item TASK-99 blocks under rule 1
+      ok: Fixes TASK-100 on its own line with no Acceptance heading blocks (rule 2)
+      ok: Fixes TASK-100 on its own line is exempt under an Acceptance heading
+      ok: pre-fix TASK-5 passes rule 1
+      ok: fix: TASK-12 crash blocks on unresolved id
+      ok: gh pr create -b "<claim>" blocks
+      ok: gh pr create -b"<claim>" blocks
+      ok: gh pr create -b '<claim>' blocks
+      ok: gh pr edit 7 -F <claim file> blocks
+      ok: gh pr edit 7 -F<claim file> blocks
+      ok: gh pr create -b "$(cat <<'E' heredoc form blocks
+      ok: git commit -F <claim file> && gh pr create --fill passes
+      ok: gh pr view 7 -b x passes
+      ok: gh pr create -b "Fixes TASK-99" blocks under rule 1
+      ok: line-continued gh pr create -b "<claim>" blocks
+      ok: line-continued gh pr create -F <claim file> blocks
+      ok: prose in a heredoc mentioning gh pr create -b "<claim>" passes (the masked pre-check reads heredoc text as data)
+      ok: bash <<'EOF' running gh pr create -b blocks
+      ok: cat <<EOF | bash running gh pr create -b blocks
+      ok: bash <<'E' running sudo gh pr create -b blocks
+      ok: cat <<EOF | bash running command gh pr create -b blocks
+      ok: bash <<'E' running GH_X=1 gh pr create -b blocks
+      ok: bash <<'E' running gh pr create --title t -b blocks (argv scan decides)
+      ok: bash <<'E' running gh pr create -t t -b blocks (argv scan decides)
+      ok: ssh host "gh pr create --title t -b '<claim>'" passes as a documented miss
+      ok: su -c 'gh pr create -b "<claim>"' someuser blocks
+      ok: sg dev -c 'gh pr create -b "<claim>"' blocks
+      ok: runuser -u alice -c 'gh pr create -b "<claim>"' blocks
+      ok: script -q -c 'gh pr create -b "<claim>"' /dev/null blocks (rule 2)
+      ok: quoted '-b' blocks on unresolved ref (rule 1)
+      ok: quoted "-b" blocks on uncited claim (rule 2)
+      ok: quoted '-F' reads the file and blocks (rule 2)
+      ok: quoted "-F" with unset var blocks as unresolvable
+      ok: escaped \-b blocks on uncited claim (rule 2)
+      ok: git checkout -b && quoted '-b' blocks on uncited claim (rule 2)
+      FAIL [exit=0 want=2 | substr(all 4 call sites)=no]: quoted '-F' - <<'EOF' blocks on uncited claim (rule 2)
+      ok: quoted '-b' as --title value with --fill passes
+      ok: gh<TAB>pr create blocks (rule 1)
+      ok: gh pr<TAB>create blocks (rule 1)
+      ok: gh<TAB>pr<TAB>create blocks (rule 2)
+      ok: gh pr<TAB>edit blocks (rule 1)
+      ok: gh<TAB>api PATCH blocks (rule 1)
+      FAIL [exit=0 want=2 | substr(all 4 call sites)=no]: gh pr create --body-file<TAB>- heredoc blocks (rule 2)
+      ok: gh pr create --title "a | b" -b "<claim>" passes as a documented miss
+      ok: gh pr create -b=guaranteed blocks
+      ok: gh pr create -b guaranteed blocks
+      ok: gh pr edit 7 -b "<claim>" blocks
+      ok: gh pr create --body-file - <<'E' blocks
+      ok: earlier clean heredoc before gh pr create --body-file - <<'E' with claim blocks
+      ok: claim in earlier heredoc with gh pr create --body-file - < <clean file> on later line passes
+      ok: claim in earlier heredoc and clean text in gh's own heredoc passes
+      ok: cat <<'E' | gh pr create --body-file - blocks
+      ok: cat <claim file> | gh pr create --body-file - blocks
+      ok: cat <claim file> | wc -l; echo hi | gh pr create --body-file - passes
+      ok: gh pr create --body-file - < <claim file> blocks
+      ok: gh pr create -F - < <claim file> blocks
+      ok: gh pr create --body "$(cat <claim file>)" blocks
+      ok: gh pr create --body "$(< <claim file>)" blocks
+      ok: gh pr create --body-file - <<'E' with clean body passes
+      ok: cat <<'E' | gh pr create --body-file - with clean body passes
+      ok: cat <clean file> | gh pr create --body-file - passes
+      ok: gh pr create --body-file - < <clean file> passes
+      ok: gh pr create -F - < <clean file> passes
+      ok: gh pr create --body "$(cat <clean file>)" passes
+      ok: gh pr create --body "$(< <clean file>)" passes
+      ok: --body "$(cat "$F")" passes as a documented miss
+      ok: file holding Fixes TASK-99 read through $(cat f) blocks under rule 1
+      ok: git commit -F - <<'A' before gh pr create --body-file - <<'E' blocks on claim in body
+      ok: git commit -F - <<'A' with claim in msg before clean gh pr create --body-file - <<'E' passes
+      ok: git commit -F - < <claim file> && gh pr create --body-file - < <clean file> passes
+      ok: cat <claim file> | gh issue create -F - ; gh pr create --fill passes
+      ok: cat <claim file> | gh issue create -F - ; echo hi | gh pr create --body-file - passes
+      ok: heredoc --body whose last line ends in a backslash blocks
+      ok: gh pr create --body-file - <<'E' whose last line ends in a backslash blocks
+      ok: tab-indented <<-E stdin heredoc body holding a claim blocks
+      ok: line-continued gh pr create --body-file - <<'E' blocks
+      ok: line-continued gh pr create --body-file - < <claim file> blocks
+      ok: cat <claim file> | line-continued gh pr create --body-file - blocks
+      ok: gh api -X PATCH --raw-field body="$(cat <claim file>)" blocks
+      ok: gh api repos/o/r/pulls -f body="<claim>" blocks
+      ok: gh api -X POST repos/o/r/pulls -f body="<claim>" blocks
+      ok: gh api -X PATCH repos/o/r/pulls/12 --raw-field body="<claim>" blocks
+      ok: gh api repos/o/r/pulls/7/comments -f body="<claim>" passes
+      ok: gh api repos/o/r/issues/7/comments -f body="<claim>" passes
+      ok: gh api -X GET repos/o/r/pulls -f body=x passes
+      ok: gh api --method=GET repos/o/r/pulls -f body=x passes
+      ok: gh api repos/o/r/pulls --jq . ; gh issue create --body "<claim>" passes
+      ok: gh api repos/o/r/pulls --jq . && gh api repos/o/r/issues/1/comments -f body="<claim>" passes
+      ok: 16 KB gh pr create -b command blocks
+      ok: 16 KB gh pr create -b command finishes under 20000 ms CPU (109 ms)
+      ok: fail-closed: _command_view walk error blocks (bundle)
+      ok: fail-closed: _command_view walk error blocks (fork)
+      ok: fail-closed: SYG_FAIL_CLOSED_HOOKS=none allows _command_view walk error
+PASS  pr-merge-review-check-review
+PASS  pr-merge-review-check
+PASS  pr-monitor-reminder
+PASS  pr-parity-gate
+PASS  private-term-guard
+PASS  promise-ledger-check
+PASS  publish-gate
+PASS  push-bypass-guard
+PASS  push-tree-guard
+PASS  python-heredoc-edit-guard
+PASS  queued-message-receipt
+PASS  quoted-cmdsub-guard
+PASS  recursive-rm-guard
+PASS  repo-declaration-guard
+PASS  role-file-size-guard
+PASS  role-start
+PASS  route-check
+PASS  run
+PASS  section-write-guard
+PASS  self-matching-pattern-guard
+PASS  session-start
+PASS  session-url-gate
+PASS  status-claim-cite
+PASS  subagent-alias-notice
+PASS  temporal-marker-guard
+PASS  turn-end-shape-gate
+PASS  unchecked-admission-gate
+PASS  upstream-submission-guard
+PASS  worktree-branch-guard
+PASS  advisor-skill
+PASS  agy-adapter
+PASS  agy-extract
+PASS  agy-plugin-build
+PASS  agy-transcript
+PASS  api-credit
+PASS  backlog-lint
+PASS  backlog-md
+PASS  branch-sweep
+PASS  branch-switch
+PASS  brief-fields
+PASS  card-fate
+PASS  change-class
+PASS  changelog-format
+PASS  checkout-hold
+PASS  chrome-loss-scan
+PASS  classifier-denials
+PASS  claude-role-archive
+PASS  claude-role-escapes
+PASS  claude-role-json
+PASS  claude-role
+PASS  claude-usage
+PASS  cloud-gate
+PASS  cloud-guard
+PASS  cloud-setup
+PASS  commit-location
+PASS  config-env
+PASS  config-hermeticity
+PASS  config-reference
+PASS  context-audit
+PASS  context-block
+PASS  control-chars
+PASS  council-skill
+PASS  coupling-lint
+PASS  cpu-time
+PASS  delegation-hang-canary
+PASS  delegation-step0
+PASS  doc-lint
+PASS  docs-coverage
+PASS  driver-busy-hours
+PASS  driver-clone
+PASS  driver-retire-remote
+PASS  driver-retire-resume
+PASS  driver-retire-review
+PASS  driver-retire
+PASS  event-bundle
+PASS  fixup-push-shapes
+PASS  fixup-push
+PASS  gate-lock
+PASS  gate-run
+PASS  gate-sandbox
+PASS  git-hooks
+PASS  harness-coverage
+PASS  homes-check
+PASS  hook-wiring
+PASS  json-line-readers
+PASS  keep-tail
+PASS  keys
+PASS  lines-check
+PASS  lint-checks-doc
+PASS  load-gate
+PASS  long-job-chain-check
+PASS  long-job
+PASS  mem-gate
+PASS  mem-pressure-log
+PASS  mem-watch
+PASS  mining-coverage
+PASS  mutation-canary
+PASS  parity-matrix-lint
+PASS  pin-actions
+PASS  pipe-early-exit
+PASS  plugin-release-check
+PASS  pr-body-check
+PASS  pr-ci-wait
+PASS  pr-closeout
+PASS  pr-fast-forward
+PASS  pr-open
+PASS  pr-state
+PASS  prepush-direct
+PASS  prepush-pr-state
+PASS  prepush-secrets
+PASS  price-table
+PASS  probe-red-check
+PASS  probe-timeout
+PASS  proc-scan
+PASS  process-baseline
+PASS  python-isolation
+PASS  railway-ops
+PASS  relay-ruling
+PASS  release-notes-check
+PASS  removed-identifier-sweep
+PASS  replay-hook
+PASS  replay-stop-hook
+PASS  repo-preset
+PASS  resource-profile
+PASS  review-workflow-diff-fetch
+PASS  review-workflow-draft
+PASS  review-workflow-guard
+PASS  review-workflow-postmerge
+PASS  review-workflow-reviewer-guard
+PASS  review-workflow-route
+PASS  review-workflow-zai-gate
+PASS  reviewer-agent
+PASS  run-probes-runner
+PASS  safe-clean
+PASS  safe-worktree-clean-apply-hold
+PASS  safe-worktree-clean-blast-radius
+PASS  safe-worktree-clean-eligible
+PASS  safe-worktree-clean-hold-refs
+PASS  safe-worktree-clean-keep
+PASS  safe-worktree-clean-roots
+PASS  safe-worktree-clean
+PASS  scanner-parity
+PASS  scope-drift
+PASS  scratch-dir
+PASS  security-sweep
+PASS  session-context
+PASS  session-events
+PASS  session-extract
+PASS  session-log
+PASS  session-stalled
+PASS  seyag-git-hooks
+PASS  shell-state
+PASS  shell-syntax
+PASS  shell_quotes
+PASS  shellcheck-gate
+PASS  skill-body-cap
+PASS  skill-name-lint
+PASS  split-scout
+PASS  statusline-reuse
+PASS  statusline
+PASS  store-lint
+PASS  suite-time
+PASS  test-tiers
+PASS  tr-locale
+PASS  usage-sweep
+PASS  week-burn-window
+PASS  whitespace-only-diff
+PASS  worker-sandbox
+PASS  worker-tree-check
+PASS  worktree-backup-prune
+PASS  worktree-gitfile-check
+PASS  worktree-transfer
+PASS  zai-usage
+---
+211 passed, 1 failed (of 212)
