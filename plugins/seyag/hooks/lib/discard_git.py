@@ -13,6 +13,9 @@ import stat
 import subprocess
 
 _INFO = {}  # per process: several worlds may ask for the same dir
+# Argv size budget per chunked `git status` call on directory collisions.
+_STATUS_CHUNK_MAX_ITEMS = 200
+_STATUS_CHUNK_MAX_BYTES = 64_000
 
 
 def git_info(d):
@@ -208,10 +211,8 @@ def _parse_pathspec(word, eff_dir, wt_top):
         i += 1
     if i < len(word) and word[i] == ":":
         i += 1
-    elif i == 1:
-        if len(word) > 1 and not word[1].isalnum():
-            return "opaque", None, None
-        return "path", eff_dir, word
+    elif i < len(word) and word[i].isascii() and not word[i].isalnum() and word[i] != ".":
+        return "opaque", None, None
     if exclude:
         return "exclude", None, None
     return "path", wt_top if from_top else eff_dir, word[i:]
@@ -281,17 +282,17 @@ def non_dir_ancestor(eff_dir, wt_top, paths):
 def target_overwrites_ignored(wt_top, target):
     """True when `git reset --hard <target>` in a porcelain-clean worktree
     `wt_top` would overwrite an ignored file or directory on disk; False when
-    safe, when `target` is None/`HEAD`/`@`, resolves to HEAD's tree, or does
-    not resolve to a tree (unknown ref keeps R45 passing and matches git
-    failing before touching disk); None when a git call or `lstat` fails
-    unexpectedly (fail closed to ask)."""
+    safe or when `target` is None/`HEAD`/`@` or resolves to HEAD's tree; None
+    when `target` does not resolve to a tree in `wt_top` (unknown ref — e.g.
+    `git fetch <sha> && git reset --hard <sha>` — fails closed to ask) or
+    when a git call or `lstat` fails unexpectedly. Note: a known-but-stale ref
+    (`git fetch && git reset --hard origin/main`) is checked against the
+    hook-time tree."""
     if not target or target in ("HEAD", "@"):
         return False
     tgt_res = _git_run_bytes(wt_top, "rev-parse", "--verify", "--quiet", target + "^{tree}")
-    if tgt_res is None:
+    if tgt_res is None or tgt_res[0] != 0:
         return None
-    if tgt_res[0] != 0:
-        return False
     target_tree = tgt_res[1].strip()
     head_res = _git_run_bytes(wt_top, "rev-parse", "--verify", "--quiet", "HEAD^{tree}")
     if head_res is None or head_res[0] != 0:
@@ -320,26 +321,16 @@ def target_overwrites_ignored(wt_top, target):
     added = []
     deleted = set()
     i = 0
+    # `--no-renames` guarantees 2-field `<status>\0<path>\0` records.
     while i < len(fields):
-        status = fields[i]
-        i += 1
-        if status.startswith((b"R", b"C")):
-            if i + 1 >= len(fields):
-                return None
-            old_p, new_p = fields[i], fields[i + 1]
-            i += 2
-            if status.startswith(b"R"):
-                deleted.add(old_p)
-            added.append(new_p)
-        else:
-            if i >= len(fields):
-                return None
-            p = fields[i]
-            i += 1
-            if status == b"A":
-                added.append(p)
-            elif status == b"D":
-                deleted.add(p)
+        if i + 1 >= len(fields):
+            return None
+        status, p = fields[i], fields[i + 1]
+        i += 2
+        if status == b"A":
+            added.append(p)
+        elif status == b"D":
+            deleted.add(p)
     if not added:
         return False
     root = os.fsencode(wt_top)
@@ -392,10 +383,10 @@ def target_overwrites_ignored(wt_top, target):
         while idx < len(dirs_to_check):
             chunk = []
             size = 0
-            while idx < len(dirs_to_check) and len(chunk) < 200:
+            while idx < len(dirs_to_check) and len(chunk) < _STATUS_CHUNK_MAX_ITEMS:
                 item = dirs_to_check[idx]
                 item_len = len(item) + 1
-                if chunk and size + item_len > 64_000:
+                if chunk and size + item_len > _STATUS_CHUNK_MAX_BYTES:
                     break
                 chunk.append(item)
                 size += item_len

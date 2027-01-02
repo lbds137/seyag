@@ -57,7 +57,9 @@
 #     and whose target tree (when a commit-ish other than HEAD is named) does
 #     not overwrite an ignored file or directory on disk (checked by comparing
 #     HEAD's tree against the target's tree so untouched ignored dirs such as
-#     `node_modules/` stay silent; an unknown ref passes like R45).
+#     `node_modules/` stay silent; an unknown target ref fails closed to an
+#     ask; a stale ref in a fetch-then-reset chain is judged against the
+#     hook-time tree).
 #     The delegation skill's shipped step-0 block — the literal
 #     `WT='<unit worktree>'` assignment plus `git reset --hard "$REQ"` inside
 #     the `&&` chain — is recognized by that literal too: when the raw command
@@ -116,8 +118,9 @@
 #     itself when written with trailing `/`, `/.`, or `/..`, respecting `:/` /
 #     `:(top)` magic) exists on disk as a non-directory (regular file, symlink
 #     including a symlink to a directory, FIFO, etc.; unsupported magic such as
-#     `:(icase)` fails closed to an ask), so the
-#     command discards nothing. Any dirty named path, a directory pathspec
+#     `:(icase)` fails closed to an ask; a clean tracked non-directory ancestor
+#     also denies as a fail-safe over-deny, like the ignored-file over-deny),
+#     so the command discards nothing. Any dirty named path, a directory pathspec
 #     holding one, untracked files under a named path, an ignored file under
 #     a named path of a ref source, a non-directory ancestor of a ref-source
 #     path, a non-literal path word, a

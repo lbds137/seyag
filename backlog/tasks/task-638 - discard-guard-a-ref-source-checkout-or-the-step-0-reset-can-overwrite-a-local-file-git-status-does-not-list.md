@@ -35,4 +35,12 @@ Found by the TASK-434 review (same result before and after that change), reprodu
 - `plugins/seyag/hooks/lib/discard.py`: dropped 7 unused `discard_git` imports (folds `#1086` low 3), added `_reset_target`, threaded `target` through `heal_tree_verdict`/`step0_heal`/`wt_literal_verdict`, updated `_paths_porcelain` to return `(verdict, porcelain, cause)` and check `non_dir_ancestor` on empty-porcelain non-HEAD/index sources, and emitted `pv_cause` on non-dir ancestor denies.
 - Updated `plugins/seyag/hooks/discard-guard.sh`, `docs/hooks.md`, and `docs/ask-to-block-audit.md` for both checks.
 - Added `$R638`/`$WT638`/`$WT638_CLEAN` fixture and rows `R638a`–`R638t` to `plugins/seyag/hooks/discard-guard.probe.sh` (verified red-first via scratch Python harness: 14/21 repro diffs at base -> 21/21 passing after edit, incl. unknown-ref control).
+- PR #1088 Round 1 review fixes (Review rounds: 1):
+  - Finding 1 (`[high]`): fixed `_parse_pathspec` in `discard_git.py` to strip the leading `:` for signature-less short magic (alphanumeric and `.`, e.g. `:p/q`, `:./p/q`) while keeping ASCII punctuation magic opaque; added deny rows `R638g2` and `R638g3`.
+  - Finding 2 (`[low]`): changed `target_overwrites_ignored` to return `None` (fail closed to `ask`) when the target ref does not resolve to a tree; updated `skill_cmd`/`skill_cmd2` to take an optional `REQ` arg, gave `R45` `$R44`'s real HEAD SHA, updated `R638u` to expect `ask`, and documented the hook-time stale-ref gap in `discard-guard.sh` and `docs/ask-to-block-audit.md`.
+  - Finding 3 (`[low]`): documented the clean-tracked non-dir ancestor over-deny alongside the ignored-file over-deny and pinned it with `R638v`.
+  - Finding 4 (`[low]`): trimmed `_reset_target` value flags to `("--pathspec-from-file",)` (note: `git reset -h` on 2.98.0 does list `-U`/`--unified`/`--inter-hunk-context` for `-p`, trimmed since they are patch-only).
+  - Finding 5 (`[low]`): dropped the dead `R`/`C` branch in `target_overwrites_ignored` and named `_STATUS_CHUNK_MAX_ITEMS = 200` / `_STATUS_CHUNK_MAX_BYTES = 64_000`.
+  - Finding 6 (`[low]`): removed `skill_cmd2_req` in `discard-guard.probe.sh` and folded optional `REQ` into `skill_cmd`/`skill_cmd2`.
+  - Finding 7 (`[low]`): added probe rows `R638g2`, `R638g3`, `R638l2` (`:!p/q`), `R638l3` (`:(exclude)p/q`), `R638l4` (abs path inside worktree), `R638u`, and `R638v`.
 <!-- SECTION:NOTES:END -->
