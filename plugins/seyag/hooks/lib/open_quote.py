@@ -5,7 +5,16 @@ the lines before the one that opens it and nothing from that line on. A guard
 that gives up on such a command misses the lines that did run.
 """
 
+import bisect
+import posixpath
+import re
+
 from shell_quotes import (
+    _COMPOUND_CLOSERS,
+    _COMPOUND_OPENERS,
+    _LEADING_KEYWORDS,
+    _PIPE_OPS,
+    _WORD_SEPARATORS,
     MAX_WRAPPER_DEPTH,
     _ScanState,
     _blank_ranges,
@@ -16,7 +25,441 @@ from shell_quotes import (
     command_pipelines,
     strip_heredoc_bodies,
     substitution_span_offsets,
+    unwrap_runners,
 )
+
+_TEE_VALUE_LONG = ("--output-error",)
+_OUT_REDIR_RE = re.compile(r"^(?:1?>\||1?>>?|&>>?)(.*)$")
+_IN_REDIR_RE = re.compile(r"^0?<(?!<)(.*)$")
+_WRITE_OPS = frozenset((">", ">>", "1>", "1>>", ">|", "1>|", "&>", "&>>"))
+_READ_OPS = frozenset(("<", "0<"))
+
+
+def _norm_path(path):
+    if not path or any(ch in path for ch in "$`"):
+        return path
+    return posixpath.normpath(path)
+
+
+def _is_dynamic(path):
+    return not path or any(ch in path for ch in "$`")
+
+
+def _extract_redirects(argv):
+    """Return `(writes, reads, has_dynamic_write, has_dynamic_read, has_stdin_op)`."""
+    writes, reads = set(), set()
+    dyn_w = dyn_r = has_stdin_op = False
+    j = 0
+    while j < len(argv):
+        w = argv[j]
+        if w in _WRITE_OPS:
+            if j + 1 < len(argv):
+                tgt = argv[j + 1]
+                if _is_dynamic(tgt):
+                    dyn_w = True
+                else:
+                    writes.add(_norm_path(tgt))
+                j += 2
+                continue
+        elif w in _READ_OPS:
+            has_stdin_op = True
+            if j + 1 < len(argv):
+                tgt = argv[j + 1]
+                if _is_dynamic(tgt):
+                    dyn_r = True
+                else:
+                    reads.add(_norm_path(tgt))
+                j += 2
+                continue
+        elif w.startswith("<<<") or w.startswith("0<<<") or w.startswith("<<") or w.startswith("0<<"):
+            has_stdin_op = True
+        elif w.startswith("<&") or w.startswith("0<&"):
+            has_stdin_op = True
+            dyn_r = True
+        else:
+            m = _OUT_REDIR_RE.match(w)
+            if m and m.group(1) and not m.group(1).startswith("&"):
+                tgt = m.group(1)
+                if _is_dynamic(tgt):
+                    dyn_w = True
+                else:
+                    writes.add(_norm_path(tgt))
+            else:
+                mr = _IN_REDIR_RE.match(w)
+                if mr and mr.group(1):
+                    has_stdin_op = True
+                    tgt = mr.group(1)
+                    if tgt.startswith("&") or _is_dynamic(tgt):
+                        dyn_r = True
+                    else:
+                        reads.add(_norm_path(tgt))
+        j += 1
+    # Check tee file targets.
+    unwrapped, _ = unwrap_runners(argv)
+    if unwrapped and unwrapped[0].rsplit("/", 1)[-1] == "tee":
+        k = 1
+        opts_done = False
+        while k < len(unwrapped):
+            a = unwrapped[k]
+            if not opts_done and a == "--":
+                opts_done = True
+                k += 1
+                continue
+            if not opts_done and a.startswith("-") and a != "-":
+                if a in _TEE_VALUE_LONG:
+                    k += 2
+                else:
+                    k += 1
+                continue
+            if _OUT_REDIR_RE.match(a) or _IN_REDIR_RE.match(a) or a.startswith("<<"):
+                k += 1
+                continue
+            if a == "-":
+                k += 1
+                continue
+            if _is_dynamic(a):
+                dyn_w = True
+            else:
+                writes.add(_norm_path(a))
+            k += 1
+    return writes, reads, dyn_w, dyn_r, has_stdin_op
+
+
+def _neutralize_selected(raw, opener_triples, keep_flags):
+    """Neutralize unbalanced quotes only in bodies where `keep_flags[i]` is True.
+    Returns `(neutralized_raw, data_regions)`."""
+    pieces = []
+    data_regions = []
+    last = 0
+    for (op_start, start, end), keep in zip(opener_triples, keep_flags):
+        if not keep:
+            data_regions.append((start, end))
+            continue
+        cut = raw.rfind("\n", start, end)
+        if cut < 0:
+            continue
+        body = neutralize_unbalanced_bodies(raw[start:cut], 1)
+        kept = len(before_open_quote(body))
+        body = body[:kept] + body[kept:].replace("'", "_").replace('"', "_")
+        pieces.append(raw[last:start])
+        pieces.append(body)
+        last = cut
+    pieces.append(raw[last:])
+    return "".join(pieces), data_regions
+
+
+def _is_source_cmd(argv):
+    unwrapped, _ = unwrap_runners(argv)
+    return bool(unwrapped) and unwrapped[0] in ("source", ".")
+
+
+def _tokenize_with_spans(blanked):
+    """Tokenize `blanked` (bodies replaced with spaces) into tokens and control ops,
+    preserving `(start, end)` offsets and noting `dq_subst` boundaries."""
+    state = _ScanState(None, len(blanked))
+    events = list(_scan(blanked, descend_dq=True, state=state))
+    # Detect dq_subst/dq_arith_subst transitions via context stack tracking.
+    out = []
+    value = []
+    tok_start = None
+    tok_end = None
+    started = False
+    prev_dq_depth = 0
+
+    def flush():
+        nonlocal started, value, tok_start, tok_end
+        if started:
+            out.append(("word", "".join(value), tok_start, tok_end))
+            started, value, tok_start, tok_end = False, [], None, None
+
+    def char_at(k):
+        if 0 <= k < len(events) and events[k][0] == "char":
+            return events[k][1]
+        return None
+
+    k = 0
+    while k < len(events):
+        kind, payload, pos, ctx = events[k]
+        # Notice entry into a double-quoted $(...) span: _scan doesn't emit `(`.
+        in_dq_subst = ctx[0] in ("dq_subst", "dq_arith_subst")
+        if in_dq_subst and prev_dq_depth == 0:
+            flush()
+            out.append(("op", "$(", pos, pos))
+            prev_dq_depth = 1
+        elif not in_dq_subst and prev_dq_depth > 0 and not (kind == "char" and payload == ")"):
+            prev_dq_depth = 0
+        if kind in ("quoted", "escape", "run"):
+            if not started:
+                started, value, tok_start = True, [], pos
+            value.append(payload)
+            tok_end = pos + len(payload)
+        elif kind == "char":
+            nxt = char_at(k + 1)
+            redirect_amp = payload == "&" and (
+                (char_at(k - 1) or "") in ("<", ">") or nxt == ">"
+            )
+            if payload in " \t" or (
+                payload == "\n" and ctx[1] and ctx[0] not in ("subst", "proc_subst", "arith_subst", "dq_subst", "dq_arith_subst")
+            ):
+                flush()
+            elif payload in _WORD_SEPARATORS and not redirect_amp:
+                flush()
+                op = payload
+                end_pos = pos + 1
+                if payload == "|" and nxt in ("|", "&"):
+                    op, k, end_pos = "|" + nxt, k + 1, pos + 2
+                elif payload == "&" and nxt == "&":
+                    op, k, end_pos = "&&", k + 1, pos + 2
+                elif payload == ";" and nxt in (";", "&"):
+                    op, k, end_pos = ";" + nxt, k + 1, pos + 2
+                if payload == "(" and char_at(k - 1) in ("<", ">"):
+                    op = "<("
+                out.append(("op", op, pos, end_pos))
+                if payload == ")" and ctx[0] in ("dq_subst", "dq_arith_subst"):
+                    prev_dq_depth = 0
+            else:
+                if not started:
+                    started, value, tok_start = True, [], pos
+                value.append(payload)
+                tok_end = pos + 1
+        k += 1
+    flush()
+    return out
+
+
+def select_heredoc_bodies(raw, opener_triples):
+    """Attribute each consumed heredoc body in `opener_triples` to the command
+    that opened it, keeping only bodies fed to a stdin-reading shell.
+
+    Returns `(tok_text, neutralized_raw, data_regions, kept)`:
+    - when no body is shell-fed: `(None, raw, [(s, e), ...], False)`;
+    - when >=1 body is shell-fed: `neutralized_raw` has unbalanced quotes
+      neutralized in kept bodies only, `data_regions` holds ONLY the dropped
+      bodies' ranges, and `tok_text` is `neutralized_raw` with `data_regions`
+      deleted."""
+    if not opener_triples:
+        return None, raw, [], False
+    all_regions = [(s, e) for _, s, e in opener_triples]
+    blanked = _blank_ranges(raw, all_regions)
+    items = _tokenize_with_spans(blanked)
+
+    # Build pipelines and track compound-pipe edges and proc-subst owners.
+    # Each pipeline is a list of dicts: {argv, start, end}.
+    pipelines = []
+    cur_pipe = []
+    cur_words = []
+    cur_start = None
+    cur_end = None
+    at_cmd_start = True
+    # Frames: [closer, pipe_start_idx, is_proc_subst, owner_pipe_idx, owner_cmd_idx]
+    frames = []
+    # Map src_pipe_idx -> set of downstream dst_pipe_idx via piped compound/proc_subst.
+    pipe_edges = {}
+    # Map pipe_idx -> list of pipeline indices whose openers feed it via <(...).
+    ps_children = {}
+    ps_pending = {}  # id(pipe_list) -> list of child pipeline indices
+    closed_pipe_start = None
+    piped = False
+
+    def flush_cmd():
+        nonlocal cur_words, cur_start, cur_end, at_cmd_start
+        while cur_words:
+            kw = cur_words[0]
+            if kw in _LEADING_KEYWORDS:
+                cur_words = cur_words[1:]
+                if kw == "time":
+                    if cur_words and cur_words[0] == "-p":
+                        cur_words = cur_words[1:]
+                    if cur_words and cur_words[0] == "--":
+                        cur_words = cur_words[1:]
+            elif kw == "function" and len(cur_words) >= 2:
+                cur_words = cur_words[2:]
+            else:
+                break
+        if cur_words:
+            cur_pipe.append({"argv": cur_words, "start": cur_start, "end": cur_end})
+        cur_words = []
+        cur_start = None
+        cur_end = None
+        at_cmd_start = True
+
+    def finish_pipe():
+        nonlocal cur_pipe
+        flush_cmd()
+        if cur_pipe:
+            pidx = len(pipelines)
+            kids = ps_pending.pop(id(cur_pipe), None)
+            if kids:
+                ps_children.setdefault(pidx, []).extend(kids)
+            if closed_pipe_start is not None:
+                for tgt in range(closed_pipe_start, pidx):
+                    pipe_edges.setdefault(pidx, set()).add(tgt)
+            pipelines.append(cur_pipe)
+            cur_pipe = []
+            return pidx
+        return None
+
+    for kind, val, p_s, p_e in items + [("op", ";", len(raw), len(raw))]:
+        if kind == "op":
+            flush_cmd()
+            if val in ("(", "$(", "<("):
+                is_ps = val == "<("
+                if is_ps:
+                    saved_pipe = cur_pipe
+                    cur_pipe = []
+                    frames.append([")", len(pipelines), True, saved_pipe])
+                else:
+                    frames.append([")", len(pipelines), False, None])
+                closed_pipe_start = None
+            elif val == ")":
+                pidx = finish_pipe()
+                if frames and frames[-1][0] == ")":
+                    _cl, p_start, is_ps, saved_pipe = frames.pop()
+                    if is_ps:
+                        cur_pipe = saved_pipe
+                        for src in range(p_start, len(pipelines)):
+                            ps_pending.setdefault(id(cur_pipe), []).append(src)
+                        closed_pipe_start = None
+                    else:
+                        closed_pipe_start = p_start
+                elif pidx is not None:
+                    closed_pipe_start = None
+                piped = False
+            elif val in _PIPE_OPS:
+                pidx = finish_pipe()
+                if closed_pipe_start is not None:
+                    # Next pipeline gets edges from all pipelines in closed compound.
+                    dst = len(pipelines)
+                    for src in range(closed_pipe_start, dst):
+                        pipe_edges.setdefault(src, set()).add(dst)
+                elif pidx is not None:
+                    # Standard pipe: next stage joins the same pipeline.
+                    cur_pipe = pipelines.pop()
+                    kids = ps_children.pop(pidx, None)
+                    if kids:
+                        ps_pending.setdefault(id(cur_pipe), []).extend(kids)
+                closed_pipe_start = None
+                piped = True
+            else:
+                if piped or cur_pipe:
+                    finish_pipe()
+                closed_pipe_start = None
+                piped = False
+            at_cmd_start = True
+        else:
+            if at_cmd_start:
+                if val in _COMPOUND_OPENERS:
+                    frames.append([_COMPOUND_OPENERS[val], len(pipelines), False, None])
+                elif val in _COMPOUND_CLOSERS and frames and frames[-1][0] == val:
+                    _cl, p_start, _is_ps, _saved = frames.pop()
+                    closed_pipe_start = p_start
+                at_cmd_start = val in _LEADING_KEYWORDS
+            if cur_start is None:
+                cur_start = p_s
+            cur_end = p_e
+            cur_words.append(val)
+
+    # Flush any unclosed frames.
+    finish_pipe()
+
+    # Map each opener to the owning (pipeline_idx, stage_idx).
+    # First build a flat list of (start, end, pidx, sidx).
+    cmd_ranges = []
+    for pidx, pipe in enumerate(pipelines):
+        for sidx, stage in enumerate(pipe):
+            cmd_ranges.append((stage["start"], stage["end"], pidx, sidx))
+    cmd_ranges.sort()
+    cmd_starts = [r[0] for r in cmd_ranges]
+
+    opener_owner = []
+    opener_pipe_set = set()
+    for op_start, _s, _e in opener_triples:
+        idx = bisect.bisect_right(cmd_starts, op_start) - 1
+        found = None
+        if idx >= 0:
+            _c_s, _c_e, pidx, sidx = cmd_ranges[idx]
+            found = (pidx, sidx)
+        opener_owner.append(found)
+        if found is not None:
+            opener_pipe_set.add(found[0])
+
+    # Determine which pipelines contain a stdin-reading shell or source.
+    shell_stages = {}  # pidx -> list of stage indices where _reads_script_from_stdin is True
+    source_pipes = set()
+    # Rule 4: unattributed standalone stdin-reading shells (stage 0, no << or <<<).
+    read_files = set()
+    dyn_read = False
+    for pidx, pipe in enumerate(pipelines):
+        for sidx, stage in enumerate(pipe):
+            argv = stage["argv"]
+            if _reads_script_from_stdin(argv):
+                shell_stages.setdefault(pidx, []).append(sidx)
+                if sidx == 0 and pidx not in opener_pipe_set:
+                    _w, reads, _dw, dr, has_in = _extract_redirects(argv)
+                    if not has_in or reads or dr:
+                        if dr:
+                            dyn_read = True
+                        read_files.update(reads)
+            if _is_source_cmd(argv):
+                source_pipes.add(pidx)
+
+    # Expand compound-pipe edges transitively to find pipelines feeding a stdin shell.
+    feeds_shell = set()
+    for src, dsts in pipe_edges.items():
+        stack = list(dsts)
+        seen = set()
+        while stack:
+            d = stack.pop()
+            if d in seen:
+                continue
+            seen.add(d)
+            if d in shell_stages:
+                feeds_shell.add(src)
+                break
+            stack.extend(pipe_edges.get(d, ()))
+
+    # Process substitution children feeding a stdin shell or source.
+    for owner_pidx, children in ps_children.items():
+        if owner_pidx in shell_stages or owner_pidx in source_pipes:
+            feeds_shell.update(children)
+
+    # Rule 4: match pipelines whose file writes feed an unattributed stdin shell.
+    if read_files or dyn_read:
+        for pidx in opener_pipe_set:
+            if pidx in feeds_shell:
+                continue
+            for stage in pipelines[pidx]:
+                writes, _r, dw, _dr, _hi = _extract_redirects(stage["argv"])
+                if (dyn_read and (writes or dw)) or dw or (writes & read_files):
+                    feeds_shell.add(pidx)
+                    break
+
+    keep_flags = []
+    for owner in opener_owner:
+        if owner is None:
+            keep_flags.append(False)
+            continue
+        pidx, sidx = owner
+        if pidx in feeds_shell:
+            keep_flags.append(True)
+            continue
+        # Rule 1: same pipeline has a stdin-reading shell at or after this stage.
+        stages = shell_stages.get(pidx, ())
+        keep_flags.append(any(sh_idx >= sidx for sh_idx in stages))
+
+    if not any(keep_flags):
+        return None, raw, all_regions, False
+
+    neutralized, data_regions = _neutralize_selected(raw, opener_triples, keep_flags)
+    if not data_regions:
+        return neutralized, neutralized, [], True
+    pieces = []
+    last = 0
+    for s, e in data_regions:
+        pieces.append(neutralized[last:s])
+        last = e
+    pieces.append(neutralized[last:])
+    return "".join(pieces), neutralized, data_regions, True
 
 
 def _has_executed_heredoc_span(body_free, depth=0):
@@ -43,23 +486,25 @@ def heredoc_scan_text(text):
     Drops heredoc bodies as inert data unless a command reads a script from
     stdin (`bash <<'EOF'`, `cat <<'EOF' | sh`, including inside substitutions)
     or an executed substitution feeds a heredoc body into code (`eval "$(cat
-    <<'E' …)"`, `bash -c "$(cat <<'E' …)"`, `"$(cat <<'E' …)"`). When bodies
-    stay, unbalanced body quotes are neutralized via
-    `neutralize_unbalanced_bodies`."""
+    <<'E' …)"`, `bash -c "$(cat <<'E' …)"`, `"$(cat <<'E' …)"`). When only
+    some bodies are fed to a stdin shell, data bodies are dropped and kept
+    bodies have unbalanced quotes neutralized via `select_heredoc_bodies`."""
     if "<<" not in text:
         return text, False
-    body_free = strip_heredoc_bodies(text)
+    opener_triples = []
+    body_free = _strip_heredoc(text, openers_out=opener_triples)[0]
     if body_free == text:
         return text, False
-    if (
-        any(
-            _reads_script_from_stdin(c)
-            for p in command_pipelines(body_free, body_spans=False)
-            for c in p
-        )
-        or _has_executed_heredoc_span(body_free)
-    ):
+    if _has_executed_heredoc_span(body_free):
         return neutralize_unbalanced_bodies(text), False
+    if any(
+        _reads_script_from_stdin(c) or c[:1] in (["source"], ["."])
+        for p in command_pipelines(body_free, body_spans=False)
+        for c in p
+    ):
+        tok_text, _neut, _data, kept = select_heredoc_bodies(text, opener_triples)
+        if kept:
+            return tok_text, False
     return body_free, True
 
 

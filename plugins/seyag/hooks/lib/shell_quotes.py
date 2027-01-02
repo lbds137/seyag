@@ -96,7 +96,7 @@ import functools
 import re
 import types
 
-from wrapper_shapes import echoed_text, flock_strings, here_strings, is_shell_word, source_strings
+from wrapper_shapes import echoed_text, find_exec_argvs, flock_strings, here_strings, is_shell_word, script_strings, sg_strings, source_strings, su_strings, unwrap_runuser
 
 
 def _scan_events(text, bash_words=False):
@@ -1604,7 +1604,7 @@ def _next_heredoc_line(text, pos, state):
 _QUOTED_DELIMITER = re.compile(r"<<-?\s*[^\s;&|()<>'\"\\]*(?:['\"]|\\(?!\n))")
 
 
-def _consume_bodies(text, openers, cursor, no_terminator_from, regions=None, expanded=None):
+def _consume_bodies(text, openers, cursor, no_terminator_from, regions=None, expanded=None, openers_out=None):
     """Consume the bodies of `openers`, in order, from `cursor` (just past the
     newline ending their line). Returns `(end, True)` past the last
     terminator, or `(cursor, False)` at the first body with no terminator.
@@ -1629,8 +1629,8 @@ def _consume_bodies(text, openers, cursor, no_terminator_from, regions=None, exp
         if end is None:
             no_terminator_from[key] = cursor
             return cursor, False
-        if regions is not None:
-            regions.append((cursor, end.end()))
+        if regions is not None: regions.append((cursor, end.end()))
+        if openers_out is not None: openers_out.append((match.start(), cursor, end.end()))
         cursor = end.end()
     return cursor, True
 
@@ -1769,7 +1769,7 @@ def strip_heredoc_bodies(text):
     return _strip_heredoc(text)[0]
 
 
-def _strip_heredoc(text, expanded=None):
+def _strip_heredoc(text, expanded=None, openers_out=None):
     """`strip_heredoc_bodies` plus what it removed: `(stripped, regions)`,
     each region the `(start, end)` offsets in `text` of one consumed body
     (body plus terminator, no trailing newline), in text order. MAIN-LOOP
@@ -1795,9 +1795,7 @@ def _strip_heredoc(text, expanded=None):
         # Keep the redirection operator(s) and the rest of the logical line
         # carrying them; only what the operators INTRODUCE is data.
         out.append(_strip_span_bodies(text, pos, newline + 1, state.spans))
-        cursor, terminated = _consume_bodies(
-            text, openers, newline + 1, no_terminator_from, regions, expanded
-        )
+        cursor, terminated = _consume_bodies(text, openers, newline + 1, no_terminator_from, regions, expanded, openers_out)
         if not terminated:
             # Unterminated: keep everything after the last consumed body (or
             # opener line) instead of dropping it.
@@ -2202,6 +2200,11 @@ def _wrapped_strings(pipelines, with_index=False):
                         break
                 if _reads_script_from_stdin(argv):
                     found.extend(here_strings(argv) + echoed_text(upstream))
+            elif name in ("su", "runuser"): found.extend(su_strings(argv))
+            elif name == "sg": found.extend(sg_strings(argv))
+            elif name == "script": found.extend(script_strings(argv))
+            elif name == "find":
+                for inner in find_exec_argvs(argv): found.extend(_wrapped_strings([[inner]]))
             elif name == "flock":
                 found.extend(flock_strings(argv))
             elif argv[:1] in (["source"], ["."]):
@@ -2545,6 +2548,10 @@ def unwrap_runners(argv):
             argv.pop(0)
             continue
         name = argv[0].rsplit("/", 1)[-1]
+        if name == "runuser":
+            tail = unwrap_runuser(argv)
+            if tail is None: break
+            info["runners"].append("runuser"); argv = tail; continue
         if name in ("distrobox", "distrobox-enter"):
             rest = argv[1:] if name == "distrobox-enter" else argv[2:]
             if (name == "distrobox-enter" or argv[1:2] == ["enter"]) and "--" in rest:
@@ -3177,12 +3184,9 @@ def simple_commands(text):
       `function NAME`, …) are dropped, so argv[0] is the program;
     - heredoc BODIES are data and are not split into commands
       (`strip_heredoc_bodies`), EXCEPT when a command in the text is a shell
-      reading its script from stdin (`cat <<'EOF' | bash`, `bash <<'EOF'`,
-      `sh -s <<EOF`): then bash runs the body, so the bodies are split too.
-      That covers every heredoc in the text, not only the one fed to the
-      shell — an over-arm, the recoverable direction. There a body that leaves
-      a quote open has the quotes from that line on read as `_`, by the split and
-      the span readers, so it cannot swallow the commands around it;
+      shell (`cat <<'EOF' | bash`, `bash <<'EOF'`, `sh -s <<EOF`): then only
+      attributed shell-fed bodies are split (unbalanced quotes neutralized from
+      that line on).
     - the string argument of a wrapper (`bash -c`, `sh -c`, `zsh -c`, `eval`,
       a `trap` action, `watch`'s joined arguments, also behind a runner such as `sudo`/`timeout`; a
       here-string or an `echo … |` fed to a shell; `source`, `flock -c`; `wrapped_command_strings`) is split as
@@ -3257,23 +3261,20 @@ def command_pipelines(text, body_spans=True, *, mark=None):
 
 
 def _command_pipelines_context(text, depth, body_spans=True, mark=None, inherited=False, out_marks=None):
-    # The heredoc-body regions and substitution-span offsets are shared with
-    # both span readers below: each one used to recompute `_strip_heredoc`
-    # and `substitution_span_offsets` over the same text, on every call and
-    # every wrapper-recursion level.
-    raw = text  # `heredoc_body_spans` below keeps reading the quotes as written
-    body_free, heredoc_regions = _strip_heredoc(text)
+    # Heredoc-body regions and span offsets are shared with the span readers.
+    raw = text  # `heredoc_body_spans` keeps reading quotes as written
+    opener_triples = []
+    body_free, heredoc_regions = _strip_heredoc(text, openers_out=opener_triples)
     offsets = substitution_span_offsets(text, heredoc_regions)
     pipelines = _pipelines_context(_tokens(body_free, with_context=True))
-    if body_free != text and any(
-        _reads_script_from_stdin(c) for pipeline in pipelines for c, _ in pipeline
+    if body_free != text and opener_triples and any(
+        _reads_script_from_stdin(c) or c[:1] in (["source"], ["."]) for p in pipelines for c, _ in p
     ):
-        from open_quote import neutralize_unbalanced_bodies  # it imports this module
-
-        text = neutralize_unbalanced_bodies(text)
-        pipelines = _pipelines_context(_tokens(text, with_context=True))
-        heredoc_regions = []
-        offsets = substitution_span_offsets(text, [])
+        from open_quote import select_heredoc_bodies  # it imports this module
+        tok_text, text, heredoc_regions, kept = select_heredoc_bodies(text, opener_triples)
+        if kept:
+            pipelines = _pipelines_context(_tokens(tok_text, with_context=True))
+            offsets = substitution_span_offsets(text, heredoc_regions)
     # A span whose output is EXECUTED (eval, command position, a shell -c
     # script argument) turns its heredoc body from data into code: the body is
     # what runs. Tokenize those interiors with the bodies kept, as commands of

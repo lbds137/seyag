@@ -48,7 +48,7 @@ from shell_quotes import (  # noqa: E402
     unwrap_runners,
     wrapped_command_strings,
 )
-from open_quote import before_open_quote, neutralize_unbalanced_bodies  # noqa: E402
+from open_quote import before_open_quote, heredoc_scan_text, neutralize_unbalanced_bodies  # noqa: E402
 from prose_skip import prose_skip_safe  # noqa: E402
 
 QUOTED_SPAN = "\ue000"
@@ -1161,6 +1161,81 @@ check_equal("neutralize_unbalanced_bodies: the length is unchanged",
             len(neutralize_unbalanced_bodies(_RAW)), len(_RAW))
 check_equal("neutralize_unbalanced_bodies: past MAX_WRAPPER_DEPTH the level is unchanged",
             neutralize_unbalanced_bodies(_RAW, MAX_WRAPPER_DEPTH), _RAW)
+
+# Per-opener heredoc attribution (TASK-544): an unrelated stdin shell must not
+# turn a data heredoc into commands, while shell-fed shapes stay visible.
+_NOTES_RM = "cat > notes.md <<'EOF'\nrm -rf /tmp/foo\nEOF\n"
+_flat = [a for p in command_pipelines(_NOTES_RM + "echo hi | bash\n") for a in p]
+report("command_pipelines: notes heredoc + unrelated echo|bash drops notes body",
+       ['rm', '-rf', '/tmp/foo'] not in _flat, _flat, "no rm -rf /tmp/foo")
+_st, _dropped = heredoc_scan_text(_NOTES_RM + "echo hi | bash\n")
+report("heredoc_scan_text: notes heredoc + unrelated echo|bash drops notes body",
+       "rm -rf /tmp/foo" not in _st and _dropped is True, (_st, _dropped), "dropped")
+_flat = [a for p in command_pipelines(_NOTES_RM + "bash <<'RUN'\nrm -rf /tmp/bar\nRUN\n") for a in p]
+report("command_pipelines: notes heredoc dropped, shell-fed RUN heredoc kept",
+       ['rm', '-rf', '/tmp/foo'] not in _flat and ['rm', '-rf', '/tmp/bar'] in _flat,
+       _flat, "bar kept, foo dropped")
+_flat = [a for p in command_pipelines("cat <<'A' >notes.md; bash <<'B'\nrm -rf /tmp/a\nA\nrm -rf /tmp/b\nB\n") for a in p]
+report("command_pipelines: same-line cat>notes; bash<<B keeps B and drops A",
+       ['rm', '-rf', '/tmp/a'] not in _flat and ['rm', '-rf', '/tmp/b'] in _flat,
+       _flat, "b kept, a dropped")
+for _label, _inp, _want in (
+    ("piped compound { cat <<'EOF'; } | bash keeps body",
+     "{ cat <<'EOF'; } | bash\nrm -rf /tmp/foo\nEOF\n", ['rm', '-rf', '/tmp/foo']),
+    ("piped subshell (cat <<'EOF') | sh keeps body",
+     "(cat <<'EOF') | sh\nrm -rf /tmp/foo\nEOF\n", ['rm', '-rf', '/tmp/foo']),
+    ("proc subst bash < <(cat <<'EOF') keeps body",
+     "bash < <(cat <<'EOF'\nrm -rf /tmp/foo\nEOF\n)\n", ['rm', '-rf', '/tmp/foo']),
+    ("proc subst source <(cat <<'EOF') keeps body",
+     "source <(cat <<'EOF'\nrm -rf /tmp/foo\nEOF\n)\n", ['rm', '-rf', '/tmp/foo']),
+    ("compound brace trailing heredoc { bash; } <<'EOF' keeps body",
+     "{ bash; } <<'EOF'\nrm -rf /tmp/foo\nEOF\n", ['rm', '-rf', '/tmp/foo']),
+    ("subshell trailing heredoc (bash) <<'EOF' keeps body",
+     "(bash) <<'EOF'\nrm -rf /tmp/foo\nEOF\n", ['rm', '-rf', '/tmp/foo']),
+    ("if trailing heredoc if true; then bash; fi <<'EOF' keeps body",
+     "if true; then bash; fi <<'EOF'\nrm -rf /tmp/foo\nEOF\n", ['rm', '-rf', '/tmp/foo']),
+    ("file-redirected heredoc into bash <f.sh keeps body",
+     "cat <<'EOF' >f.sh\nrm -rf /tmp/foo\nEOF\nbash <f.sh\n", ['rm', '-rf', '/tmp/foo']),
+):
+    _flat = [a for p in command_pipelines(_inp) for a in p]
+    report("command_pipelines: " + _label, _want in _flat, _flat, _want)
+_flat = [a for p in command_pipelines("cat <<'EOF' >notes.md\nrm -rf /tmp/foo\nEOF\nbash <other.sh\n") for a in p]
+report("command_pipelines: heredoc >notes.md + bash <other.sh drops notes body",
+       ['rm', '-rf', '/tmp/foo'] not in _flat, _flat, "no rm -rf /tmp/foo")
+_flat = [a for p in command_pipelines("{ cat <<'EOF' > notes.md; }; echo hi | bash\nrm -rf /tmp/foo\nEOF\n") for a in p]
+report("command_pipelines: brace notes heredoc + unrelated echo|bash drops notes body",
+       ['rm', '-rf', '/tmp/foo'] not in _flat, _flat, "no rm -rf /tmp/foo")
+
+# TASK-544 wrappers: su, sg, runuser, script, find -exec <shell> -c.
+for _label, _inp, _want in (
+    ("su -c", "su -c 'rm -rf /x'", ['rm -rf /x']),
+    ("su root -c", "su root -c 'rm -rf /x'", ['rm -rf /x']),
+    ("su - root -lc", "su - root -lc 'rm -rf /x'", ['rm -rf /x']),
+    ("su --command=", "su --command='rm -rf /x'", ['rm -rf /x']),
+    ("su --session-command=", "su --session-command='rm -rf /x'", ['rm -rf /x']),
+    ("sg docker -c", "sg docker -c 'rm -rf /x'", ['rm -rf /x']),
+    ("sg - docker -c", "sg - docker -c 'rm -rf /x'", ['rm -rf /x']),
+    ("sg scan (ast-grep negative)", "sg scan foo", []),
+    ("runuser -c", "runuser -c 'rm -rf /x'", ['rm -rf /x']),
+    ("runuser -l alice -c", "runuser -l alice -c 'rm -rf /x'", ['rm -rf /x']),
+    ("runuser -u alice -c", "runuser -u alice -c 'rm -rf /x'", ['rm -rf /x']),
+    ("script -q -c", "script -q -c 'rm -rf /x' /dev/null", ['rm -rf /x']),
+    ("script -qfec", "script -qfec 'rm -rf /x' /dev/null", ['rm -rf /x']),
+    ("script --command=", "script --command='rm -rf /x' /dev/null", ['rm -rf /x']),
+    ("script /dev/null -c", "script /dev/null -c 'rm -rf /x'", ['rm -rf /x']),
+    ("find -exec bash -c", r"find . -exec bash -c 'rm -rf /x' _ {} \;", ['rm -rf /x']),
+    ("find -execdir sh -c", r"find . -execdir sh -c 'rm -rf {}' +", ['rm -rf {}']),
+    ("find -ok env zsh -lc", r"find . -ok env zsh -lc 'rm -rf /x' \;", ['rm -rf /x']),
+    ("find -name -exec (negative)", "find . -name -exec -print", []),
+    ("find -exec rm (not wrapped)", r"find . -exec rm -rf {} +", []),
+):
+    check_equal("wrapped_command_strings: " + _label, wrapped_command_strings(_inp), _want)
+check_equal(
+    "unwrap_runners: runuser -u alice -- rm -rf /x",
+    unwrap_runners(['runuser', '-u', 'alice', '--', 'rm', '-rf', '/x']),
+    (['rm', '-rf', '/x'], {'runners': ['runuser'], 'stdin': False, 'arg_file': False,
+                          'chdir': False, 'chdir_dir': None, 'fanout': False, 'watch_exec': False}),
+)
 
 # unwrap_runners — [label, argv, expected argv, expected info subset]
 UNWRAP_CASES = [

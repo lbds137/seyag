@@ -226,13 +226,12 @@
 #     through to the `[^"]*` arm and truncates at that quote.
 #   - A short-flag `gh pr create|edit -b/-F` inside a command string handed to
 #     a program `shell_quotes.py` does not treat as a wrapper (`ssh` — e.g.
-#     `ssh host "gh pr create --title t -b '…'"` — `su -c`, `sg … -c`,
-#     `script -c`, `tmux new-session "…"`, `source <(echo …)`) is masked or
-#     left as a non-gh argument in `masked_view` and `simple_commands`, so
-#     `has_gh_pr_short_flag` rejects and each now exits 0 at the required-flag
-#     pre-check before either rule runs (the old raw grep caught them;
-#     fail-open direction; `--body` / `--body-file` in the same string still
-#     match the raw long-flag check).
+#     `ssh host "gh pr create --title t -b '…'"` — `tmux new-session "…"`,
+#     `source <(echo …)`) is masked or left as a non-gh argument in
+#     `masked_view` and `simple_commands`, so `has_gh_pr_short_flag` rejects
+#     and each exits 0 at the required-flag pre-check before either rule runs
+#     (`--body` / `--body-file` in the same string still match the raw
+#     long-flag check).
 #   - A combined short-flag cluster (`-db "…"`, cobra's `-d -b`) is not
 #     recognized as `-b` by the pre-check (fail-open).
 #   - resolve_body_word reads two escapes differently from bash. Its tokenizer
@@ -581,7 +580,7 @@ $(printf '%s' "$CMD" | grep -obP -- "${GH_PR_CMD_PREFIX}(?:[^\n;&|]*[[:space:]])
 has_gh_pr_short_flag() {
   local masked rc
   case "$CMD" in
-    *[[:space:]]-b* | *[[:space:]]-F*) ;;
+    *"-b"* | *"-F"* | *"'"* | *'"'* | *"\\"* ) ;;
     *) return 1 ;;
   esac
   masked=$(HOOK_LIB="$(dirname "${BASH_SOURCE[0]}")/lib" \
@@ -675,7 +674,7 @@ extract_pr_body() {
     body=""
     for stdin_text in "$CMD" "$CMD_JOINED"; do
       [ -z "$body" ] || break
-      body=$(printf '%s' "$stdin_text" | grep -zoP -- '(?m)^(?=[^\n]*\bgh\b[^\n;&|]*\b(?:pr[ \t]+(?:create|edit)|api)\b[^\n;&|]*?(?:--body-file[= ]+|-F(?:=|[ \t]*))-(?:[ \t]|$))[^\n]*?(?<!<)<<(?!<)-?[ \t]*[\x27"]?(\w+)[\x27"]?[^\n]*\n\K(?s:.*?)(?=\n\t*\1(?:\n|$))' | head -zn1 | tr -d '\0')
+      body=$(printf '%s' "$stdin_text" | grep -zoP -- '(?m)^(?=[^\n]*\bgh\b[^\n;&|]*\b(?:pr[ \t]+(?:create|edit)|api)\b[^\n;&|]*?(?:--body-file[= \t]+|-F(?:=|[ \t]*))-(?:[ \t]|$))[^\n]*?(?<!<)<<(?!<)-?[ \t]*[\x27"]?(\w+)[\x27"]?[^\n]*\n\K(?s:.*?)(?=\n\t*\1(?:\n|$))' | head -zn1 | tr -d '\0')
     done
     if [ -n "$body" ]; then
       BODY_TEXT="$body"
@@ -834,7 +833,7 @@ else
   # admit short-flag (`-b`/`-F`) PR writes, and those commands are rare so
   # nothing is added for an ordinary Bash call.
   case "$INPUT" in
-    *"--body"* | *"body="* | *"pr create"* | *"pr edit"*) ;;
+    *"--body"* | *"body="* | *"pr create"* | *"pr edit"* | *'pr\tcreate'* | *'pr\tedit'* | *"pr"$'\t'"create"* | *"pr"$'\t'"edit"*) ;;
     *) exit 0 ;;
   esac
 
@@ -845,7 +844,7 @@ else
   EXTRA_COMMANDS="${SYG_PR_BODY_EXTRA_COMMANDS:-}"
   if [ -z "$EXTRA_COMMANDS" ]; then
     case "$INPUT" in
-      *"pr create"* | *"pr edit"* | *"gh api"*) ;;
+      *"pr create"* | *"pr edit"* | *"gh api"* | *'pr\tcreate'* | *'pr\tedit'* | *'gh\tapi'* | *"pr"$'\t'"create"* | *"pr"$'\t'"edit"* | *"gh"$'\t'"api"*) ;;
       *) exit 0 ;;
     esac
   fi

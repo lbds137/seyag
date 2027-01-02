@@ -15,8 +15,9 @@
 # A single `rm file` / `rm -f file` is not blocked.
 # The analysis is lib/delete_commands.py, shared with cache-rm-redirect. Its commands come from
 # the shared splitter (lib/shell_quotes.py): newlines, chains, subshells, comments, `$'...'`
-# words, wrapper strings (`bash -c`, `sh -c`, `eval`, a `trap` action, also behind
-# sudo/timeout/env), here-strings and `echo ... |` fed to a shell, and heredoc bodies fed to a
+# words, wrapper strings (`bash -c`, `sh -c`, `zsh -c`, `eval`, a `trap` action,
+# `su -c`, `sg GROUP -c`, `runuser -c`, `script -c`, `find -exec bash|sh -c`,
+# also behind sudo/timeout/env), here-strings and `echo ... |` fed to a shell, and heredoc bodies fed to a
 # shell are all read as bash reads them; quoted text (`echo "rm -rf x"`) and heredoc data are
 # not commands. Runner prefixes (sudo, doas, pkexec, env, nice, nohup, setsid, stdbuf,
 # unbuffer, watch, coproc, command, exec, time, timeout, ionice, xargs, parallel,
@@ -72,7 +73,7 @@
 #
 # Out of scope: an `rm -r` inside a script FILE the command runs (a `trap` cleanup in foo.sh);
 # the hook sees only the Bash tool command. Also not seen: a command inside a QUOTED
-# substitution or a backtick span, and `find -exec sh -c '...rm -r...'`.
+# substitution or a backtick span.
 #
 # When a blocked command's rm target or find root is a .claude/worktrees path (merely naming
 # one, e.g. in a cd, is not enough), the message also points at safe-worktree-clean, which judges
