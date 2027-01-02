@@ -428,6 +428,17 @@ expect_record "t593r4 two-span heredoc order" t593r4order "$WT_B"
 hook 0 "t593r4 argv-heredoc same text defers command" "$WT_A" $'cd ../wt-b && echo "$(git commit -m x)"; cat <<EOF\n$(git commit -m x)\nEOF' t593r4same
 expect_record "t593r4 argv-heredoc same text defers" t593r4same ""
 
+# TASK-630: --git-dir / --work-tree bypasses must not record/judge the wrong tree.
+hook 0 "t630a commit A" "$WT_A" "git commit -m x" t630a
+hook 0 "t630a commit with --git-dir/--work-tree to B" "$WT_A" "git --git-dir=$WT_B/.git --work-tree=$WT_B commit -m x" t630a
+hook 0 "t630a push B passes after unknown-tree commit" "$WT_B" "git push" t630a
+
+hook 0 "t630b commit A" "$WT_A" "git commit -m x" t630b
+hook 0 "t630b push with --git-dir to A from B passes" "$WT_B" "git --git-dir=$WT_A/.git push" t630b
+
+hook 0 "t630c control commit A" "$WT_A" "git commit -m x" t630c
+hook 2 "t630c control plain push B still blocks" "$WT_B" "git push" t630c
+
 echo "---"
 echo "$count cases"
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "FAILURES"; exit 1; }

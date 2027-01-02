@@ -91,6 +91,7 @@ import tempfile
 
 import commit_diff
 import scratch_roots
+from outbound import unwrap_past_env
 from shell_quotes import (
     QUOTED_SPAN,
     strip_comments,
@@ -107,6 +108,7 @@ from shell_state import (
     _track_vars,
     bind_loop_header,
     apply_dir_builtin,
+    effective_state,
     expand_home,
     expand_judged_word,
     expand_vars,
@@ -265,10 +267,9 @@ _STEP0_HEAL_RESET_VIEW = re.compile(
 _STEP0_HEAL_REQ_VALUE = re.compile(r"REQ=[0-9A-Za-z_.:+/@~-]*\Z")
 
 
-# What points git at another repo or work tree than the directory it runs in,
-# as options and as variables.
-REPO_OPTS = ("--git-dir", "--work-tree")
-REPO_ENV = ("GIT_DIR", "GIT_WORK_TREE")
+# Config keys that point git at another work tree or config file, and wrapper shells.
+DISCARD_CONFIG_KEYS = ("core.worktree", "include.", "includeif.")
+_SHELL_PROGS = frozenset(("bash", "sh", "dash", "zsh", "ksh", "ash"))
 
 # The git verbs `destructive()` reads: once the (expanded) subcommand names
 # one, every rest word is a judged word too (TASK-603). Keep in sync with
@@ -283,6 +284,8 @@ class Context:
         self.judged = set()
         self.leftovers = []
         self.leftover_mode = False
+        self.config_repointed = False
+        self.wrap_depth = 0
 
 
 def _bundle_has(word, ch, value_short=""):
@@ -1279,20 +1282,28 @@ def _single_is_path(eff_dir, word):
     return _git_out(eff_dir, "rev-parse", "--verify", "--quiet", word + "^{commit}") is None
 
 
-def env_repointed(argv, state):
-    """True when GIT_DIR or GIT_WORK_TREE is assigned in front of this command
-    or anywhere earlier in the text. The walk keeps assignments in
-    `state.vars`; they are copied to `state.env`, which a leftover span's
-    replay keeps. An unknown value counts too."""
-    for name in REPO_ENV:
-        if name in state.vars:
+def _is_discard_env(name):
+    return name in commit_diff.REPO_ENV or name.startswith("GIT_CONFIG")
+
+
+def _prefix_repointed(argv, unwrapped):
+    prefix = commit_diff.cmd_prefix(argv, unwrapped)
+    return any(w.startswith("GIT_CONFIG") or ("=" in w and w.partition("=")[0].rstrip("+") in commit_diff.REPO_ENV) for w in prefix)
+
+
+def env_repointed(argv, unwrapped, state):
+    """True when a repo/config env var is assigned on this command or earlier."""
+    for name in list(state.vars):
+        if _is_discard_env(name):
             state.env[name] = state.vars[name] or ""
-    return any(k in REPO_ENV for k in state.env) or any(
-        "=" in w and w.partition("=")[0].rstrip("+") in REPO_ENV for w in argv
+    if state.vars_disabled:
+        state.env.setdefault("GIT_DIR", "")
+    return _prefix_repointed(argv, unwrapped) or any(_is_discard_env(k) for k in state.env) or any(
+        w.startswith("GIT_CONFIG") or ("=" in w and w.partition("=")[0].rstrip("+") in commit_diff.REPO_ENV) for w in argv
     )
 
 
-def judge_git(unwrapped, state, payload_cwd, session_id, raw="", fanout=False, repointed=False):
+def judge_git(unwrapped, state, payload_cwd, session_id, raw="", fanout=False, repointed=False, ctx=None):
     """The (verdict, reason) pair for a hit — verdict "ask" or "deny" — else
     None. `raw` is the full command text the
     walk reached this git occurrence in (the step-0 WT-literal verdict scans
@@ -1318,6 +1329,10 @@ def judge_git(unwrapped, state, payload_cwd, session_id, raw="", fanout=False, r
         return None
     global_args = args[: len(args) - len(rest) - 1]
     verb = expand_judged_word(subcmd, state)
+    if verb == "config" and ctx is not None:
+        if commit_diff.config_writes_key([expand_vars(w, state) for w in rest], DISCARD_CONFIG_KEYS):
+            ctx.config_repointed = True
+        return None
     form = None
     dropped = None
     carried = False
@@ -1343,24 +1358,24 @@ def judge_git(unwrapped, state, payload_cwd, session_id, raw="", fanout=False, r
     eff_dir = expand_home(expand_vars(eff_dir, state))
     if unresolvable_cd_target(eff_dir):
         eff_dir = payload_cwd
+    repointed = repointed or commit_diff.global_repoints(global_args, DISCARD_CONFIG_KEYS)
     info = git_info(eff_dir)
-    if info is None:
+    if info is None and not repointed:
         return None
-    repointed = repointed or any(w.partition("=")[0] in REPO_OPTS for w in global_args)
-    if not repointed and under_temp(info[1], session_id):
+    if info is not None and not repointed and under_temp(info[1], session_id):
         return None
     if dropped is not None:
         # an unreadable word gets no step-0 allowance and no path verdict
         wt_v, wt_cause, pv, porcelain = "ask", None, "opaque", None
     else:
-        if form == "checkout-single" and not _single_is_path(eff_dir, _checkout(rest)[1]):
+        if not repointed and form == "checkout-single" and not _single_is_path(eff_dir, _checkout(rest)[1]):
             return None
-        if step0_heal(form, eff_dir, info):
+        if not repointed and step0_heal(form, eff_dir, info):
             return None
-        wt_v, wt_cause = wt_literal_verdict(raw, form, info, payload_cwd)
+        wt_v, wt_cause = ("ask", None) if repointed else wt_literal_verdict(raw, form, info, payload_cwd)
         if wt_v == "allow":
             return None
-        pv, porcelain = _paths_porcelain(eff_dir, rest, form)
+        pv, porcelain = _paths_porcelain(eff_dir, rest, form) if info is not None else ("opaque", None)
         if pv == "clean" and (fanout or repointed or carried):
             pv = "opaque"
     if pv == "clean":
@@ -1379,8 +1394,9 @@ def judge_git(unwrapped, state, payload_cwd, session_id, raw="", fanout=False, r
             "Ask the owner before git reset/restore/clean/checkout of paths.",
             "If the owner already said yes, approve the prompt.",
         ]
+    target = info[0] if info is not None else "a re-pointed repository"
     sentences = [
-        f"DISCARD GUARD — '{words}' can discard uncommitted work or move a branch in {info[0]}.",
+        f"DISCARD GUARD — '{words}' can discard uncommitted work or move a branch in {target}.",
         *advice,
         "Unstage-only (restore --staged) and reset --soft/--mixed pass; "
         "so do temp-dir fixture repos and the delegation step-0 heal.",
@@ -1408,36 +1424,43 @@ def _main():
     session_id = os.environ.get("DG_SESSION", "")
 
     def run_command(argv, state, ctx):
-        repointed = env_repointed(argv, state)
-        unwrapped, runner = unwrap_runners(argv)
-        if not unwrapped:
-            return
+        for k in list(state.vars):
+            if _is_discard_env(k): state.env[k] = state.vars[k] or ""
+        if state.vars_disabled: state.env.setdefault("GIT_DIR", "")
+        unwrapped, runner = unwrap_past_env(argv)
+        if not unwrapped: return
         if apply_dir_builtin(argv, state):
-            if any("$" in a or "`" in a for a in argv):
-                ctx.subst_states.add(state.snapshot())
+            if any("$" in a or "`" in a for a in argv): ctx.subst_states.add(state.snapshot())
             return
-        ctx.subst_states.add(state.snapshot())
+        eff_state = effective_state(state, runner)
+        ctx.subst_states.add(eff_state.snapshot())
         name = unwrapped[0].rsplit("/", 1)[-1].lower()
         if name != "git":
+            pref = _prefix_repointed(argv, unwrapped)
+            if pref or runner.get("chdir"):
+                inners = wrapped_command_strings(shlex.join(unwrapped))
+                if inners:
+                    child = eff_state.copy()
+                    if pref: child.env.setdefault("GIT_DIR", "")
+                    if ctx.wrap_depth < 8:
+                        ctx.wrap_depth += 1
+                        try:
+                            for inner in inners: walk(inner, 1, child.copy(), ctx, run_command)
+                        finally: ctx.wrap_depth -= 1
+                    else:
+                        ctx.subst_states.add(child.snapshot())
+                        ctx.leftovers.extend((inner, 8) for inner in inners)
+                elif pref and name in _SHELL_PROGS:
+                    state.env.setdefault("GIT_DIR", "")
             return
-        # Judged words read vars (TASK-603): a repeat under different bindings is a
-        # different judgment, so the leftover replay must re-judge it.
-        wkey = (
-            tuple(argv),
-            state.cwd,
-            state.unknown,
-            tuple(sorted(state.env.items())),
-            tuple(sorted(state.vars.items())),
-        )
+        repointed = env_repointed(argv, unwrapped, eff_state) or ctx.config_repointed or (runner.get("chdir") and eff_state.unknown)
+        wkey = (tuple(argv), eff_state.cwd, eff_state.unknown, tuple(sorted(eff_state.env.items())), tuple(sorted(eff_state.vars.items())))
         if ctx.leftover_mode:
-            if wkey in ctx.judged:
-                return
-        else:
-            ctx.judged.add(wkey)
-        hit = judge_git(unwrapped, state, payload_cwd, session_id, cmd, runner["fanout"], repointed)
+            if wkey in ctx.judged: return
+        else: ctx.judged.add(wkey)
+        hit = judge_git(unwrapped, eff_state, payload_cwd, session_id, cmd, runner["fanout"], repointed, ctx)
         if hit is not None:
-            verdict, reason = hit
-            print(verdict + "\t" + reason)
+            print(hit[0] + "\t" + hit[1])
             sys.exit(0)
 
     ctx = Context()

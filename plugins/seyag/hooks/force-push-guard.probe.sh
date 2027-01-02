@@ -368,6 +368,23 @@ ask "5bf GIT_DIR exported earlier, push in a cap-depth span asks" "$TMP" \
   "export GIT_DIR=/x/.git; "'bash -c "bash -c \"bash -c \\\"echo \\\\\\\"\\\\\\\$(git -C '"$UPREPO $P"')\\\\\\\"\\\"\""' "${T[@]}"
 pass "5bg unrelated assignment, export and --config-env still pass" "$TMP" "export FOO=1; BAR=2 git -C $UPREPO --config-env=user.name=VAR $P" "${T[@]}"
 pass "5bh env without -i or -u HOME still passes" "$TMP" "env -u FOO BAR=2 git -C $UPREPO $P" "${T[@]}"
+# TASK-630: wrapper, path-qualified/abbreviated env, and env -C / sudo -D routes.
+ask "5bj GIT_DIR= on bash -c around temp-repo push asks" "$TMP" "GIT_DIR=\"\$HOME/proj/.git\" bash -c \"git -C $UPREPO $P\"" "${T[@]}"
+ask "5bj env -i bash -c around temp-repo push asks" "$TMP" "env -i bash -c \"git -C $UPREPO $P\"" "${T[@]}"
+ask "5bj HOME= bash -c around temp-repo push asks" "$TMP" "HOME=/elsewhere bash -c \"git -C $UPREPO $P\"" "${T[@]}"
+ask "5bj GIT_DIR= on bash heredoc around temp-repo push asks" "$TMP" $'GIT_DIR="$HOME/proj/.git" bash <<'\''EOF'\''\ngit -C '"$UPREPO $P"$'\nEOF' "${T[@]}"
+UPT=(SYG_FP_TEMP_ROOTS_OVERRIDE="$UPREPO"$'\n'"$TMP/uprepo.git")
+ask "5bj env -C non-temp dir on bash -c after cd temp asks" "$TMP" "cd $UPREPO && env -C \"$REPO\" bash -c \"git $P\"" "${UPT[@]}"
+pass "5bj control: GIT_DIR=/x bash -c true then temp push passes" "$TMP" "GIT_DIR=/x bash -c 'true'; git -C $UPREPO $P" "${T[@]}"
+pass "5bj control: FOO=1 bash -c around temp push passes" "$TMP" "FOO=1 bash -c \"git -C $UPREPO $P\"" "${T[@]}"
+ask "5bk env - in front of temp-repo push asks" "$TMP" "env - git -C $UPREPO $P" "${T[@]}"
+ask "5bk /usr/bin/env - in front of temp-repo push asks" "$TMP" "/usr/bin/env - git -C $UPREPO $P" "${T[@]}"
+ask "5bk /usr/bin/env -i in front of temp-repo push asks" "$TMP" "/usr/bin/env -i git -C $UPREPO $P" "${T[@]}"
+ask "5bk env --un HOME in front of temp-repo push asks" "$TMP" "env --un HOME git -C $UPREPO $P" "${T[@]}"
+ask "5bl env -C non-temp dir after cd into temp repo asks" "$TMP" "cd $UPREPO && env -C \"$REPO\" git $P" "${UPT[@]}"
+ask "5bl sudo -D non-temp dir after cd into temp repo asks" "$TMP" "cd $UPREPO && sudo -D $REPO git $P" "${UPT[@]}"
+ask "5bl env -C unknown dir after cd into temp repo asks" "$TMP" "cd $UPREPO && env -C \"\$UNKNOWN\" git $P" "${UPT[@]}"
+pass "5bl control: cd non-temp then env -C temp repo push passes" "$TMP" "cd $REPO && env -C $UPREPO git $P" "${UPT[@]}"
 
 # 6. Fail-open and scope.
 run_hook "$(jq -cn --arg d "$REPO" '{tool_name: "Edit", tool_input: {command: "git push --force origin b"}, cwd: $d}')"
@@ -556,6 +573,7 @@ pass '8au -d with a variable' "$REPO" 'git push -d origin "$B"'
 
 deny '8av push inside a substitution' "$REPO" 'echo "$(git push origin "$C:refs/heads/b")"'
 pass '8aw a variable set in the hook environment counts as known' "$REPO" 'git push origin "$C:refs/heads/b"' C=main
+deny '8ax -od is -o with value d, not a delete' "$REPO" 'git push -od origin "$C:refs/heads/b"'
 
 [ "$fail" = 0 ] && echo "force-push-guard probe: all ok" || echo "force-push-guard probe: FAILED"
 exit "$fail"

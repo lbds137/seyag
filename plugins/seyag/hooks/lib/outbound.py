@@ -919,13 +919,12 @@ def _global_config_paths():
 
 
 PUSH_ENV_KEYS = ("HOME", "XDG_CONFIG_HOME")
-_ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 
 def _is_env_word(w):
     """True when `w` names `env` (bare or path-qualified, not a
     `VAR=.../env` assignment)."""
-    return not _ENV_ASSIGN_RE.match(w) and w.rsplit("/", 1)[-1] == "env"
+    return not _ASSIGN_WORD.match(w) and w.rsplit("/", 1)[-1] == "env"
 
 
 def _push_env_tokens(prefix):
@@ -975,6 +974,31 @@ def _past_env_operands(raw, argv):
         else:
             break
     return argv
+
+
+def unwrap_past_env(raw):
+    """`(argv, info)` from `unwrap_runners(raw)` stepped past env operands
+    that `unwrap_runners` leaves behind (a lone `-`, or the value of an
+    abbreviated `--unset`), merging runner metadata across steps."""
+    argv, info = unwrap_runners(raw)
+    while argv:
+        prefix = raw[: len(raw) - len(argv)]
+        if not any(_is_env_word(p) for p in prefix):
+            break
+        last = prefix[-1] if prefix else ""
+        if argv[0] == "-" or (len(last) >= len("--u") and last != "--unset"
+                              and "--unset".startswith(last)
+                              and argv[0].rsplit("/", 1)[-1] != "git"):
+            argv, info2 = unwrap_runners(argv[1:])
+            info["runners"].extend(info2["runners"])
+            for k in ("fanout", "stdin", "arg_file"):
+                info[k] = info[k] or info2[k]
+            if info2["chdir"]:
+                info["chdir"] = True
+                info["chdir_dir"] = info2["chdir_dir"]
+        else:
+            break
+    return argv, info
 
 
 def _is_no_verify(w):
