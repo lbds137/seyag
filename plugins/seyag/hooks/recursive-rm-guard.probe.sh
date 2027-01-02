@@ -153,6 +153,16 @@ run 2 'find . -name node_modules | grep -v keep | xargs rm -rf'    # a filter si
 run 2 $'# it\'s fine\nrm -rf /home/example/x'                       # apostrophe in a comment
 run 2 $'echo hi # don\'t worry\nrm -rf /home/example/x'
 run 2 "sudo bash -c 'rm -rf /home/example/x'"
+run 2 "su -c 'rm -rf /home/example/x'"
+run 2 "su root -c 'rm -rf /home/example/x'"
+run 2 "sg docker -c 'rm -rf /home/example/x'"
+run 2 "runuser -u alice -c 'rm -rf /home/example/x'"
+run 2 'runuser -u alice -- rm -rf /home/example/x'
+run 2 'runuser -u alice rm -rf /home/example/x'
+run 2 "script -q -c 'rm -rf /home/example/x' /dev/null"
+run 2 "script -qfec 'rm -rf /home/example/x' /dev/null"
+run 2 'find . -exec bash -c '\''rm -rf "$1"'\'' _ {} \;'
+run 2 'find . -execdir sh -c '\''rm -rf {}'\'' \;'
 run 2 "timeout 60 bash -c 'rm -rf /home/example/x'"
 run 2 'eval rm -rf /home/example/x'
 run 2 'echo "rm -rf /home/example/x" | bash'
@@ -211,6 +221,34 @@ run 0 'echo "\`rm -rf X\`"'
 run 0 $'git commit -m "$(cat <<\'EOF\'\nrm -rf X\nEOF\n)"'
 run 0 $'echo "cd /tmp\nrm -rf x"'                # a quoted newline is text
 run 0 $'cat > notes.md <<\'EOF\'\nrm -rf x\nEOF'  # heredoc data, not a command
+run 0 $'cat > notes.md <<\'EOF\'\nrm -rf /home/example/x\nEOF\necho hi | bash'  # unrelated stdin shell does not taint notes heredoc
+run 0 $'cat > notes.md <<\'EOF\'\nrm -rf /home/example/x\nEOF\nbash <<\'RUN\'\necho ok\nRUN'
+run 2 $'cat > notes.md <<\'EOF\'\nrm -rf /home/example/x\nEOF\nbash <<\'RUN\'\nrm -rf /home/example/y\nRUN'
+run 2 $'bash <<\'EOF\'\nrm -rf /home/example/x\nEOF'
+run 2 $'cat <<\'EOF\' | bash\nrm -rf /home/example/x\nEOF'
+run 2 $'{ cat <<\'EOF\'; } | bash\nrm -rf /home/example/x\nEOF'
+run 2 $'bash < <(cat <<\'EOF\'\nrm -rf /home/example/x\nEOF\n)'
+run 2 $'source <(cat <<\'EOF\'\nrm -rf /home/example/x\nEOF\n)'
+run 2 $'{ bash; } <<\'EOF\'\nrm -rf /home/example/x\nEOF'
+run 2 $'(bash) <<\'EOF\'\nrm -rf /home/example/x\nEOF'
+run 2 $'if true; then bash; fi <<\'EOF\'\nrm -rf /home/example/x\nEOF'
+run 0 $'{ cat <<\'EOF\' > notes.md; }; echo hi | bash\nrm -rf /home/example/x\nEOF'
+run 2 $'cat <<\'EOF\' >f.sh\nrm -rf /home/example/x\nEOF\nbash <f.sh'
+run 0 $'cat <<\'EOF\' >notes.md\nrm -rf /home/example/x\nEOF\nbash <other.sh'
+run 2 $'cat > notes.md <<\'EOF\'\nrm -rf /home/example/notes\nEOF\nbash <<\'EOF\'\necho "$(rm -rf /home/example/real)"\nEOF'
+run 2 $'cat <<\'EOF\' > /tmp/s.sh\nrm -rf /home/example/x\nEOF\ncat /tmp/s.sh | bash'
+run 2 $'cat <<\'EOF\' > /tmp/s.sh\nrm -rf /home/example/x\nEOF\ncat /tmp/s.sh | tee /dev/null | sh -s'
+run 2 $'cat <<\'EOF\' > /tmp/s.sh\nrm -rf /home/example/x\nEOF\n< /tmp/s.sh bash'
+run 0 $'cat <<\'EOF\' > /tmp/notes.md\nrm -rf /home/example/x\nEOF\ncat /tmp/other.sh | bash'
+run 0 $'diff <(cat <<\'EOF\'\nrm -rf /home/example/x\nEOF\n) bash'
+run 2 $'cat <<\'EOF\' | sudo -u "$(whoami)" bash\nrm -rf /home/example/x\nEOF'
+run 2 $'cat <<\'EOF\' | env X="$(pwd)" sh\nrm -rf /home/example/x\nEOF'
+run 2 $'cat <<\'EOF\' | timeout "$(cfg)" bash\nrm -rf /home/example/x\nEOF'
+run 2 $'sudo -u "$(whoami)" bash <<\'EOF\'\nrm -rf /home/example/x\nEOF'
+run 0 $'X=$(pwd) cat <<\'EOF\' | grep x; echo hi | bash\nrm -rf /home/example/x\nEOF'
+run 0 "sg scan -p 'rm -rf'"  # ast-grep, not a shell wrapper
+run 0 'find . -name -exec -print'
+run 0 'SYG_ALLOW_RM=1 find . -exec bash -c '\''rm -rf /home/example/x'\'' _ {} \;'
 run 0 $'cat > README.md <<\'EOF\'\nClean with:\n```\nrm -rf build\n```\nEOF\n'  # fenced heredoc data is data too
 # A span deep inside a double-quoted -m word is data — the separator
 # before it sits in quoted prose, not at a command boundary. The multi-line
@@ -248,6 +286,7 @@ mkdir -p "$TMP/job/tmp/scratch" "$TMP/outside"
 ln -s "$TMP/outside" "$TMP/job/tmp/escape"
 JOBDIR="$TMP/job"
 run 0 'rm -rf $CLAUDE_JOB_DIR/tmp/scratch'
+run 0 'find $CLAUDE_JOB_DIR/tmp/scratch -exec rm -rf {} +'
 run 0 'rm -rf "${CLAUDE_JOB_DIR}/tmp/a" "$CLAUDE_JOB_DIR/tmp/b/c"'
 run 0 "rm -rf $TMP/job/tmp/scratch"                     # the same place as an absolute path
 run 0 'rm -rf $CLAUDE_JOB_DIR/tmp/*'
@@ -295,7 +334,8 @@ run 0 'rm -rf x' "$SROOT/$SID" $SID                                   # relative
 JOBDIR="$TMP/job"
 run 0 "rm -rf $SROOT/$SID/a \$CLAUDE_JOB_DIR/tmp/b" "" $SID           # both roots in one command
 run 2 "rm -rf $SROOT/$SID/a /tmp/elsewhere" "" $SID                   # one target outside both
-run 0 'rm -rf $CLAUDE_JOB_DIR/tmp/scratch'                           # job tmp alone, no session id
+run 0 'rm -rf $CLAUDE_JOB_DIR/tmp/scratch'
+run 0 'find $CLAUDE_JOB_DIR/tmp/scratch -exec rm -rf {} +'                           # job tmp alone, no session id
 JOBDIR=""
 run 2 "rm -rf $SROOT/$SID" "" $SID                                    # the dir itself
 run 2 "rm -rf $SROOT/$SID/" "" $SID

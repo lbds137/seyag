@@ -88,3 +88,184 @@ def flock_strings(argv):
     if rest[0] == "--command" or re.match(r"^-[A-Za-z]*c$", rest[0]):
         return rest[1:2]
     return []
+
+
+_SU_VALUE_SHORT = frozenset(("w", "g", "G", "s", "u"))
+_SU_VALUE_LONG = ("--whitelist-environment", "--group", "--supp-group", "--shell", "--user")
+
+
+def su_strings(argv):
+    """The `-c` / `--command` / `--session-command` string of `su` or `runuser`,
+    allowing GNU-reordered options after `<user>` (stopped at `--`)."""
+    j = 1
+    while j < len(argv):
+        a = argv[j]
+        if a == "--":
+            break
+        if a.startswith("--"):
+            if a.startswith(("--command=", "--session-command=")):
+                return [a.split("=", 1)[1]]
+            if a in ("--command", "--session-command"):
+                return argv[j + 1 : j + 2]
+            if a in _SU_VALUE_LONG:
+                j += 2
+                continue
+        elif a.startswith("-") and a != "-":
+            for idx in range(1, len(a)):
+                ch = a[idx]
+                if ch == "c":
+                    val = a[idx + 1 :]
+                    return [val] if val else argv[j + 1 : j + 2]
+                if ch in _SU_VALUE_SHORT:
+                    if idx + 1 == len(a):
+                        j += 1
+                    break
+        j += 1
+    return []
+
+
+def unwrap_runuser(argv):
+    """When `runuser` has `-u`/`--user` and no `-c`/`--command`/`--session-command`
+    before `--`, return the trailing command argv (else None)."""
+    has_user = False
+    j = 1
+    while j < len(argv):
+        a = argv[j]
+        if a == "--":
+            return argv[j + 1 :] if has_user else None
+        if a.startswith("--"):
+            if a in ("--command", "--session-command") or a.startswith(("--command=", "--session-command=")):
+                return None
+            if a == "--user":
+                has_user = True
+                j += 2
+                continue
+            if a.startswith("--user="):
+                has_user = True
+            elif a in _SU_VALUE_LONG:
+                j += 2
+                continue
+        elif a.startswith("-") and a != "-":
+            for idx in range(1, len(a)):
+                ch = a[idx]
+                if ch == "c":
+                    return None
+                if ch == "u":
+                    has_user = True
+                    if idx + 1 == len(a):
+                        j += 1
+                    break
+                if ch in _SU_VALUE_SHORT:
+                    if idx + 1 == len(a):
+                        j += 1
+                    break
+        else:
+            return argv[j:] if has_user else None
+        j += 1
+    return None
+
+
+def sg_strings(argv):
+    """The `-c CMD` / `-cCMD` string of `sg [-] [GROUP] -c CMD`. Requires `-c`,
+    so `ast-grep`'s `sg scan`/`sg run` never match."""
+    j = 1
+    if j < len(argv) and argv[j] == "-":
+        j += 1
+    if j < len(argv) and not argv[j].startswith("-"):
+        j += 1
+    if j < len(argv):
+        if argv[j] == "-c":
+            return argv[j + 1 : j + 2]
+        if argv[j].startswith("-c") and len(argv[j]) > 2:
+            return [argv[j][2:]]
+    return []
+
+
+_SCRIPT_VALUE_SHORT = frozenset(("I", "O", "B", "T", "m", "E", "o"))
+_SCRIPT_VALUE_LONG = (
+    "--log-in", "--log-out", "--log-io", "--log-timing",
+    "--logging-format", "--echo", "--output-limit",
+)
+
+
+def script_strings(argv):
+    """The `-c` / `--command` string of `script`, allowing options after the
+    typescript filename (stopped at `--`). `-t` takes only an optional attached
+    argument, so it never consumes the next word."""
+    j = 1
+    while j < len(argv):
+        a = argv[j]
+        if a == "--":
+            break
+        if a.startswith("--"):
+            if a.startswith("--command="):
+                return [a.split("=", 1)[1]]
+            if a == "--command":
+                return argv[j + 1 : j + 2]
+            if a in _SCRIPT_VALUE_LONG:
+                j += 2
+                continue
+        elif a.startswith("-") and a != "-":
+            for idx in range(1, len(a)):
+                ch = a[idx]
+                if ch == "c":
+                    val = a[idx + 1 :]
+                    return [val] if val else argv[j + 1 : j + 2]
+                if ch == "t":
+                    break
+                if ch in _SCRIPT_VALUE_SHORT:
+                    if idx + 1 == len(a):
+                        j += 1
+                    break
+        j += 1
+    return []
+
+
+# `-newerXY` and `-D` are intentionally omitted.
+_FIND_VALUE_OPTS = frozenset((
+    "-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename",
+    "-regex", "-iregex", "-lname", "-ilname", "-type", "-xtype", "-perm",
+    "-user", "-group", "-uid", "-gid", "-size", "-mtime", "-mmin",
+    "-atime", "-amin", "-ctime", "-cmin", "-newer", "-anewer", "-cnewer",
+    "-mindepth", "-maxdepth", "-printf", "-fprintf", "-fprint", "-fprint0",
+    "-fls", "-fstype", "-inum", "-links", "-samefile", "-context",
+))
+_FIND_EXEC_OPTS = frozenset(("-exec", "-execdir", "-ok", "-okdir"))
+
+
+def find_exec_argvs(argv):
+    """Inner argv lists of every `-exec`/`-execdir`/`-ok`/`-okdir` action in `find`,
+    skipping the values of value-taking find tests so `-name -exec` is not misread."""
+    found = []
+    j = 1
+    while j < len(argv):
+        a = argv[j]
+        if a in _FIND_VALUE_OPTS:
+            j += 2
+            continue
+        if a in _FIND_EXEC_OPTS:
+            inner = []
+            j += 1
+            while j < len(argv) and argv[j] not in (";", "+"):
+                inner.append(argv[j])
+                j += 1
+            if inner:
+                found.append(inner)
+        j += 1
+    return found
+
+
+def extra_wrapper_strings(name, argv, recurse):
+    """Command strings carried by `su`, `runuser`, `sg`, `script`, or `find -exec`."""
+    if name in ("su", "runuser"):
+        return su_strings(argv)
+    if name == "sg":
+        return sg_strings(argv)
+    if name == "script":
+        return script_strings(argv)
+    if name == "find":
+        out = []
+        for inner in find_exec_argvs(argv):
+            out.extend(recurse([[inner]]))
+        return out
+    return ()

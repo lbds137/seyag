@@ -1533,7 +1533,69 @@ run_hook "$REPO" 'ssh host "gh pr create --title t -b '\''Closes TASK-99999'\''"
 assert_pass 'ssh host "gh pr create --title t -b '\''<claim>'\''" passes as a documented miss'
 
 run_hook "$REPO" 'su -c '\''gh pr create -b "Closes TASK-99999"'\'' someuser'
-assert_pass 'su -c '\''gh pr create -b "<claim>"'\'' someuser passes as a documented miss'
+assert_blocks 'su -c '\''gh pr create -b "<claim>"'\'' someuser blocks' "task-99999"
+
+run_hook "$REPO" 'sg dev -c '\''gh pr create -b "Closes TASK-99999"'\'''
+assert_blocks 'sg dev -c '\''gh pr create -b "<claim>"'\'' blocks' "task-99999"
+
+run_hook "$REPO" 'runuser -u alice -c '\''gh pr create -b "Closes TASK-99999"'\'''
+assert_blocks 'runuser -u alice -c '\''gh pr create -b "<claim>"'\'' blocks' "task-99999"
+
+run_hook "$REPO" 'script -q -c '\''gh pr create -b "This fixes all 4 call sites."'\'' /dev/null'
+assert_blocks 'script -q -c '\''gh pr create -b "<claim>"'\'' /dev/null blocks (rule 2)' "all 4 call sites"
+
+run_hook "$REPO" 'gh pr create --title x '\''-b'\'' "Closes TASK-99999"'
+assert_blocks "quoted '-b' blocks on unresolved ref (rule 1)" "task-99999"
+
+run_hook "$REPO" 'gh pr create --title x "-b" "This fixes all 4 call sites."'
+assert_blocks 'quoted "-b" blocks on uncited claim (rule 2)' "all 4 call sites"
+
+run_hook "$REPO" "gh pr create --title x '-F' $CLAIM_FILE_D10"
+assert_blocks "quoted '-F' reads the file and blocks (rule 2)" "all 4 call sites"
+
+run_hook "$REPO" 'gh pr create --title x "-F" "$TASK544_UNSET_VAR"'
+assert_blocks 'quoted "-F" with unset var blocks as unresolvable' "not resolvable"
+
+run_hook "$REPO" 'gh pr create --title x \-b "This fixes all 4 call sites."'
+assert_blocks 'escaped \-b blocks on uncited claim (rule 2)' "all 4 call sites"
+
+run_hook "$REPO" 'git checkout -b feat && gh pr create --title x '\''-b'\'' "This fixes all 4 call sites."'
+assert_blocks 'git checkout -b && quoted '\''-b'\'' blocks on uncited claim (rule 2)' "all 4 call sites"
+
+run_hook "$REPO" $'gh pr create --title x \'-F\' - <<\'EOF\'\nThis fixes all 4 call sites.\nEOF'
+assert_blocks 'quoted '\''-F'\'' - <<'\''EOF'\'' blocks on uncited claim (rule 2)' "all 4 call sites"
+
+run_hook "$REPO" 'gh pr create --title '\''-b'\'' --fill'
+assert_pass "quoted '-b' as --title value with --fill passes"
+
+run_hook "$REPO" $'gh\tpr create --title x -b "Closes TASK-99999"'
+assert_blocks 'gh<TAB>pr create blocks (rule 1)' "task-99999"
+
+run_hook "$REPO" $'gh pr\tcreate --title x -b "Closes TASK-99999"'
+assert_blocks 'gh pr<TAB>create blocks (rule 1)' "task-99999"
+
+run_hook "$REPO" $'gh\tpr\tcreate --title x -b "This fixes all 4 call sites."'
+assert_blocks 'gh<TAB>pr<TAB>create blocks (rule 2)' "all 4 call sites"
+
+run_hook "$REPO" $'gh pr\tedit 7 -b "Closes TASK-99999"'
+assert_blocks 'gh pr<TAB>edit blocks (rule 1)' "task-99999"
+
+run_hook "$REPO" $'gh\tapi -X PATCH repos/o/r/pulls/1 -f body="Closes TASK-99999"'
+assert_blocks 'gh<TAB>api PATCH blocks (rule 1)' "task-99999"
+
+run_hook "$REPO" $'gh pr create --body-file\t- <<\'E\'\nThis fixes all 4 call sites.\nE'
+assert_blocks 'gh pr create --body-file<TAB>- heredoc blocks (rule 2)' "all 4 call sites"
+
+run_hook "$REPO" $'gh pr \\\ncreate --title x -b "Closes TASK-99999"'
+assert_blocks 'gh pr \\<NL>create continuation blocks (rule 1)' "task-99999"
+
+HOME="$TILDE_HOME"
+run_hook "$REPO" "gh pr create --title x '-F' ~/x"
+HOME="$OLD_HOME"
+assert_blocks "quoted '-F' ~/x expands ~ to HOME and blocks" "task-99999"
+
+run_hook "$REPO" 'X=/tmp; gh pr create --title x '\''-F'\'' '\''$X/f'\'''
+assert_blocks 'quoted '\''-F'\'' '\''$X/f'\'' keeps single quotes and blocks as unresolvable' "not resolvable"
 
 run_hook "$REPO" 'gh pr create --title "a | b" -b "This fixes all 4 call sites."'
 assert_pass 'gh pr create --title "a | b" -b "<claim>" passes as a documented miss'

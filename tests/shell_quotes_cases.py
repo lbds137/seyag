@@ -48,7 +48,7 @@ from shell_quotes import (  # noqa: E402
     unwrap_runners,
     wrapped_command_strings,
 )
-from open_quote import before_open_quote, neutralize_unbalanced_bodies  # noqa: E402
+from open_quote import before_open_quote, heredoc_scan_text, neutralize_unbalanced_bodies  # noqa: E402
 from prose_skip import prose_skip_safe  # noqa: E402
 
 QUOTED_SPAN = "\ue000"
@@ -1162,8 +1162,208 @@ check_equal("neutralize_unbalanced_bodies: the length is unchanged",
 check_equal("neutralize_unbalanced_bodies: past MAX_WRAPPER_DEPTH the level is unchanged",
             neutralize_unbalanced_bodies(_RAW, MAX_WRAPPER_DEPTH), _RAW)
 
+# Per-opener heredoc attribution (TASK-544): an unrelated stdin shell must not
+# turn a data heredoc into commands, while shell-fed shapes stay visible.
+_NOTES_RM = "cat > notes.md <<'EOF'\nrm -rf /tmp/foo\nEOF\n"
+_flat = [a for p in command_pipelines(_NOTES_RM + "echo hi | bash\n") for a in p]
+report("command_pipelines: notes heredoc + unrelated echo|bash drops notes body",
+       ['rm', '-rf', '/tmp/foo'] not in _flat, _flat, "no rm -rf /tmp/foo")
+_st, _dropped = heredoc_scan_text(_NOTES_RM + "echo hi | bash\n")
+report("heredoc_scan_text: notes heredoc + unrelated echo|bash drops notes body",
+       "rm -rf /tmp/foo" not in _st and _dropped is True, (_st, _dropped), "dropped")
+_flat = [a for p in command_pipelines(_NOTES_RM + "bash <<'RUN'\nrm -rf /tmp/bar\nRUN\n") for a in p]
+report("command_pipelines: notes heredoc dropped, shell-fed RUN heredoc kept",
+       ['rm', '-rf', '/tmp/foo'] not in _flat and ['rm', '-rf', '/tmp/bar'] in _flat,
+       _flat, "bar kept, foo dropped")
+_flat = [a for p in command_pipelines("cat <<'A' >notes.md; bash <<'B'\nrm -rf /tmp/a\nA\nrm -rf /tmp/b\nB\n") for a in p]
+report("command_pipelines: same-line cat>notes; bash<<B keeps B and drops A",
+       ['rm', '-rf', '/tmp/a'] not in _flat and ['rm', '-rf', '/tmp/b'] in _flat,
+       _flat, "b kept, a dropped")
+for _label, _inp, _want in (
+    ("piped compound { cat <<'EOF'; } | bash keeps body",
+     "{ cat <<'EOF'; } | bash\nrm -rf /tmp/foo\nEOF\n", ['rm', '-rf', '/tmp/foo']),
+    ("piped subshell (cat <<'EOF') | sh keeps body",
+     "(cat <<'EOF') | sh\nrm -rf /tmp/foo\nEOF\n", ['rm', '-rf', '/tmp/foo']),
+    ("proc subst bash < <(cat <<'EOF') keeps body",
+     "bash < <(cat <<'EOF'\nrm -rf /tmp/foo\nEOF\n)\n", ['rm', '-rf', '/tmp/foo']),
+    ("proc subst source <(cat <<'EOF') keeps body",
+     "source <(cat <<'EOF'\nrm -rf /tmp/foo\nEOF\n)\n", ['rm', '-rf', '/tmp/foo']),
+    ("compound brace trailing heredoc { bash; } <<'EOF' keeps body",
+     "{ bash; } <<'EOF'\nrm -rf /tmp/foo\nEOF\n", ['rm', '-rf', '/tmp/foo']),
+    ("subshell trailing heredoc (bash) <<'EOF' keeps body",
+     "(bash) <<'EOF'\nrm -rf /tmp/foo\nEOF\n", ['rm', '-rf', '/tmp/foo']),
+    ("if trailing heredoc if true; then bash; fi <<'EOF' keeps body",
+     "if true; then bash; fi <<'EOF'\nrm -rf /tmp/foo\nEOF\n", ['rm', '-rf', '/tmp/foo']),
+    ("file-redirected heredoc into bash <f.sh keeps body",
+     "cat <<'EOF' >f.sh\nrm -rf /tmp/foo\nEOF\nbash <f.sh\n", ['rm', '-rf', '/tmp/foo']),
+):
+    _flat = [a for p in command_pipelines(_inp) for a in p]
+    report("command_pipelines: " + _label, _want in _flat, _flat, _want)
+_flat = [a for p in command_pipelines("cat <<'EOF' >notes.md\nrm -rf /tmp/foo\nEOF\nbash <other.sh\n") for a in p]
+report("command_pipelines: heredoc >notes.md + bash <other.sh drops notes body",
+       ['rm', '-rf', '/tmp/foo'] not in _flat, _flat, "no rm -rf /tmp/foo")
+_flat = [a for p in command_pipelines("{ cat <<'EOF' > notes.md; }; echo hi | bash\nrm -rf /tmp/foo\nEOF\n") for a in p]
+report("command_pipelines: brace notes heredoc + unrelated echo|bash drops notes body",
+       ['rm', '-rf', '/tmp/foo'] not in _flat, _flat, "no rm -rf /tmp/foo")
+
+# Round-2 attribution checks (TASK-544 M1, M2, M3, L6).
+_shared_eof = (
+    "cat > notes.md <<'EOF'\nrm -rf /tmp/notes\nEOF\n"
+    "bash <<'EOF'\necho \"$(rm -rf /tmp/real)\"\nEOF\n"
+)
+_st, _dropped = heredoc_scan_text(_shared_eof)
+report("heredoc_scan_text: shared EOF keeps first terminator so second body survives",
+       _dropped is False and "rm -rf /tmp/real" in _st and "rm -rf /tmp/notes" not in _st
+       and "EOF\nbash <<'EOF'" in _st,
+       _st, "notes dropped, EOF terminator kept, bash <<'EOF' body intact")
+_flat = [a for p in command_pipelines(_shared_eof) for a in p]
+report("command_pipelines: shared EOF drops notes and keeps shell-fed body",
+       ['rm', '-rf', '/tmp/notes'] not in _flat and ['rm', '-rf', '/tmp/real'] in _flat,
+       _flat, "real kept, notes dropped")
+from shell_quotes import substitution_spans_matching
+report("substitution_spans_matching: shared EOF matches real and not notes",
+       substitution_spans_matching(_shared_eof, lambda s: "rm -rf /tmp/real" in s)
+       and not substitution_spans_matching(_shared_eof, lambda s: "rm -rf /tmp/notes" in s),
+       _shared_eof, "real matched, notes not matched")
+for _label, _inp, _want, _keep in (
+    ("M2 cat /tmp/s.sh | bash keeps body",
+     "cat <<'EOF' > /tmp/s.sh\nrm -rf /tmp/foo\nEOF\ncat /tmp/s.sh | bash\n",
+     ['rm', '-rf', '/tmp/foo'], True),
+    ("M2 cat /tmp/s.sh | tee /dev/null | sh -s keeps body",
+     "cat <<'EOF' > /tmp/s.sh\nrm -rf /tmp/foo\nEOF\ncat /tmp/s.sh | tee /dev/null | sh -s\n",
+     ['rm', '-rf', '/tmp/foo'], True),
+    ("M2 < /tmp/s.sh bash keeps body",
+     "cat <<'EOF' > /tmp/s.sh\nrm -rf /tmp/foo\nEOF\n< /tmp/s.sh bash\n",
+     ['rm', '-rf', '/tmp/foo'], True),
+    ("M2 cat /tmp/other.sh | bash drops notes body",
+     "cat <<'EOF' > /tmp/notes.md\nrm -rf /tmp/foo\nEOF\ncat /tmp/other.sh | bash\n",
+     ['rm', '-rf', '/tmp/foo'], False),
+    ("M3 diff <(...) bash drops body",
+     "diff <(cat <<'EOF'\nrm -rf /tmp/foo\nEOF\n) bash\n",
+     ['rm', '-rf', '/tmp/foo'], False),
+    ("M3 tee 2>/dev/null /tmp/s.sh keeps body",
+     "cat <<'EOF' | tee 2>/dev/null /tmp/s.sh\nrm -rf /tmp/foo\nEOF\nbash </tmp/s.sh\n",
+     ['rm', '-rf', '/tmp/foo'], True),
+    ("M3 cat>/tmp/s.sh mid-word redirect keeps body",
+     "cat <<'EOF' | cat>/tmp/s.sh\nrm -rf /tmp/foo\nEOF\nbash </tmp/s.sh\n",
+     ['rm', '-rf', '/tmp/foo'], True),
+    ("L6 env source <(cat <<'EOF') keeps body",
+     "env source <(cat <<'EOF'\nrm -rf /tmp/foo\nEOF\n)\n",
+     ['rm', '-rf', '/tmp/foo'], True),
+):
+    _flat = [a for p in command_pipelines(_inp) for a in p]
+    report("command_pipelines: " + _label, (_want in _flat) is _keep, _flat, f"keep={_keep} {_want}")
+
+# M3 parity check: _tokenize_with_spans tokens match shell_quotes._tokens once
+# `$(` and `<(` compound ops are split back into their two chars.
+from open_quote import _tokenize_with_spans
+from shell_quotes import _tokens as _sq_tokens
+for _p_inp in (
+    "echo $(ls)",
+    "diff <(cat a) b",
+    "a | b && c",
+    "{ x; } | y",
+    "echo hi 2>/dev/null",
+):
+    _got = []
+    for _k, _v, _s, _e in _tokenize_with_spans(_p_inp):
+        if _k == "op" and _v in ("$(", "<("):
+            _got.append(_v[0])
+            _got.append("(")
+        else:
+            _got.append(_v)
+    _want_t = _sq_tokens(_p_inp)
+    check_equal("tokenize_with_spans parity: " + _p_inp, _got, _want_t)
+
+# Round-3 attribution checks (TASK-544 M1, L1): $(...) inside a downstream stage
+# and pipeline-grouping parity against shell_quotes._pipelines_context.
+for _label, _inp, _want, _keep in (
+    ("R3 M1 cat | sudo -u $(whoami) bash keeps body",
+     "cat <<'EOF' | sudo -u \"$(whoami)\" bash\nrm -rf /tmp/foo\nEOF\n",
+     ['rm', '-rf', '/tmp/foo'], True),
+    ("R3 M1 cat | env X=$(pwd) quoted sh keeps body",
+     "cat <<'EOF' | env X=\"$(pwd)\" sh\nrm -rf /tmp/foo\nEOF\n",
+     ['rm', '-rf', '/tmp/foo'], True),
+    ("R3 M1 cat | env X=$(pwd) unquoted sh keeps body",
+     "cat <<'EOF' | env X=$(pwd) sh\nrm -rf /tmp/foo\nEOF\n",
+     ['rm', '-rf', '/tmp/foo'], True),
+    ("R3 M1 cat | timeout $(cfg) bash keeps body",
+     "cat <<'EOF' | timeout \"$(cfg)\" bash\nrm -rf /tmp/foo\nEOF\n",
+     ['rm', '-rf', '/tmp/foo'], True),
+    ("R3 M1 sudo -u $(whoami) bash <<'EOF' keeps body",
+     "sudo -u \"$(whoami)\" bash <<'EOF'\nrm -rf /tmp/foo\nEOF\n",
+     ['rm', '-rf', '/tmp/foo'], True),
+    ("R3 M1 echo $(cat <<'EOF') | bash keeps body",
+     "echo \"$(cat <<'EOF'\nrm -rf /tmp/foo\nEOF\n)\" | bash\n",
+     ['rm', '-rf', '/tmp/foo'], True),
+    ("R3 M1 git commit -m $(cat <<'EOF'); echo hi | bash drops body",
+     "git commit -m \"$(cat <<'EOF'\nrm -rf /tmp/foo\nEOF\n)\"; echo hi | bash\n",
+     ['rm', '-rf', '/tmp/foo'], False),
+    ("R3 L1 X=$(pwd) cat <<'EOF' | grep x; echo hi | bash drops body",
+     "X=$(pwd) cat <<'EOF' | grep x; echo hi | bash\nrm -rf /tmp/foo\nEOF\n",
+     ['rm', '-rf', '/tmp/foo'], False),
+):
+    _flat = [a for p in command_pipelines(_inp) for a in p]
+    report("command_pipelines: " + _label, (_want in _flat) is _keep, _flat, f"keep={_keep} {_want}")
+
+import re as _re
+from open_quote import _group_pipelines as _oq_group_pipelines
+from shell_quotes import _pipelines_context as _sq_pipes_ctx
+def _norm_subst(arg):
+    return _re.sub(r"\$\([^)]*\)", "$(…)", arg)
+for _gp_inp in (
+    "a | b && c",
+    "{ x; } | y",
+    "echo hi 2>/dev/null",
+    "cat <<'EOF' | sudo -u \"$(whoami)\" bash",
+    "cat <<'EOF' | env X=\"$(pwd)\" sh",
+    "cat <<'EOF' | timeout \"$(cfg)\" bash",
+):
+    _pipes, _pe, _psc, _sc = _oq_group_pipelines(_gp_inp)
+    _child_ids = {c for cs in _psc.values() for c in cs} | {c for ps in _sc.values() for _, c in ps}
+    _got_gp = [[[ _norm_subst(w) for w in st["argv"] ] for st in p] for i, p in enumerate(_pipes) if i not in _child_ids]
+    _want_gp = [[[ _norm_subst(w) for w in argv ] for argv, _ in p] for p in _sq_pipes_ctx(_sq_tokens(_gp_inp, with_context=True))]
+    check_equal("group_pipelines parity: " + _gp_inp, _got_gp, _want_gp)
+for _single_inp, _expect in (
+    ("cat <<'EOF' | env X=$(pwd) sh", [[['cat', '<<EOF'], ['env', 'X=$(…)', 'sh']]]),
+    ("X=$(pwd) cat <<'EOF' | grep x", [[['X=$(…)', 'cat', '<<EOF'], ['grep', 'x']]]),
+):
+    _pipes, _pe, _psc, _sc = _oq_group_pipelines(_single_inp)
+    _child_ids = {c for cs in _psc.values() for c in cs} | {c for ps in _sc.values() for _, c in ps}
+    _got_gp = [[st["argv"] for st in p] for i, p in enumerate(_pipes) if i not in _child_ids]
+    check_equal("group_pipelines single-stage: " + _single_inp, _got_gp, _expect)
+
+# TASK-544 wrappers: su, sg, runuser, script, find -exec <shell> -c.
+for _label, _inp, _want in (
+    ("su -c", "su -c 'rm -rf /x'", ['rm -rf /x']),
+    ("su root -c", "su root -c 'rm -rf /x'", ['rm -rf /x']),
+    ("su - root -lc", "su - root -lc 'rm -rf /x'", ['rm -rf /x']),
+    ("su --command=", "su --command='rm -rf /x'", ['rm -rf /x']),
+    ("su --session-command=", "su --session-command='rm -rf /x'", ['rm -rf /x']),
+    ("sg docker -c", "sg docker -c 'rm -rf /x'", ['rm -rf /x']),
+    ("sg - docker -c", "sg - docker -c 'rm -rf /x'", ['rm -rf /x']),
+    ("sg scan (ast-grep negative)", "sg scan foo", []),
+    ("runuser -c", "runuser -c 'rm -rf /x'", ['rm -rf /x']),
+    ("runuser -l alice -c", "runuser -l alice -c 'rm -rf /x'", ['rm -rf /x']),
+    ("runuser -u alice -c", "runuser -u alice -c 'rm -rf /x'", ['rm -rf /x']),
+    ("script -q -c", "script -q -c 'rm -rf /x' /dev/null", ['rm -rf /x']),
+    ("script -qfec", "script -qfec 'rm -rf /x' /dev/null", ['rm -rf /x']),
+    ("script --command=", "script --command='rm -rf /x' /dev/null", ['rm -rf /x']),
+    ("script /dev/null -c", "script /dev/null -c 'rm -rf /x'", ['rm -rf /x']),
+    ("find -exec bash -c", r"find . -exec bash -c 'rm -rf /x' _ {} \;", ['rm -rf /x']),
+    ("find -execdir sh -c", r"find . -execdir sh -c 'rm -rf {}' +", ['rm -rf {}']),
+    ("find -ok env zsh -lc", r"find . -ok env zsh -lc 'rm -rf /x' \;", ['rm -rf /x']),
+    ("find -name -exec (negative)", "find . -name -exec -print", []),
+    ("find -exec rm (not wrapped)", r"find . -exec rm -rf {} +", []),
+):
+    check_equal("wrapped_command_strings: " + _label, wrapped_command_strings(_inp), _want)
+
 # unwrap_runners — [label, argv, expected argv, expected info subset]
 UNWRAP_CASES = [
+    ('runuser -u alice --', ['runuser', '-u', 'alice', '--', 'rm', '-rf', '/x'], ['rm', '-rf', '/x'],
+     {'runners': ['runuser']}),
+    ('runuser -u alice without --', ['runuser', '-u', 'alice', 'rm', '-rf', '/x'], ['rm', '-rf', '/x'],
+     {'runners': ['runuser']}),
     ('assignments and sudo with a value', ['FOO=1', 'sudo', '-u', 'root', 'rm', 'x'], ['rm', 'x'], {}),
     ('timeout duration', ['timeout', '-s', 'KILL', '60', 'rm', 'x'], ['rm', 'x'], {}),
     ('nice -n value', ['nice', '-n', '5', 'rm', 'x'], ['rm', 'x'], {}),

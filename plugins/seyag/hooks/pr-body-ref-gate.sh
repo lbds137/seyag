@@ -126,7 +126,9 @@
 #     (`--body-file -` stdin bodies included); the `-F body=@path` form, the
 #     substitution and inline-value ladders and rule 1's command-text scan
 #     still run (fail-open direction, never a block), and the required-flag
-#     pre-check falls back to its raw `CMD_JOINED` grep.
+#     pre-check falls back to its raw `CMD_JOINED` grep. The degraded bash-only
+#     fallback path does not cover quoted `-b`/`-F` flags or multi-space and
+#     line-continuation PR-write family tokens.
 #   - The `--body-file` / `-F` search masks quoted spans, `#` comments and
 #     heredoc bodies through shell_quotes.py, so a heredoc delimiter that lib
 #     does not recognize leaves its body as command text, and a flag spelled
@@ -226,13 +228,12 @@
 #     through to the `[^"]*` arm and truncates at that quote.
 #   - A short-flag `gh pr create|edit -b/-F` inside a command string handed to
 #     a program `shell_quotes.py` does not treat as a wrapper (`ssh` — e.g.
-#     `ssh host "gh pr create --title t -b '…'"` — `su -c`, `sg … -c`,
-#     `script -c`, `tmux new-session "…"`, `source <(echo …)`) is masked or
-#     left as a non-gh argument in `masked_view` and `simple_commands`, so
-#     `has_gh_pr_short_flag` rejects and each now exits 0 at the required-flag
-#     pre-check before either rule runs (the old raw grep caught them;
-#     fail-open direction; `--body` / `--body-file` in the same string still
-#     match the raw long-flag check).
+#     `ssh host "gh pr create --title t -b '…'"` — `tmux new-session "…"`,
+#     `source <(echo …)`) is masked or left as a non-gh argument in
+#     `masked_view` and `simple_commands`, so `has_gh_pr_short_flag` rejects
+#     and each exits 0 at the required-flag pre-check before either rule runs
+#     (`--body` / `--body-file` in the same string still match the raw
+#     long-flag check).
 #   - A combined short-flag cluster (`-db "…"`, cobra's `-d -b`) is not
 #     recognized as `-b` by the pre-check (fail-open).
 #   - resolve_body_word reads two escapes differently from bash. Its tokenizer
@@ -245,6 +246,9 @@
 #     wrapped_command_strings does not yield shell-fed heredoc bodies, so
 #     find_body_file_flag never searches them (an inline `-b "…"` there is
 #     still caught by the pre-check's argv arm and the inline ladder).
+#
+#   - `sg GROUP 'cmd'` without `-c` is not treated as a wrapper (`sg` requires
+#     `-c` so `ast-grep`'s `sg scan`/`sg run` never match).
 #
 #   The bullets above are misses. The bullets BELOW are deliberate
 #   under-blocking — choices not to over-block. Append a new miss above this
@@ -580,8 +584,9 @@ $(printf '%s' "$CMD" | grep -obP -- "${GH_PR_CMD_PREFIX}(?:[^\n;&|]*[[:space:]])
 # back to raw CMD_JOINED when python3 is missing or exits nonzero.
 has_gh_pr_short_flag() {
   local masked rc
+  # Broad quote/backslash arms run only after the PR-write family pre-filter matched.
   case "$CMD" in
-    *[[:space:]]-b* | *[[:space:]]-F*) ;;
+    *"-b"* | *"-F"* | *"'"* | *'"'* | *"\\"* ) ;;
     *) return 1 ;;
   esac
   masked=$(HOOK_LIB="$(dirname "${BASH_SOURCE[0]}")/lib" \
@@ -675,7 +680,7 @@ extract_pr_body() {
     body=""
     for stdin_text in "$CMD" "$CMD_JOINED"; do
       [ -z "$body" ] || break
-      body=$(printf '%s' "$stdin_text" | grep -zoP -- '(?m)^(?=[^\n]*\bgh\b[^\n;&|]*\b(?:pr[ \t]+(?:create|edit)|api)\b[^\n;&|]*?(?:--body-file[= ]+|-F(?:=|[ \t]*))-(?:[ \t]|$))[^\n]*?(?<!<)<<(?!<)-?[ \t]*[\x27"]?(\w+)[\x27"]?[^\n]*\n\K(?s:.*?)(?=\n\t*\1(?:\n|$))' | head -zn1 | tr -d '\0')
+      body=$(printf '%s' "$stdin_text" | grep -zoP -- '(?m)^(?=[^\n]*\bgh\b[^\n;&|]*\b(?:pr[ \t]+(?:create|edit)|api)\b[^\n;&|]*?(?:--body-file[= \t]+|-F(?:=|[ \t]*))-(?:[ \t]|$))[^\n]*?(?<!<)<<(?!<)-?[ \t]*[\x27"]?(\w+)[\x27"]?[^\n]*\n\K(?s:.*?)(?=\n\t*\1(?:\n|$))' | head -zn1 | tr -d '\0')
     done
     if [ -n "$body" ]; then
       BODY_TEXT="$body"
@@ -833,8 +838,10 @@ else
   # shapes, which never write literal `--body`; `pr create` and `pr edit`
   # admit short-flag (`-b`/`-F`) PR writes, and those commands are rare so
   # nothing is added for an ordinary Bash call.
+  # Keep both raw pre-filter glob lists below in step with `_PR_WRITE_RAW_RE`
+  # in lib/checks/pr-body-ref-gate.py.
   case "$INPUT" in
-    *"--body"* | *"body="* | *"pr create"* | *"pr edit"*) ;;
+    *"--body"* | *"body="* | *"pr create"* | *"pr edit"* | *'pr\tcreate'* | *'pr\tedit'* | *"pr"$'\t'"create"* | *"pr"$'\t'"edit"* | *'pr  '*'create'* | *'pr  '*'edit'* | *'pr \\\n'*'create'* | *'pr\\\n'*'create'* | *'pr \\\n'*'edit'* | *'pr\\\n'*'edit'*) ;;
     *) exit 0 ;;
   esac
 
@@ -843,9 +850,10 @@ else
   # always carry the literal `gh api`, so the cheap glob narrows on that;
   # the later `gh api` checks below do the real narrowing.
   EXTRA_COMMANDS="${SYG_PR_BODY_EXTRA_COMMANDS:-}"
+  # Mirror of `_PR_WRITE_RAW_RE` (see comment on pre-filter #1 above).
   if [ -z "$EXTRA_COMMANDS" ]; then
     case "$INPUT" in
-      *"pr create"* | *"pr edit"* | *"gh api"*) ;;
+      *"pr create"* | *"pr edit"* | *"gh api"* | *'pr\tcreate'* | *'pr\tedit'* | *'gh\tapi'* | *"pr"$'\t'"create"* | *"pr"$'\t'"edit"* | *"gh"$'\t'"api"* | *'pr  '*'create'* | *'pr  '*'edit'* | *'gh  '*'api'* | *'pr \\\n'*'create'* | *'pr\\\n'*'create'* | *'pr \\\n'*'edit'* | *'pr\\\n'*'edit'* | *'gh \\\n'*'api'* | *'gh\\\n'*'api'*) ;;
       *) exit 0 ;;
     esac
   fi

@@ -106,23 +106,30 @@ _BASE_CMD_FAMILY_RE = (
     r"gh([[:space:]]+[^[:space:]]+)*[[:space:]]+pr[[:space:]]+(create|edit)"
 )
 _REQUIRE_BODY_RE = r"--body(-file)?\b|(-f|-F|--field|--raw-field)[[:space:]]+body="
+# Raw-JSON pre-filter matching tabs, multi-space, or line continuations between
+# `pr`+`create|edit` and `gh`+`api` (`\\t` and `\\\\\\n` are JSON-escaped tab and
+# backslash-newline); `re.I` mirrors `_BASE_CMD_FAMILY_RE`'s `-iE`.
+_PR_WRITE_RAW_RE = re.compile(
+    r"pr(?:\\t|\\\\\\n|\s|\\\n)+?(?:create|edit)|gh(?:\\t|\\\\\\n|\s|\\\n)+?api",
+    re.I,
+)
 
 # extract_pr_body's ladder, verbatim from the wrapper's grep argv.
 _STDIN_HEREDOC_RE = (
     r"""(?m)^(?=[^\n]*\bgh\b[^\n;&|]*\b(?:pr[ \t]+(?:create|edit)|api)\b"""
-    r"""[^\n;&|]*?(?:--body-file[= ]+|-F(?:=|[ \t]*))-(?:[ \t]|$))"""
+    r"""[^\n;&|]*?(?:['"\\]*--body-file['"\\]*[= \t]+|['"\\]*-['"\\]*F['"\\]*(?:=|[ \t]*))-(?:[ \t]|$))"""
     r"""[^\n]*?(?<!<)<<(?!<)-?[ \t]*[\x27"]?(\w+)[\x27"]?[^\n]*\n\K(?s:.*?)"""
     r"""(?=\n\t*\1(?:\n|$))"""
 )
 _STDIN_REDIRECT_RE = (
     r"""\bgh\b[^\n;&|]*\b(?:pr[[:space:]]+(?:create|edit)|api)\b"""
-    r"""[^\n;&|]*?(?:--body-file[= ]+|-F(?:=|[[:space:]]*))-[^\n;&|<>]*?"""
+    r"""[^\n;&|]*?(?:['"\\]*--body-file['"\\]*[= \t]+|['"\\]*-['"\\]*F['"\\]*(?:=|[[:space:]]*))-[^\n;&|<>]*?"""
     r"""(?<!<)<(?!<)[[:space:]]*\K[^\s'"<>|$()]+"""
 )
 _CAT_PIPE_RE = (
     r"""\bcat[[:space:]]+\K[^\s'"<>|$()]+"""
     r"""(?=[ \t]*\|[^\n;&|]*\bgh\b[^\n;&|]*\b(?:pr[[:space:]]+(?:create|edit)|api)\b"""
-    r"""[^\n;&|]*?(?:--body-file[= ]+|-F(?:=|[[:space:]]*))-(?:[[:space:];&|<>]|$))"""
+    r"""[^\n;&|]*?(?:['"\\]*--body-file['"\\]*[= \t]+|['"\\]*-['"\\]*F['"\\]*(?:=|[[:space:]]*))-(?:[[:space:];&|<>]|$))"""
 )
 _FIELD_FILE_RE = r"""(-F|--field)[[:space:]]+body=@\K[^\s'"]+"""
 _SUB_FILE_RE = (
@@ -530,29 +537,83 @@ _VALUE_FLAGS = frozenset((
 ))
 
 
-def _argv_has_short_flag(argv):
+def _gh_pr_write_tail(argv):
+    """Args after `gh [global flags] pr (create|edit)`, or None."""
     argv, _ = unwrap_runners(argv)
     if not argv or not (argv[0] == "gh" or argv[0].endswith("/gh")):
+        return None
+    at = 1
+    while at < len(argv) and argv[at].startswith("-"):
+        at += 2 if argv[at] in ("-R", "--repo") else 1
+    if at + 1 < len(argv) and argv[at] == "pr" and argv[at + 1] in ("create", "edit"):
+        return argv[at + 2 :]
+    return None
+
+
+def _argv_has_short_flag(argv):
+    tail = _gh_pr_write_tail(argv)
+    if tail is None:
         return False
-    for i in range(1, len(argv) - 1):
-        if argv[i] == "pr" and argv[i + 1] in ("create", "edit"):
-            j = i + 2
-            while j < len(argv):
-                w = argv[j]
-                if w in _VALUE_FLAGS:
-                    j += 2
-                    continue
-                if w.startswith(("-b", "-F")) and not w.startswith("--"):
-                    return True
-                j += 1
+    j = 0
+    while j < len(tail):
+        w = tail[j]
+        if w == "--":
+            break
+        if w in _VALUE_FLAGS:
+            j += 2
+            continue
+        if w.startswith(("-b", "-F")) and not w.startswith("--"):
+            return True
+        j += 1
     return False
+
+
+def _argv_gh_body(cmd):
+    """Last `(file_val, inline_val)` from `simple_commands(cmd)` for any
+    `gh ... pr (create|edit)` command, covering quoted flags and wrappers."""
+    file_val = ""
+    inline_val = ""
+    for argv in simple_commands(cmd):
+        tail = _gh_pr_write_tail(argv)
+        if tail is None:
+            continue
+        j = 0
+        while j < len(tail):
+            w = tail[j]
+            if w == "--":
+                break
+            if w in _VALUE_FLAGS:
+                j += 2
+                continue
+            if w in ("-F", "--body-file") and j + 1 < len(tail):
+                file_val = tail[j + 1]
+                j += 2
+                continue
+            if w.startswith("--body-file="):
+                file_val = w.split("=", 1)[1]
+            elif w.startswith("-F=") and len(w) > 3:
+                file_val = w[3:]
+            elif w.startswith("-F") and len(w) > 2:
+                file_val = w[2:]
+            elif w in ("-b", "--body") and j + 1 < len(tail):
+                inline_val = tail[j + 1]
+                j += 2
+                continue
+            elif w.startswith("--body="):
+                inline_val = w.split("=", 1)[1]
+            elif w.startswith("-b=") and len(w) > 3:
+                inline_val = w[3:]
+            elif w.startswith("-b") and len(w) > 2:
+                inline_val = w[2:]
+            j += 1
+    return file_val, inline_val
 
 
 def _has_gh_pr_short_flag(cmd, cmd_joined):
     """True when the masked view (or any simple gh argv, or the CMD_JOINED
     fallback) matches the wrapper's `${GH_PR_CMD_PREFIX}-(b|F)`."""
-    if not re.search(r"\s-b", cmd, re.ASCII) and not re.search(r"\s-F", cmd,
-                                                               re.ASCII):
+    if (not re.search(r"(?:^|[\s'\"\\])-['\"\\]*[bF]", cmd, re.ASCII)
+            and "$'" not in cmd and '$"' not in cmd):
         return False
     chunks = []
 
@@ -582,6 +643,25 @@ def _extract_pr_body(cmd, cmd_joined, gh_write, cwd, notes):
     body_file = ""
     view = _command_view(cmd, cwd)
     found = _find_body_file_flag(cmd, gh_write)
+    argv_file = argv_inline = None
+    if found is None and gh_write:
+        argv_file, argv_inline = _argv_gh_body(cmd)
+        if argv_file:
+            # Substring quoting/tilde heuristic: if the command mentions the same
+            # path twice with different quoting (e.g. `cat '~/b.md'; gh pr create '-F' ~/b.md`),
+            # this can misclassify tilde/quote handling and fail open.
+            sq = f"'{argv_file}'"
+            dq = f'"{argv_file}"'
+            if sq in cmd and dq not in cmd:
+                found = (False, sq)
+            else:
+                tilde_ok = (
+                    argv_file.startswith("~/")
+                    and dq not in cmd
+                    and "\\~" not in cmd
+                    and f"={argv_file}" not in cmd
+                )
+                found = (tilde_ok, argv_file)
     if found is not None:
         tilde_ok, raw_word = found
         if raw_word:
@@ -654,6 +734,11 @@ def _extract_pr_body(cmd, cmd_joined, gh_write, cwd, notes):
         body = _grep_z_first(["-zoP", "--", pattern], cmd)
         if body:
             return (0, body, False, "")
+    if gh_write and _grep(["-P", "--", _FB_SHORT_TEST_RE], _enc(masked_view(cmd, join_continuations=True)))[0] != 0:
+        if argv_inline is None:
+            _argv_file, argv_inline = _argv_gh_body(cmd)
+        if argv_inline:
+            return (0, argv_inline, False, "")
     return (0, "", False, "")
 
 
@@ -1053,12 +1138,20 @@ def check(payload_text):
     # kept verbatim). Filter #2 narrows to the PR-write families when no extra
     # command family is registered; the PATCH/POST shapes always carry the
     # literal `gh api`, so the cheap test narrows on that.
+    has_raw_family = (
+        "pr create" in payload_text
+        or "pr edit" in payload_text
+        or "gh api" in payload_text
+        or (
+            ("create" in payload_text or "edit" in payload_text or "api" in payload_text)
+            and bool(_PR_WRITE_RAW_RE.search(payload_text))
+        )
+    )
     if ("--body" not in payload_text and "body=" not in payload_text
-            and "pr create" not in payload_text and "pr edit" not in payload_text):
+            and not has_raw_family):
         return allow
     if not (os.environ.get("SYG_PR_BODY_EXTRA_COMMANDS") or ""):
-        if ("pr create" not in payload_text and "pr edit" not in payload_text
-                and "gh api" not in payload_text):
+        if not has_raw_family:
             return allow
     fields = _fields(payload_text)
     if fields is None:
@@ -1070,18 +1163,18 @@ def check(payload_text):
     cwd = payload_cwd or os.getcwd()
 
     is_patch = False
-    if _grep(["-iE", _PATCH_API_RE], _enc(cmd))[0] == 0:
+    if _grep(["-iE", _PATCH_API_RE], _enc(cmd_joined))[0] == 0:
         if _grep(["-iE", "--", _PATCH_METHOD_RE], _enc(cmd))[0] == 0:
             if _grep(["-iE", _PATCH_PULLS_RE], _enc(cmd))[0] == 0:
                 is_patch = True
     is_post = _grep(["-iP", "--", _POST_API_RE], _enc(cmd_joined))[0] == 0
-    is_gh_write = _grep(["-iE", _BASE_CMD_FAMILY_RE], _enc(cmd))[0] == 0
+    is_gh_write = _grep(["-iE", _BASE_CMD_FAMILY_RE], _enc(cmd_joined))[0] == 0
     family_re = _BASE_CMD_FAMILY_RE
     extra = os.environ.get("SYG_PR_BODY_EXTRA_COMMANDS") or ""
     if extra:
         family_re = "(%s)|(%s)" % (family_re, extra)
     if (not is_gh_write
-            and _grep(["-iE", family_re], _enc(cmd))[0] != 0
+            and _grep(["-iE", family_re], _enc(cmd_joined))[0] != 0
             and not is_patch
             and not is_post):
         return allow
