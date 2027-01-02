@@ -40,9 +40,9 @@
 #     commit unknown and drop a push.
 #   - A push whose refspec names a branch, or that deletes or sends only tags,
 #     is not judged.
-#   - When `--git-dir`, `--work-tree`, `GIT_DIR`, or `GIT_WORK_TREE` re-points
-#     git, a commit records an unknown tree and a push is not judged (it does
-#     not act on the shell's own tree).
+#   - When `--git-dir`, `--work-tree`, `GIT_DIR`, `GIT_WORK_TREE`, or
+#     `GIT_COMMON_DIR` re-points git, a commit records an unknown tree (see
+#     KNOWN BOUNDS for re-pointed pushes).
 #
 # KNOWN BOUNDS:
 #   - A refspec or option value that drops out (see THE RULE) leaves the push
@@ -77,6 +77,9 @@
 #     inside or after the open quote can be flagged although bash would stop at
 #     the syntax error; the lines before the open quote do run, which is why
 #     the guard judges at all.
+#   - A push re-pointed via `--git-dir`, `--work-tree`, `GIT_DIR`,
+#     `GIT_WORK_TREE`, or `GIT_COMMON_DIR` is not judged (fail-open), even if an
+#     earlier commit ran in a third worktree.
 #
 # FAIL-OPEN:
 #   No session id (or an invalid one), an invalid agent id, unreadable or

@@ -96,7 +96,7 @@ import functools
 import re
 import types
 
-from wrapper_shapes import echoed_text, flock_strings, here_strings, is_shell_word, source_strings
+from wrapper_shapes import WRAPPER_SHELLS, echoed_text, flock_strings, here_strings, is_shell_word, source_strings
 
 
 def _scan_events(text, bash_words=False):
@@ -1970,7 +1970,7 @@ def substitution_spans_matching(raw_text, predicate):
 
 # A wrapper is a command whose STRING ARGUMENT bash then executes as a command
 # in its own right. `eval` takes it directly; the shells take it after `-c`.
-_WRAPPER_SHELLS = ("bash", "sh", "zsh", "dash", "ksh")
+_WRAPPER_SHELLS = WRAPPER_SHELLS
 
 # `-c` as bash accepts it, including a short-option cluster ending in it
 # (`bash -lc "…"`, `sh -ec "…"`). Matching the cluster over-arms — a flag
@@ -2274,7 +2274,7 @@ _LEADING_KEYWORDS = frozenset(
 
 # Shells that run a script read from stdin when given no script operand
 # (`cat <<'EOF' | bash`, `bash <<'EOF'`, `sh -s <<EOF`).
-_STDIN_SHELLS = ("bash", "sh", "zsh", "dash", "ksh")
+_STDIN_SHELLS = WRAPPER_SHELLS
 
 # A redirection word: an operator alone (`<<`, `2>`) takes the NEXT word as its
 # target; an operator glued to its target (`<<EOF`, `2>/dev/null`) is one word.

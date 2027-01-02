@@ -83,7 +83,7 @@ def top_info(d):
 def _read_top(d):
     if not d or not posixpath.isdir(d):
         return None
-    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE")}
+    env = {k: v for k, v in os.environ.items() if k not in commit_diff.REPO_ENV}
     try:
         r = subprocess.run(
             [
@@ -188,13 +188,13 @@ def _main():
         name = unwrapped[0].rsplit("/", 1)[-1].lower()
         if name not in ("git", "gh"):
             return
-        for k in ("GIT_DIR", "GIT_WORK_TREE"):
+        for k in commit_diff.REPO_ENV:
             if k in state.vars:
                 state.env[k] = state.vars[k] or ""
         eff_state = effective_state(state, info)
         if name == "git":
-            repointed = any(k in ("GIT_DIR", "GIT_WORK_TREE") for k in eff_state.env) or any(
-                "=" in w and w.partition("=")[0].rstrip("+") in ("GIT_DIR", "GIT_WORK_TREE") for w in argv
+            repointed = any(k in commit_diff.REPO_ENV for k in eff_state.env) or any(
+                "=" in w and w.partition("=")[0].rstrip("+") in commit_diff.REPO_ENV for w in argv
             )
             ev = judge_git(unwrapped, eff_state, payload_cwd, repointed)
         else:

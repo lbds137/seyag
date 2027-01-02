@@ -89,16 +89,6 @@ def config_writes_key(rest, config_keys):
     )
 
 
-def cmd_prefix(argv, unwrapped):
-    """Leading assignment and runner words of `argv` before `unwrapped`."""
-    if len(unwrapped) <= len(argv) and argv[len(argv) - len(unwrapped):] == unwrapped:
-        return argv[: len(argv) - len(unwrapped)]
-    for i, w in enumerate(argv):
-        if w in ("-S", "--split-string") or w.startswith("--split-string="):
-            return argv[: i + 1]
-    return argv[: max(0, len(argv) - len(unwrapped))]
-
-
 def join_dir(base, p):
     return os.path.normpath(os.path.join(base, os.path.expanduser(p)))
 

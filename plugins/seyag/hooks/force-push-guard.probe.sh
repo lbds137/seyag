@@ -378,6 +378,7 @@ ask "5bj env -C non-temp dir on bash -c after cd temp asks" "$TMP" "cd $UPREPO &
 pass "5bj control: GIT_DIR=/x bash -c true then temp push passes" "$TMP" "GIT_DIR=/x bash -c 'true'; git -C $UPREPO $P" "${T[@]}"
 pass "5bj control: FOO=1 bash -c around temp push passes" "$TMP" "FOO=1 bash -c \"git -C $UPREPO $P\"" "${T[@]}"
 ask "5bk env - in front of temp-repo push asks" "$TMP" "env - git -C $UPREPO $P" "${T[@]}"
+ask "5bk env -S '- git' in front of temp-repo push asks" "$TMP" "env -S '- git -C $UPREPO $P'" "${T[@]}"
 ask "5bk /usr/bin/env - in front of temp-repo push asks" "$TMP" "/usr/bin/env - git -C $UPREPO $P" "${T[@]}"
 ask "5bk /usr/bin/env -i in front of temp-repo push asks" "$TMP" "/usr/bin/env -i git -C $UPREPO $P" "${T[@]}"
 ask "5bk env --un HOME in front of temp-repo push asks" "$TMP" "env --un HOME git -C $UPREPO $P" "${T[@]}"
