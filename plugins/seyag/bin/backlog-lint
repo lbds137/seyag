@@ -1,5 +1,6 @@
 #!/usr/bin/env -S python3 -I -B
-"""backlog-lint: scan a backlog.md store and refuse priority-required tasks without a priority,
+"""backlog-lint: scan a backlog.md store and refuse task files without an id: field,
+task files carrying foreign frontmatter keys, priority-required tasks without a priority,
 deferred tasks carrying priority high or urgent, open tasks whose acceptance criteria are all checked,
 two task files sharing an id, Merged tasks without a usable parent, and changed cards that lose
 notes-section lines compared with HEAD.
@@ -32,11 +33,19 @@ criterion with zero unchecked criteria is refused: set it Done or add the open c
 checked but status is <status>: set it Done or add the open criterion.").
 Two task files whose frontmatter id: values match (case-insensitively, any status)
 are refused, each duplicated id printed with every file carrying it.
+Every task file with YAML frontmatter (any status) must carry a non-empty id: field
+and only top-level frontmatter keys in the built-in backlog.md + seyag schema
+(KNOWN_FRONTMATTER_KEYS) unioned with any project-configured extra keys from
+SYG_BACKLOG_EXTRA_KEYS (comma-separated, whitespace-trimmed, exact case; unset by
+default). A missing or empty id: line is reported as
+"backlog-lint: backlog/tasks/<name>: frontmatter has no id: field"; foreign keys are
+reported in order of first appearance (deduplicated) as
+"backlog-lint: backlog/tasks/<name>: foreign frontmatter key(s): <k1>, <k2>".
 When the statuses: list in backlog/config.yml holds Merged (case-insensitive), a task
 with status Merged was folded into another task of the same store, named by its
 frontmatter merged_into: <ID> line. The parent must exist in tasks/, completed/ or
 archive/tasks/ and the links must not loop; a live file wins over a finished one with
-the same id. A live Merged card with no id: field is a finding too. Each card to fix is
+the same id. Each card to fix is
 reported once per broken link, as "backlog-lint: backlog/tasks/<name>: <why>" on a live file
 (the why names a finished card when the broken link is there); a loop running through live and
 finished cards can be reported on more than one live card. Without Merged in the list nothing
@@ -62,13 +71,14 @@ Options:
 
 Exit codes:
   0  No findings (stdout is empty).
-  1  One or more task files in a required status lack a priority (or cannot be
-     read), a task in a deferred status carries priority high or urgent, an open task has
-     every acceptance criterion checked, two task files share an id, a Merged
-     task has no usable parent or no id, more open urgent tasks than the cap
-     (SYG_BACKLOG_URGENT_MAX), or a changed card loses notes-section lines compared
-     with HEAD (SYG_BACKLOG_NOTES_CHECK=0 disables); findings and summary lines are
-     printed to stdout.
+  1  One or more task files lack a non-empty id: field, carry foreign frontmatter
+     keys (outside the built-in schema and SYG_BACKLOG_EXTRA_KEYS), are in a
+     required status without a priority (or cannot be read), are in a deferred
+     status with priority high or urgent, are open with every acceptance criterion
+     checked, share an id with another task file, are Merged with no usable parent,
+     exceed the open urgent cap (SYG_BACKLOG_URGENT_MAX), or are changed cards that
+     lose notes-section lines compared with HEAD (SYG_BACKLOG_NOTES_CHECK=0 disables);
+     findings and summary lines are printed to stdout.
   2  Usage error, no backlog/config.yml found, or backlog/tasks/ is missing or
      unreadable (message on stderr).
 """
@@ -205,6 +215,43 @@ def load_store_config(store):
         pass
 
 
+KNOWN_FRONTMATTER_KEYS = frozenset((
+    # Standard backlog.md task frontmatter fields
+    "id",
+    "title",
+    "status",
+    "assignee",
+    "reporter",
+    "created_date",
+    "updated_date",
+    "due_date",
+    "labels",
+    "milestone",
+    "dependencies",
+    "references",
+    "documentation",
+    "modified_files",
+    "parent_task_id",
+    "priority",
+    "type",
+    "project",
+    "ordinal",
+    # Seyag extension fields (skills/backlog-md/SKILL.md)
+    "merged_into",
+    "trigger",
+    "trigger_note",
+    "blocked_on",
+))
+
+
+def extra_frontmatter_keys_from_env():
+    """Return exact-case extra frontmatter keys allowed via SYG_BACKLOG_EXTRA_KEYS."""
+    raw = os.environ.get("SYG_BACKLOG_EXTRA_KEYS")
+    if raw is None or not raw.strip():
+        return set()
+    return {w.strip() for w in raw.split(",") if w.strip()}
+
+
 def notes_check_enabled():
     """True unless SYG_BACKLOG_NOTES_CHECK is explicitly set to 0."""
     return (os.environ.get("SYG_BACKLOG_NOTES_CHECK") or "").strip() != "0"
@@ -216,6 +263,10 @@ _GIT_ENV_DROP = frozenset((
     "GIT_INDEX_FILE",
     "GIT_COMMON_DIR",
     "GIT_PREFIX",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_NAMESPACE",
+    "GIT_CEILING_DIRECTORIES",
 ))
 
 
@@ -421,7 +472,7 @@ def acceptance_criteria(lines, body_start=None):
 
 
 def parse_task_lines(lines, default_status):
-    """Extract frontmatter id, title, status, priority, merged_into, and body AC counts, or None."""
+    """Extract frontmatter id, title, status, priority, merged_into, keys, and body AC counts, or None."""
     if not lines or lines[0].strip() != "---":
         return None
     ident = None
@@ -429,15 +480,21 @@ def parse_task_lines(lines, default_status):
     status = None
     priority = None
     merged_into = None
+    keys = []
     body_start = None
     for idx, line in enumerate(lines[1:], start=1):
         if line.strip() == "---":
             body_start = idx + 1
             break
+        km = re.match(r"^([^\s:#][^:]*?):(?:\s|$)", line)
+        if km:
+            k = _unquote(km.group(1).strip())
+            if k and k not in keys:
+                keys.append(k)
         if ident is None:
             m = re.match(r"^id:\s*(.*?)\s*$", line)
             if m:
-                ident = _unquote(m.group(1))
+                ident = _unquote(_strip_comment(m.group(1))).strip()
                 continue
         if title is None:
             m = re.match(r"^title:\s*(.*?)\s*$", line)
@@ -469,6 +526,7 @@ def parse_task_lines(lines, default_status):
         "status": status,
         "priority": priority,
         "merged_into": merged_into or None,
+        "keys": keys,
         "checked": checked,
         "unchecked": unchecked,
     }
@@ -533,18 +591,15 @@ def follow_merged(ident, merged_into, known):
 
 
 def merged_findings(store, live, default_status):
-    """Returns (no_id, broken): the finding lines for live Merged cards with no id: field,
-    and the finding lines for Merged cards without a usable parent (a missing, looping or
-    unset merged_into:). `live` is [(name, info)] for the files in tasks/. The finished
+    """Returns broken: the finding lines for Merged cards without a usable parent (a missing,
+    looping or unset merged_into:). `live` is [(name, info)] for the files in tasks/. The finished
     folders are read only when a live card with an id is Merged."""
     def is_merged(info):
         return info["status"].strip().casefold() == "merged"
 
-    no_id = [f"backlog-lint: backlog/tasks/{name}: Merged with no id: field"
-             for name, info in live if is_merged(info) and not info["id"]]
     live = [(name, info) for name, info in live if info["id"]]
     if not any(is_merged(info) for _, info in live):
-        return no_id, []
+        return []
     live_ids = {info["id"].casefold() for _, info in live}
     known = set(live_ids)
     links = {}
@@ -585,7 +640,7 @@ def merged_findings(store, live, default_status):
         if why and (card == key or card not in live_ids) and card not in reported:
             reported.add(card)
             broken.append(f"backlog-lint: backlog/tasks/{name}: {why}")
-    return no_id, broken
+    return broken
 
 
 def done_open_tasks_for_ids(store, wanted_ids):
@@ -673,6 +728,7 @@ def main(argv):
     # The project config (.claude/seyag.toml) is read from CLAUDE_PROJECT_DIR, else from
     # the store root.
     load_store_config(store)
+    allowed_keys = KNOWN_FRONTMATTER_KEYS | extra_frontmatter_keys_from_env()
     urgent_listed = "urgent" in declared_list(store, "priorities")
     urgent_max = urgent_cap_from_env() if urgent_listed else None
 
@@ -698,6 +754,8 @@ def main(argv):
 
     default_status = config_value(store, "default_status") or "To Do"
     findings = []
+    missing_id = 0
+    foreign_key_files = 0
     unprioritized = 0
     deferred_scheduled = 0
     done_open = 0
@@ -733,6 +791,16 @@ def main(argv):
 
         if ident:
             ids.setdefault(ident.casefold(), []).append((ident, name))
+        else:
+            missing_id += 1
+            findings.append(f"backlog-lint: backlog/tasks/{name}: frontmatter has no id: field")
+
+        foreign = [k for k in info["keys"] if k not in allowed_keys]
+        if foreign:
+            foreign_key_files += 1
+            findings.append(
+                f"backlog-lint: backlog/tasks/{name}: foreign frontmatter key(s): {', '.join(foreign)}"
+            )
 
         if status.strip().casefold() in required and not has_priority(path):
             unprioritized += 1
@@ -765,10 +833,10 @@ def main(argv):
                 "add the open criterion."
             )
 
-    no_id, unparented = [], []
+    unparented = []
     if "merged" in declared_list(store, "statuses"):
-        no_id, unparented = merged_findings(store, live, default_status)
-        findings += no_id + unparented
+        unparented = merged_findings(store, live, default_status)
+        findings += unparented
 
     notes_loss = []
     if notes_check_enabled():
@@ -819,10 +887,16 @@ def main(argv):
             "criterion checked while still open: "
             "backlog task edit <ID> -s Done (or add the open criterion)"
         )
-    if no_id:
+    if missing_id:
         print(
-            f"backlog-lint: {len(no_id)} Merged task file(s) with no id: field: "
+            f"backlog-lint: {missing_id} task file(s) have no id: field: "
             "add its id: line (the id in the file name)"
+        )
+    if foreign_key_files:
+        print(
+            f"backlog-lint: {foreign_key_files} task file(s) carry foreign frontmatter keys: "
+            "use backlog.md keys (id, status, assignee, labels, ...) or allow project keys "
+            "via SYG_BACKLOG_EXTRA_KEYS"
         )
     if unparented:
         print(
