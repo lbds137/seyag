@@ -1,10 +1,11 @@
 ---
 id: TASK-674
 title: "walk applies a child group's assignments in the single entry world when a redirection or list suffix shifts the span"
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - seyag-b
 created_date: '2027-01-01T16:40:00Z'
-updated_date: '2027-01-01T17:55:00Z'
+updated_date: '2027-01-02T04:14:48Z'
 labels:
   - hooks
   - walk
