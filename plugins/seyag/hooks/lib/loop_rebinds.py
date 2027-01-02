@@ -66,8 +66,11 @@ _CMD_POSITION_WORDS = frozenset(
 
 
 def _advance_case_op(cs, op_tok, prev_tok):
-    """Advance mutable `[mode, pat_paren, subst_depth]` across an operator."""
-    if cs[0] == "header":
+    """Advance mutable `[mode, pat_paren, subst_depth]` across an operator.
+
+    Sibling case state machines (keep rules aligned): `shell_state.walk`
+    (`_classify_case_after_in`), `_loop_body_tokens`, and `_body_commands`."""
+    if cs[0] in ("subj", "header"):
         if (
             op_tok == "("
             and prev_tok is not None
@@ -162,11 +165,15 @@ def _loop_body_tokens(pieces, p_idx, start):
                     seen_do = True
                     body.append(tok)
                 continue
-            if case_stack and case_stack[-1][0] == "header":
+            if case_stack and case_stack[-1][0] in ("subj", "header"):
                 cs = case_stack[-1]
                 if isinstance(tok, _Op):
                     _advance_case_op(cs, tok, body[-1] if body else None)
                     head = True
+                elif cs[0] == "subj" and cs[2] == 0:
+                    cs[0] = "header"
+                elif cs[2] == 0 and tok == "$(…)":
+                    cs[0] = "subj"
                 elif cs[2] == 0 and tok == "in":
                     cs[0] = "pat"
                     cs[1] = False
@@ -237,7 +244,7 @@ def _loop_body_tokens(pieces, p_idx, start):
                     in_header = tok in ("for", "select")
                     continue
                 if tok == "case":
-                    case_stack.append(["header", False, 0])
+                    case_stack.append(["subj", False, 0])
                     body.append(tok)
                     head = False
                     continue
@@ -319,7 +326,10 @@ def _body_commands(body):
     the raw tokens (the parser strips leading keywords and merges `&&` arms
     invisibly, so neither its argvs nor their order carries frame or chain
     position). Closers (`fi`/`done`/`esac`/`}`) and function-definition
-    headers are not emitted as commands.
+    headers are not emitted as commands. Case header and pattern words may
+    also appear in `records` as inert conditional entries (inside the
+    conditional `case` frame), alongside redirection tokens, so consumers
+    should not assume every record is a simple command.
 
     This pass deliberately does not call shell_quotes' own context walker:
     the two run over incompatible inputs — here, the op-token slices
@@ -360,9 +370,9 @@ def _body_commands(body):
     at_cmd_start = True
     while i < n:
         tok = body[i]
-        if frames and frames[-1][4] is not None and frames[-1][4][0] in ("header", "pat"):
+        if frames and frames[-1][4] is not None and frames[-1][4][0] in ("subj", "header", "pat"):
             cs = frames[-1][4]
-            if cs[0] == "header":
+            if cs[0] in ("subj", "header"):
                 if isinstance(tok, _Op):
                     flush()
                     _advance_case_op(cs, tok, body[i - 1] if i > 0 else None)
@@ -370,7 +380,11 @@ def _body_commands(body):
                     i += 1
                     continue
                 cur.append(tok)
-                if cs[2] == 0 and tok == "in":
+                if cs[0] == "subj" and cs[2] == 0:
+                    cs[0] = "header"
+                elif cs[2] == 0 and tok == "$(…)":
+                    cs[0] = "subj"
+                elif cs[2] == 0 and tok == "in":
                     flush()
                     cs[0] = "pat"
                     cs[1] = False
@@ -482,7 +496,7 @@ def _body_commands(body):
                     w != "{" or funcdef_pending or prev_op in ("&&", "||"),
                     [],
                     list(list_ids),
-                    ["header", False, 0] if w == "case" else None,
+                    ["subj", False, 0] if w == "case" else None,
                 ])
                 funcdef_pending = False
                 list_ids = []

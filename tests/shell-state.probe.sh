@@ -2411,6 +2411,82 @@ check(
     ("git", "reset", "--hard") in _argvs_of("case $x in a) :;; $(git reset --hard)) :;; esac"),
     True,
 )
+check(
+    "t669-p3-r3: case in in esac does not drop trailing command",
+    _argvs_of("case in in esac; echo after"),
+    [("echo", "after")],
+)
+check(
+    "t669-p3-r3: case \"in\" in esac does not drop trailing command",
+    _argvs_of('case "in" in esac; echo after'),
+    [("echo", "after")],
+)
+check(
+    "t669-p3-r3: case $(echo x)in in esac handles glued subject and emits sub + trailing",
+    ("echo", "after") in _argvs_of("case $(echo x)in in esac; echo after")
+    and ("echo", "x") in _argvs_of("case $(echo x)in in esac; echo after"),
+    True,
+)
+check(
+    "t669-p3-r3: case in in (a) echo body;; esac judges arm body",
+    _argvs_of("case in in (a) echo body;; esac"),
+    [("echo", "body")],
+)
+check(
+    "t669-p3-r3: malformed case in; echo after fails closed and judges trailing command",
+    ("echo", "after") in _argvs_of("case in; echo after"),
+    True,
+)
+check(
+    "t669-p3-r3: case in in esac inside loop keeps rebind null",
+    git_recs("V=log; for i in 1 2; do case in in esac; git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}],
+)
+check(
+    "t669-p3-r3: case in in done) pattern inside loop keeps rebind null",
+    git_recs("V=log; for i in 1 2; do case in in done) :;; esac; git $V --hard; V=reset; done"),
+    [{"V": None, "i": None}],
+)
+check(
+    "t669-low6: fi || cd b preserves both a and b worlds",
+    set(cwds_of("x", "if true; then cd a; fi || cd b; x")) >= {BASE + "/a", BASE + "/b"},
+    True,
+)
+check(
+    "t669-low6: esac || cd b preserves both a and b worlds",
+    set(cwds_of("x", "case $k in a) cd a;; esac || cd b; x")) >= {BASE + "/a", BASE + "/b"},
+    True,
+)
+check(
+    "t669-low6: arm-path done || cd b preserves both a and b worlds",
+    set(cwds_of("x", "true && for i in a; do cd a; done || cd b; x")) >= {BASE + "/a", BASE + "/b"},
+    True,
+)
+check(
+    "t669-low6: function-def closer with || keeps outer cwd",
+    cwds_of("x", "f() for i in a; do cd a; done || cd b; x"),
+    [BASE],
+)
+check(
+    "t669-low6: done >/dev/null preserves redirect stage without phantom done",
+    _argvs_of("for i in a; do echo $i; done >/dev/null"),
+    [("echo", "$i"), (">/dev/null",)],
+)
+check(
+    "t669-low6: empty case $x in esac emits trailing command only",
+    _argvs_of("case $x in esac; echo after"),
+    [("echo", "after")],
+)
+check(
+    "t669-low6: nested-paren pattern substitution is judged",
+    ("echo", "hi") in _argvs_of("case $x in $(echo $(echo hi))) echo arm;; esac"),
+    True,
+)
+check(
+    "t669-low6: case subject substitution is judged",
+    ("echo", "sub") in _argvs_of('case "$(echo sub)" in a) :;; esac'),
+    True,
+)
 
 # Part 4: in-loop function-definition header recognition in loop_rebinds._body_commands.
 if _t662_slr is not None:

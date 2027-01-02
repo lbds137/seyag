@@ -1405,6 +1405,14 @@ ask  "t669-case-for-asks: case for) pattern keeps outer loop rebind" "$REPO" 'V=
 pass "t669-pos-for-status-passes: positional-less for do git status passes" "$REPO" 'set -- a; for i do git status; done; : reset'
 pass "t669-pos-for-norebind-passes: positional-less for do without rebind passes" "$REPO" 'V=log; for i do git $V --hard; done; : reset'
 pass "t669-case-done-norebind-passes: case done) pattern without rebind passes" "$REPO" 'V=log; for i in 1 2; do case $x in a) :;; done) :;; esac; git $V --hard; done; : reset'
+ask  "t669-case-subj-in-asks: case in in esac; git reset --hard asks" "$REPO" 'case in in esac; git reset --hard'
+ask  "t669-case-subj-in-dquote-asks: case \"in\" in esac; git reset --hard asks" "$REPO" 'case "in" in esac; git reset --hard'
+ask  "t669-case-subj-in-squote-asks: case 'in' in esac; git reset --hard asks" "$REPO" "case 'in' in esac; git reset --hard"
+ask  "t669-case-subj-in-paren-asks: case in in (a) git reset --hard;; esac asks" "$REPO" 'case in in (a) git reset --hard;; esac'
+ask  "t669-case-malformed-asks: malformed case in; git reset --hard asks" "$REPO" 'case in; git reset --hard'
+ask  "t669-case-subj-in-loop-rebind-asks: case in in esac keeps outer loop rebind" "$REPO" 'V=log; for i in 1 2; do case in in esac; git $V --hard; V=reset; done'
+pass "t669-case-subj-in-pat-passes: case in in in) :;; esac; git status passes" "$REPO" 'case in in in) :;; esac; git status; : reset'
+pass "t669-case-subj-in-dquote-passes: case \"in\" in esac; git status passes" "$REPO" 'case "in" in esac; git status; : reset'
 
 # T8: a second reset whose subcommand expands from the shell's V, while the
 # stage's own prefix assignment rebinds V only for git's environment. Bash
