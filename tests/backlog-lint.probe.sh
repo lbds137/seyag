@@ -2166,26 +2166,14 @@ blocked_on:
   - event:release
 ---
 EOF
-cat >"$s22a/backlog/tasks/task-4 - whole-entry-quoted.md" <<'EOF'
----
-id: TASK-4
-title: Whole-entry quoted forms
-status: To Do
-priority: low
-blocked_on:
-  - "owner:pick a name"
-  - 'event:it''s ready'
-  - "owner:pick #1"
-  - "owner:a: b"
----
-EOF
+printf -- '---\nid: TASK-4\ntitle: Tab after dash\nstatus: To Do\npriority: low\nblocked_on:\n  -\tother-repo:TASK-42\n---\n' >"$s22a/backlog/tasks/task-4 - tab-after-dash.md"
 cat >"$s22a/backlog/tasks/task-5 - flow-list.md" <<'EOF'
 ---
 id: TASK-5
 title: Inline flow list
 status: To Do
 priority: low
-blocked_on: [other-repo:TASK-1, owner:"choose one", "owner:choose, one", "owner:pick #1"]
+blocked_on: [other-repo:TASK-1, owner:"choose one"]
 ---
 EOF
 cat >"$s22a/backlog/tasks/task-6 - empty-flow.md" <<'EOF'
@@ -2275,13 +2263,22 @@ priority: low
 blocked_on: other-repo:TASK-42
 ---
 EOF
-cat >"$s22a/backlog/tasks/task-15 - scalar-quoted-hash.md" <<'EOF'
+cat >"$s22a/backlog/tasks/task-15 - null-cap.md" <<'EOF'
 ---
 id: TASK-15
-title: Single-entry scalar blocked_on with quoted hash
+title: Capitalized Null blocked_on
 status: To Do
 priority: low
-blocked_on: "owner:pick #1"
+blocked_on: Null
+---
+EOF
+cat >"$s22a/backlog/tasks/task-16 - null-upper.md" <<'EOF'
+---
+id: TASK-16
+title: Uppercase NULL blocked_on
+status: To Do
+priority: low
+blocked_on: NULL
 ---
 EOF
 out22a=$("$LINT" --store "$s22a" 2>&1); rc22a=$?
@@ -2409,7 +2406,7 @@ status: To Do
 priority: low
 blocked_on:
   - other-repo:TASK-1 # note
-  - "owner:pick #1" # note
+  - owner:"pick one" # note
 ---
 EOF
 cat >"$s22b/backlog/tasks/task-13 - trailing-comment-flow.md" <<'EOF'
@@ -2565,6 +2562,46 @@ blocked_on: [other-repo:TASK-1]
 blocked_on: [other-repo:TASK-2]
 ---
 EOF
+cat >"$s22b/backlog/tasks/task-29 - whole-quoted-block.md" <<'EOF'
+---
+id: TASK-29
+title: Whole-entry quoted forms in block list
+status: To Do
+priority: low
+blocked_on:
+  - "owner:pick a name"
+  - 'event:it''s ready'
+  - "owner:pick #1"
+  - "owner:a: b"
+---
+EOF
+cat >"$s22b/backlog/tasks/task-30 - whole-quoted-scalar.md" <<'EOF'
+---
+id: TASK-30
+title: Whole-entry quoted scalar with hash
+status: To Do
+priority: low
+blocked_on: "owner:pick #1"
+---
+EOF
+cat >"$s22b/backlog/tasks/task-31 - whole-quoted-flow.md" <<'EOF'
+---
+id: TASK-31
+title: Whole-entry quoted item in flow list
+status: To Do
+priority: low
+blocked_on: [other-repo:TASK-1, "owner:pick a name"]
+---
+EOF
+cat >"$s22b/backlog/tasks/task-32 - mixed-case-null.md" <<'EOF'
+---
+id: TASK-32
+title: Mixed-case nUlL value
+status: To Do
+priority: low
+blocked_on: nUlL
+---
+EOF
 out22b=$("$LINT" --store "$s22b" 2>&1); rc22b=$?
 b22_bad=0
 if [ "$rc22b" != 1 ]; then
@@ -2590,6 +2627,7 @@ for spec in \
   "task-17 - mixed-case-event.md|unknown form" \
   "task-18 - unclosed-quote-owner.md|unclosed quote" \
   "task-19 - unclosed-quote-event.md|unclosed quote" \
+  "task-20 - duplicate-key.md|duplicate blocked_on: key" \
   "task-20 - duplicate-key.md|task id with no repo prefix" \
   "task-21 - plain-hash-block.md|trailing comment" \
   "task-22 - plain-hash-scalar.md|trailing comment" \
@@ -2597,9 +2635,12 @@ for spec in \
   "task-23 - plain-comma-flow.md|unknown form" \
   "task-24 - plain-colon-space.md|\": \"" \
   "task-25 - none-val.md|unknown form" \
-  "task-26 - quoted-empty-list.md|unknown form" \
+  "task-26 - quoted-empty-list.md|quote only the text" \
   "task-27 - dash-no-space.md|missing space after '-'" \
-  "task-28 - duplicate-valid-keys.md|duplicate blocked_on: key"; do
+  "task-28 - duplicate-valid-keys.md|duplicate blocked_on: key" \
+  "task-30 - whole-quoted-scalar.md|quote only the text" \
+  "task-31 - whole-quoted-flow.md|quote only the text" \
+  "task-32 - mixed-case-null.md|unknown form"; do
   file="${spec%%|*}"
   reason="${spec#*|}"
   if [ "$reason" = "duplicate blocked_on: key" ]; then
@@ -2613,14 +2654,15 @@ for spec in \
     bad "case 22b: missing '$reason' finding for $file"
   fi
 done
-if ! grep -qF "backlog-lint: backlog/tasks/task-20 - duplicate-key.md: duplicate blocked_on: key" <<<"$out22b"; then
-  b22_bad=1
-  bad "case 22b: missing 'duplicate blocked_on: key' finding for task-20 - duplicate-key.md"
-fi
 n22b_t12=$(grep -c '^backlog-lint: backlog/tasks/task-12 - trailing-comment-block.md: malformed blocked_on entry.*trailing comment' <<<"$out22b")
 if [ "$n22b_t12" != 2 ]; then
   b22_bad=1
   bad "case 22b: expected 2 trailing comment findings for task-12, got $n22b_t12"
+fi
+n22b_t29=$(grep -c '^backlog-lint: backlog/tasks/task-29 - whole-quoted-block.md: malformed blocked_on entry.*quote only the text' <<<"$out22b")
+if [ "$n22b_t29" != 4 ]; then
+  b22_bad=1
+  bad "case 22b: expected 4 quote only the text findings for task-29, got $n22b_t29"
 fi
 [ "$b22_bad" = 0 ] \
   && ok "case 22b: malformed blocked_on entries are rejected with expected reasons" \
