@@ -6,7 +6,7 @@ status: Done
 assignee:
   - seyag-b
 created_date: '2027-01-01T13:45:00Z'
-updated_date: '2027-01-02T07:23:38Z'
+updated_date: '2027-01-02T07:58:53Z'
 labels:
   - hooks
 dependencies: []
@@ -35,4 +35,6 @@ Driver model: `gemini-pro-orchestrator-neon` (plan: Gemini Neon High, exec: Gemi
 - Folded carried lows: `#1083` #1 (unclosed `&&`-arm brace EOF pin), #2 (`function for`/`function done` `func_name_pending` pins; `_apply_loop_entry` directly for `function done` because out-of-scope `loop_rebinds._loop_body_tokens` truncates it), #3 (removed dead `cur = _dedup(F + S) if list_op else worlds` at 4 openers), #5 (comment on `_CMD_POS_WORDS` vs `loop_rebinds._CMD_POSITION_WORDS`); `#1069` #4 left R30 lines 912-917 untouched (`5e6a694d` intentionally aligned all three lines).
 - Probes: added TASK-670 positive and negative rows across `tests/shell-state.probe.sh`, `plugins/seyag/hooks/discard-guard.probe.sh` (with `; : reset` on rows lacking `reset` to pass `discard-guard.sh:188`'s prefilter), and `plugins/seyag/hooks/upstream-submission-guard.probe.sh`.
 - Verification: `probe-red-check --both --base 1736e1d2` 3/3 red at base and passing at head; worker purpose canary (3 restore branches disabled) 24 failures in `shell-state.probe.sh` and 2 in `upstream-submission-guard.probe.sh`; `homes-check` (`fail: 0`, `notice: 0`), `shellcheck-gate -S warning` (clean), `json-line-readers`, `config-hermeticity`, `shell-syntax`, `pipe-early-exit`, `python-isolation`, and `coupling-lint` all pass.
+- Round-1 fixes (addressing PR #1085 `claude[bot]` `VERDICT: BLOCK` on `4ae3b04b`): `shell_state.py` 1,433 -> 1,457 lines (under 1,500 limit), `shell_walk_helpers.py` 339 -> 372 lines; added cycle-safe transitive `func_calls` / `_resolve_func_env` resolution for callers defined before callees, `_same_shell_out` merging for `eval`/`source`/`.`-defined functions, 8 new `shell-state.probe.sh` rows + 3 new `upstream-submission-guard.probe.sh` rows, conservative dynamic-command `func_env` export handling in `_scan_env_writes`, redefinition-accumulation fail-closed comment, shared `_is_valid_func_name` predicate (keeping `function` keyword branch open for `function for`/`function done`), `_t662_slr is not None` guard around `t1083-low2`, and clarified `t1083-low1` unclosed-arm comment.
+- Round-1 verification: `probe-red-check --both --base 4ae3b04b` 2/2 red at round-0 head and passing here; `probe-red-check --both --base 1736e1d2` 3/3 red at claim base and passing here; worker purpose canary (`func_calls.setdefault` and `_same_shell_out` writeback disabled) 4 failures in `shell-state.probe.sh`; `homes-check` (`fail: 0`, `notice: 0`), `shellcheck-gate -S warning` (clean), `json-line-readers`, `config-hermeticity`, `shell-syntax`, `pipe-early-exit`, `python-isolation`, and `coupling-lint` all pass.
 <!-- SECTION:NOTES:END -->

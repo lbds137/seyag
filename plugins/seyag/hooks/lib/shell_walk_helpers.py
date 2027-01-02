@@ -45,6 +45,18 @@ _FUNC_SKIP_WORDS = _CMD_POS_WORDS | frozenset(
 )
 
 
+def _is_valid_func_name(tok):
+    """True when `tok` is a valid POSIX function-definition name (shared by
+    `_collect_functions` and `shell_state.walk`'s `_is_posix_funcdef_head`)."""
+    return (
+        bool(tok)
+        and tok not in _FUNC_SKIP_WORDS
+        and "=" not in tok
+        and not tok.endswith("$")
+        and not (_REDIRECT_OPERATOR.match(tok) or _REDIRECT_WORD.match(tok))
+    )
+
+
 def _collect_functions(tokens):
     """Return function names defined in command position within `tokens`
     (`name(){ ... }` or `function name`)."""
@@ -73,12 +85,7 @@ def _collect_functions(tokens):
                 functions.add(tokens[i + 1])
             at_cmd = False
             continue
-        if (
-            tok
-            and tok not in _FUNC_SKIP_WORDS
-            and not _ASSIGN_RE.match(tok)
-            and tokens[i + 1 : i + 3] == [_Op("("), _Op(")")]
-        ):
+        if _is_valid_func_name(tok) and tokens[i + 1 : i + 3] == [_Op("("), _Op(")")]:
             functions.add(tok)
         at_cmd = False
     return functions
@@ -93,7 +100,27 @@ def _void_tracked(state):
             state.env[k] = "$"
 
 
-def _scan_env_writes(argvs, void_names, _depth=0, func_env=None):
+def _resolve_func_env(name, func_env, func_calls=None):
+    """Return the transitive set of `TRACKED_ENV` keys written by `name` or
+    any function it calls (cycle-safe)."""
+    if not func_env:
+        return set()
+    out = set()
+    seen = set()
+    stack = [name]
+    while stack:
+        cur = stack.pop()
+        if cur in seen:
+            continue
+        seen.add(cur)
+        if cur in func_env:
+            out.update(func_env[cur])
+        if func_calls and cur in func_calls:
+            stack.extend(func_calls[cur] - seen)
+    return out
+
+
+def _scan_env_writes(argvs, void_names, _depth=0, func_env=None, func_calls=None):
     """Return `(has_void, has_dyn_cmd, exported_keys, unset_keys)` for `argvs`."""
     has_void = False
     has_dyn_cmd = False
@@ -106,15 +133,15 @@ def _scan_env_writes(argvs, void_names, _depth=0, func_env=None):
         name = unwrapped[0]
         if name in void_names:
             has_void = True
-            if func_env and name in func_env:
-                exported_keys.update(func_env[name])
+            if func_env:
+                exported_keys.update(_resolve_func_env(name, func_env, func_calls))
             if name in _VOIDING_NAMES and _depth == 0:
                 for inner in wrapped_command_strings(shlex.join(argv)):
                     inner_argvs = [
                         a for p in _pipelines(_tokens(inner)) for a in p
                     ]
                     _, _, i_exp, i_unset = _scan_env_writes(
-                        inner_argvs, void_names, _depth=1, func_env=func_env
+                        inner_argvs, void_names, _depth=1, func_env=func_env, func_calls=func_calls
                     )
                     exported_keys.update(i_exp)
                     unset_keys.update(i_unset)
@@ -171,6 +198,9 @@ def _scan_env_writes(argvs, void_names, _depth=0, func_env=None):
                     unset_keys.add(w)
         elif "$" in name or "`" in name:
             has_dyn_cmd = True
+            if func_env:
+                for keys in func_env.values():
+                    exported_keys.update(keys)
     return has_void, has_dyn_cmd, exported_keys, unset_keys
 
 
@@ -184,6 +214,7 @@ def _apply_loop_entry(
     skip_names=frozenset(),
     scan_body=None,
     func_env=None,
+    func_calls=None,
     *,
     track_vars,
     var_ref_re,
@@ -238,7 +269,9 @@ def _apply_loop_entry(
         at_cmd_pos = False
         scan_tokens.append(t)
     argvs = [a for p in _pipelines(scan_tokens) for a in p]
-    has_void, has_dyn, exp_k, unset_k = _scan_env_writes(argvs, void_names, func_env=func_env)
+    has_void, has_dyn, exp_k, unset_k = _scan_env_writes(
+        argvs, void_names, func_env=func_env, func_calls=func_calls
+    )
     if has_void or has_dyn or exp_k or unset_k:
         for st in worlds + S + F + list_entry:
             if has_void or (
