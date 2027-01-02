@@ -6,7 +6,7 @@ status: Done
 assignee:
   - seyag-b
 created_date: '2027-01-01T15:05:00Z'
-updated_date: '2027-01-02T06:12:49Z'
+updated_date: '2027-01-02T06:43:20Z'
 labels:
   - hooks
 dependencies: []
@@ -31,4 +31,5 @@ Driver model: `gemini-pro-orchestrator-neon` (plan: Gemini Neon High, exec: Gemi
 - Added `_enter_arm()` / `_exit_arm(arm, next_op)` and 4-tuple frames `(kind, entry, saved_list, arm)` in `shell_state.walk()` so compound and-or arms (`{ }`, `( )`, `if`, `for`/`select`, `while`/`until`, `case`) fork and preserve bypassed worlds without breaking TASK-674 `saved_list` or `t674-*-or` behavior.
 - Folded carried lows from `#1069` (`func_name_pending` flag in `_apply_loop_entry` `scan_tokens` filter and fail-closed over-count comment above `if rebinds:`) and `#1082` (conservative comment above `t674: brace/if/for/case followed by ||`, 3 `_next_after_redirs` redirect rows, and `shell_state.py` split).
 - Verification: `probe-red-check --both` 2/2 red at base and passing here (`tests/shell-state.probe.sh`, `plugins/seyag/hooks/discard-guard.probe.sh`); purpose canary returning `None` from `_enter_arm` produced 17 failures in `tests/shell-state.probe.sh` (note: `V=log; true && { V=reset; false; } || git $V --hard` is green-stable at base because `list_entry` already carried both worlds into throwaway `||`); `homes-check` (`fail: 0`), `shellcheck-gate -S warning` (clean), `shell-syntax`, `pipe-early-exit`, `json-line-readers`, `python-isolation`, `config-hermeticity`, and `coupling-lint` all pass.
+- Closeout: Review rounds: 1 (PR #1083 round-1 PASS `68dc9898`, merged `c26b943b`, cloud `b672-68dc9898cf-20270102T061319Z` green tree `510a3a3105`; 5 lows carried in `docs/local/next-pr-lows.md`).
 <!-- SECTION:NOTES:END -->
