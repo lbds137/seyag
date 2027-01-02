@@ -1562,7 +1562,7 @@ assert_blocks 'escaped \-b blocks on uncited claim (rule 2)' "all 4 call sites"
 run_hook "$REPO" 'git checkout -b feat && gh pr create --title x '\''-b'\'' "This fixes all 4 call sites."'
 assert_blocks 'git checkout -b && quoted '\''-b'\'' blocks on uncited claim (rule 2)' "all 4 call sites"
 
-run_hook "$REPO" $'gh pr create --title x '\''-F'\'' - <<'\''EOF'\''\nThis fixes all 4 call sites.\nEOF'
+run_hook "$REPO" $'gh pr create --title x \'-F\' - <<\'EOF\'\nThis fixes all 4 call sites.\nEOF'
 assert_blocks 'quoted '\''-F'\'' - <<'\''EOF'\'' blocks on uncited claim (rule 2)' "all 4 call sites"
 
 run_hook "$REPO" 'gh pr create --title '\''-b'\'' --fill'
@@ -1583,7 +1583,7 @@ assert_blocks 'gh pr<TAB>edit blocks (rule 1)' "task-99999"
 run_hook "$REPO" $'gh\tapi -X PATCH repos/o/r/pulls/1 -f body="Closes TASK-99999"'
 assert_blocks 'gh<TAB>api PATCH blocks (rule 1)' "task-99999"
 
-run_hook "$REPO" $'gh pr create --body-file\t- <<'\''E'\''\nThis fixes all 4 call sites.\nE'
+run_hook "$REPO" $'gh pr create --body-file\t- <<\'E\'\nThis fixes all 4 call sites.\nE'
 assert_blocks 'gh pr create --body-file<TAB>- heredoc blocks (rule 2)' "all 4 call sites"
 
 run_hook "$REPO" 'gh pr create --title "a | b" -b "This fixes all 4 call sites."'
